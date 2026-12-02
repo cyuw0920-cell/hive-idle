@@ -99,6 +99,7 @@
     const buffer = gl.createBuffer();
     const beeBuffer = gl.createBuffer();
     const terrainBuffer = gl.createBuffer();
+    const wildlifeBuffer = gl.createBuffer();
     const flowerBuffer = gl.createBuffer();
     const cloudBuffers = [gl.createBuffer(), gl.createBuffer()];
     const rainBuffer = gl.createBuffer();
@@ -119,6 +120,7 @@
     let terrainVertices = 0;
     let flowerVertices = 0;
     let atmosphere;
+    let wildlifeBytes = 0;
 
     function upload(target, data, usage) {
       gl.bindBuffer(gl.ARRAY_BUFFER, target);
@@ -158,6 +160,16 @@
       gl.drawArrays(gl.POINTS, 0, workers.length);
     }
 
+    function drawWildlife(data) {
+      bind(wildlifeBuffer);
+      if (wildlifeBytes !== data.byteLength) {
+        wildlifeBytes = data.byteLength;
+        gl.bufferData(gl.ARRAY_BUFFER, wildlifeBytes, gl.DYNAMIC_DRAW);
+      }
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+      gl.drawArrays(gl.TRIANGLES, 0, data.length / floatsPerVertex);
+    }
+
     function drawAtmosphere(weather) {
       const { cover, rainfall, motion } = weather;
       gl.enable(gl.BLEND);
@@ -185,7 +197,7 @@
       gl.disable(gl.BLEND);
     }
 
-    function draw({ yaw, pitch, zoom }, { growth = 1, workers = [], overview = false, emergence, weather } = {}) {
+    function draw({ yaw, pitch, zoom }, { growth = 1, workers = [], overview = false, emergence, weather, wildlife } = {}) {
       const dpr = Math.min(devicePixelRatio, 2);
       const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
       const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
@@ -232,6 +244,7 @@
       }
       bind(buffer);
       gl.drawArrays(gl.TRIANGLES, 0, bounds.count);
+      if (wildlife) drawWildlife(wildlife);
       if (workers.length) drawWorkers(workers);
       if (emergence) {
         gl.uniform1f(uniforms.pointSize, emergence.size * dpr);

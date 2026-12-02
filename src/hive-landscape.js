@@ -2,6 +2,7 @@
   "use strict";
 
   const { riverSection } = typeof module === "object" ? require("./hive-world.js") : HiveWorld;
+  const scenery = typeof module === "object" ? require("./hive-scenery.js") : HiveScenery;
   const blossom = [
     [.99, .67, .27], [.73, .62, .88], [.96, .55, .68],
     [.47, .71, .91], [.99, .72, .35], [.95, .59, .72],
@@ -39,7 +40,7 @@
         triangle(end, d, c, shade(tint, 1.12));
       }
     }
-    function oval(center, radii, tint, sides = 8, turn = 0) {
+    function oval(center, radii, tint, sides = 8, turn = 0, bands = 4) {
       const [x, y, z] = center;
       const [rx, ry, rz] = radii;
       const point = (index, latitude) => {
@@ -50,10 +51,10 @@
           z + dx * Math.sin(turn) + dz * Math.cos(turn)];
       };
       for (let i = 0; i < sides; i++) {
-        for (let j = 0; j < 4; j++) {
-          const low = (j / 4 - .5) * Math.PI;
-          const high = ((j + 1) / 4 - .5) * Math.PI;
-          const tone = .80 + j * .09 + .065 * Math.cos(i / sides * tau + .3);
+        for (let j = 0; j < bands; j++) {
+          const low = (j / bands - .5) * Math.PI;
+          const high = ((j + 1) / bands - .5) * Math.PI;
+          const tone = .80 + j * .36 / bands + .065 * Math.cos(i / sides * tau + .3);
           quad(point(i, low), point(i + 1, low), point(i + 1, high), point(i, high), shade(tint, tone));
         }
       }
@@ -142,6 +143,7 @@
     for (const { center, radii, tint, sides, turn } of tree.crowns) {
       oval(center, radii, tint, sides, turn);
     }
+    scenery.decorate(world, terrainMesh);
 
     return finish();
   }
@@ -191,13 +193,15 @@
   function rain(world) {
     const dropCount = 600;
     const data = new Float32Array(dropCount * 20);
+    const shelter = scenery.treesFor(world).map((site) => scenery.treeBounds(site, world.ground));
+    const roofs = [...world.obstacles, ...shelter];
     let seed = 64591;
     const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     for (let i = 0; i < dropCount; i++) {
       const span = i % 3 === 0 ? 12 : 27;
       const x = (random() - .5) * span, z = (random() - .5) * span * .86;
       let floor = world.ground + .08;
-      for (const [min, max] of world.obstacles) {
+      for (const [min, max] of roofs) {
         if (x >= min[0] - .16 && x <= max[0] + .16 && z >= min[2] - .16 && z <= max[2] + .16) {
           floor = Math.max(floor, max[1] + .10);
         }

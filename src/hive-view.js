@@ -13,6 +13,7 @@
     let overview = true;
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const duration = reducedMotion ? 0 : 850;
+    const butterflies = HiveScenery.butterflies();
     const orbit = HiveOrbit.attach(canvas, () => {}, {
       minPitch: -.48, initial: { yaw: -.71, pitch: .61, zoom: 1 },
     });
@@ -80,7 +81,8 @@
       } : undefined;
       const weather = HiveWeather.sample(state.tick, state.weatherStart, fraction);
       weather.motion = reducedMotion ? 0 : (state.tick + fraction) * Colony.settings.stepMs / 1000;
-      renderer.draw(orbit.camera, { growth, workers, overview, emergence, weather });
+      const wildlife = butterflies(scene.ground, weather.motion, weather.cover);
+      renderer.draw(orbit.camera, { growth, workers, overview, emergence, weather, wildlife });
       const note = emergence ? "新工蜂羽化。" : elapsed < 5000 ? "蜂群剛擴建到第 " + shownCount + " 格。" : "";
       if (message.textContent !== note) message.textContent = note;
     }
