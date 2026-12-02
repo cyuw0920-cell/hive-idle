@@ -7,7 +7,7 @@
   const ui = {
     status: byId("save-status"), save: byId("save-now"), nectar: byId("nectar"), bees: byId("bees"),
     cells: byId("cells"), activity: byId("activity"), brood: byId("brood"),
-    queen: byId("queen-status"), emergence: byId("next-emergence"), log: byId("log"),
+    queen: byId("queen-status"), weather: byId("weather-status"), emergence: byId("next-emergence"), log: byId("log"),
     exportSave: byId("export-save"), importFile: byId("import-file"),
     importStatus: byId("import-status"), applyImport: byId("apply-import"),
   };
@@ -104,9 +104,12 @@
     ui.nectar.textContent = state.nectar;
     ui.cells.textContent = state.cells.length;
     ui.bees.textContent = state.bees.length;
-    const counts = { rest: 0, outbound: 0, gather: 0, inbound: 0 };
+    const phase = HiveWeather.phase(HiveWeather.position(state.tick, state.weatherStart));
+    const weatherText = "天氣：" + HiveWeather.labels[phase];
+    if (ui.weather.textContent !== weatherText) ui.weather.textContent = weatherText;
+    const counts = { rest: 0, outbound: 0, gather: 0, inbound: 0, shelter: 0 };
     for (const bee of state.bees) counts[bee.phase]++;
-    const descriptions = { rest: "在巢內休息", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢" };
+    const descriptions = { rest: "在巢內休息", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢", shelter: "返巢避雨" };
     ui.activity.textContent = Object.entries(counts).filter(([, count]) => count > 0)
       .map(([phase, count]) => count + " 隻" + descriptions[phase]).join("，") + "。";
 
@@ -253,7 +256,13 @@
       worldContext.fillStyle = "#edf0d8";
       worldContext.fillRect(0, 0, worldCanvas.width, worldCanvas.height);
       worldContext.setTransform(zoom, 0, 0, zoom, x, y);
-      renderMeadow(state, fraction, now, selectedLevel.kind === "surface");
+      const surface = selectedLevel.kind === "surface";
+      renderMeadow(state, fraction, now, surface);
+      if (surface) {
+        const { cover, rainfall } = HiveWeather.sample(state.tick, state.weatherStart, fraction);
+        worldContext.fillStyle = "rgba(42, 65, 92, " + (cover * .19 + rainfall * .08) + ")";
+        worldContext.fillRect(0, 0, worldCanvas.width, worldCanvas.height);
+      }
       layerViews[selectedLevel.kind]?.draw?.(selectedLevel);
     }
     requestAnimationFrame(frame);

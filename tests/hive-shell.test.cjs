@@ -45,7 +45,7 @@ test("96-cell shells are deterministic and leave a safe approach through the sin
   }
 });
 
-test("a genuine v3 nursery snapshot stays byte-equivalent in simulation after deriving both geometry views", () => {
+test("v3 nursery fields survive migration and deriving both geometry views", () => {
   const raw = readFileSync(join(__dirname, "fixtures", "game-008-save-v3.json"), "utf8");
   const saved = JSON.parse(raw);
   const parsed = saves.read(raw);
@@ -54,5 +54,5 @@ test("a genuine v3 nursery snapshot stays byte-equivalent in simulation after de
   assert.ok(saved.state.brood.length >= 2);
   shell.create(parsed.save.state.hive3d.cells);
   world.create(parsed.save.state.hive3d.cells);
-  assert.deepEqual(parsed.save, saved);
+  assert.deepEqual(parsed.save, { ...saved, saveVersion: 4, state: { ...saved.state, weatherStart: saved.state.tick } });
 });

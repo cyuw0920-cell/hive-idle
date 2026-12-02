@@ -135,5 +135,45 @@
     return finish();
   }
 
-  globalThis.HiveLandscape = Object.freeze({ terrain, flowers });
+  function clouds(world, overcast) {
+    const { oval, finish } = shapes();
+    // Leave the central clearing visible in the default high camera angle.
+    const clusters = overcast
+      ? [[-9, -6, 3.1], [-11, 4, 2.6], [6, 8, 3.3], [10, 2, 3.7], [-2, -12, 3.0]]
+      : [[-13, 6, 2.7], [9, -8, 2.8], [1, 13, 2.3]];
+    const tint = overcast ? [.73, .78, .86] : [.88, .92, .95];
+    for (const [x, z, size] of clusters) {
+      const y = world.sky + 3.7 + .9 * Math.cos(x);
+      oval([x, y, z], [size, .62, 1.39], tint, 12, .2);
+      oval([x - size * .39, y + .49, z + .23], [size * .56, .94, 1.17], tint, 12, .2);
+      oval([x + size * .24, y + .78, z - .22], [size * .51, 1.13, 1.11], tint, 12, -.3);
+    }
+    return finish();
+  }
+
+  function rain(world) {
+    const dropCount = 600;
+    const data = new Float32Array(dropCount * 20);
+    let seed = 64591;
+    const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    for (let i = 0; i < dropCount; i++) {
+      const span = i % 3 === 0 ? 12 : 27;
+      const x = (random() - .5) * span, z = (random() - .5) * span * .86;
+      let floor = world.ground + .08;
+      for (const [min, max] of world.obstacles) {
+        if (x >= min[0] - .16 && x <= max[0] + .16 && z >= min[2] - .16 && z <= max[2] + .16) {
+          floor = Math.max(floor, max[1] + .10);
+        }
+      }
+      const timeShift = random();
+      const tint = [.72, .82, .96];
+      data.set([x, floor, z, ...tint, 0, 0, 0, timeShift,
+        x - .10, floor, z + .05, ...tint, -.85, 0, 0, timeShift], i * 20);
+    }
+    return { data, ceiling: world.sky + 4.4 };
+  }
+
+  const landscape = Object.freeze({ terrain, flowers, clouds, rain });
+  if (typeof module === "object") module.exports = landscape;
+  else globalThis.HiveLandscape = landscape;
 })();

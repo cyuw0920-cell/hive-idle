@@ -82,11 +82,11 @@
   function flightPoint(world, bee, index, frame = 0) {
     const flower = world.flowers[bee.target];
     if (!flower || bee.phase === "rest") return null;
-    const t = Math.min(1, (bee.elapsed + frame) / colony.phaseTicks(bee.phase, bee.target));
+    const { phase, progress: t } = colony.flightProgress(bee, frame);
     const [x, y, z] = flower.bloom;
     const bloom = [x, y + .25, z];
     const lane = (index % 7 - 3) * .12;
-    if (bee.phase === "gather") {
+    if (phase === "gather") {
       const taper = Math.sin(Math.PI * t);
       const sway = (index % 5 - 2) * .09;
       return { x: x + (sway + Math.sin(t * 6.28) * .19) * taper,
@@ -94,7 +94,7 @@
         carrying: false };
     }
 
-    const p = travel(world, bloom, bee.target, index, bee.phase === "inbound", t);
+    const p = travel(world, bloom, bee.target, index, phase === "inbound", t);
     return p && { x: p[0], y: p[1], z: p[2], carrying: bee.cargo > 0 };
   }
 

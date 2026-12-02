@@ -17,14 +17,22 @@
     const vertexShader = compile(gl.VERTEX_SHADER, `
       attribute vec3 position;
       attribute vec3 color;
-      attribute float growing;
+      attribute float growing, dropTip;
       uniform vec3 center, right, up, towardEye;
       uniform vec4 projection;
-      uniform float distance, growth, pointSize;
+      uniform float distance, growth, pointSize, rainClock, rainCeiling;
+      uniform mediump float weatherMode;
+      uniform vec3 cloudOffset;
       varying vec3 tint;
       varying float eyeDepth;
       void main() {
-        vec3 point = position - center;
+        vec3 point = position;
+        if (weatherMode > 1.5) {
+          point.y += .85 + dropTip + fract(growing - rainClock) * (rainCeiling - position.y - .85);
+        } else if (weatherMode > .5) {
+          point += cloudOffset;
+        }
+        point -= center;
         float depth = distance - dot(point, towardEye);
         eyeDepth = depth;
         gl_Position = vec4(dot(point, right) * projection.x, dot(point, up) * projection.y,
@@ -37,10 +45,18 @@
       precision mediump float;
       varying vec3 tint;
       varying float eyeDepth;
-      uniform float beeMode, haze;
+      uniform float beeMode, haze, cloudCover, opacity;
+      uniform mediump float weatherMode;
       void main() {
+        if (weatherMode > .5) {
+          vec3 color = weatherMode > 1.5 ? tint : mix(tint, tint * vec3(.77, .80, .86), cloudCover);
+          gl_FragColor = vec4(color, opacity);
+          return;
+        }
         if (beeMode < .5) {
-          gl_FragColor = vec4(mix(tint, vec3(.847, .910, .741), haze * smoothstep(42., 87., eyeDepth)), 1.0);
+          vec3 mist = mix(vec3(.847, .910, .741), vec3(.59, .67, .70), cloudCover);
+          vec3 lit = tint * mix(vec3(1.), vec3(.70, .75, .85), cloudCover);
+          gl_FragColor = vec4(mix(lit, mist, haze * smoothstep(42., 87., eyeDepth)), 1.0);
           return;
         }
         vec2 p = (gl_PointCoord - .5) * 2.0;
@@ -71,13 +87,16 @@
     gl.deleteShader(vertexShader);
     gl.deleteShader(fragmentShader);
     gl.useProgram(program);
-    const uniforms = Object.fromEntries(["center", "right", "up", "towardEye", "projection", "distance", "growth", "pointSize", "beeMode", "haze"]
+    const uniforms = Object.fromEntries(["center", "right", "up", "towardEye", "projection", "distance", "growth", "pointSize", "beeMode", "haze",
+      "weatherMode", "rainClock", "rainCeiling", "cloudOffset", "opacity", "cloudCover"]
       .map((name) => [name, gl.getUniformLocation(program, name)]));
     const buffer = gl.createBuffer();
     const beeBuffer = gl.createBuffer();
     const terrainBuffer = gl.createBuffer();
     const flowerBuffer = gl.createBuffer();
-    const attributes = [["position", 3, 0], ["color", 3, 12], ["growing", 1, 36]]
+    const cloudBuffers = [gl.createBuffer(), gl.createBuffer()];
+    const rainBuffer = gl.createBuffer();
+    const attributes = [["position", 3, 0], ["color", 3, 12], ["dropTip", 1, 24], ["growing", 1, 36]]
       .map(([name, size, offset]) => ({ location: gl.getAttribLocation(program, name), size, offset }));
     for (const { location } of attributes) gl.enableVertexAttribArray(location);
 
@@ -93,6 +112,7 @@
     let worldBounds;
     let terrainVertices = 0;
     let flowerVertices = 0;
+    let atmosphere;
 
     function upload(target, data, usage) {
       gl.bindBuffer(gl.ARRAY_BUFFER, target);
@@ -107,6 +127,12 @@
 
     function setFlowers(data) {
       flowerVertices = upload(flowerBuffer, data, gl.DYNAMIC_DRAW);
+    }
+
+    function setAtmosphere(clouds, rain) {
+      const cloudVertices = clouds.map((data, index) => upload(cloudBuffers[index], data, gl.STATIC_DRAW));
+      const rainVertices = upload(rainBuffer, rain.data, gl.STATIC_DRAW);
+      atmosphere = { cloudVertices, rainVertices, rainCeiling: rain.ceiling };
     }
 
     function setCells(cells, growFrom = cells.length, portal) {
@@ -126,7 +152,34 @@
       gl.drawArrays(gl.POINTS, 0, workers.length);
     }
 
-    function draw({ yaw, pitch, zoom }, { growth = 1, workers = [], overview = false, emergence } = {}) {
+    function drawAtmosphere(weather) {
+      const { cover, rainfall, motion } = weather;
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.uniform1f(uniforms.weatherMode, 1);
+      gl.uniform3f(uniforms.cloudOffset, 1.18 * Math.sin(motion * .033), 0, .66 * Math.sin(motion * .021));
+      bind(cloudBuffers[0]);
+      gl.uniform1f(uniforms.opacity, .37 + .12 * cover);
+      gl.drawArrays(gl.TRIANGLES, 0, atmosphere.cloudVertices[0]);
+      if (cover > 0) {
+        bind(cloudBuffers[1]);
+        gl.uniform1f(uniforms.opacity, .49 * cover);
+        gl.drawArrays(gl.TRIANGLES, 0, atmosphere.cloudVertices[1]);
+      }
+      if (rainfall > 0) {
+        bind(rainBuffer);
+        gl.uniform1f(uniforms.weatherMode, 2);
+        gl.uniform1f(uniforms.rainClock, (motion * .79) % 1);
+        gl.uniform1f(uniforms.rainCeiling, atmosphere.rainCeiling);
+        gl.uniform1f(uniforms.opacity, .22 + .42 * rainfall);
+        gl.drawArrays(gl.LINES, 0, 2 * Math.floor(atmosphere.rainVertices * rainfall / 2));
+      }
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
+    function draw({ yaw, pitch, zoom }, { growth = 1, workers = [], overview = false, emergence, weather } = {}) {
       const dpr = Math.min(devicePixelRatio, 2);
       const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
       const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
@@ -145,7 +198,11 @@
       // Allow an upward-looking view at the shell while keeping the camera above the meadow.
       if (worldBounds) pitch = Math.max(pitch, Math.asin(Math.max(-1,
         Math.min(1, (worldBounds.ground + .36 - framing.center[1]) / distance))));
+      const cover = weather?.cover ?? 0;
       gl.uniform1f(uniforms.haze, worldBounds ? 1 : 0);
+      gl.uniform1f(uniforms.cloudCover, cover);
+      gl.uniform1f(uniforms.weatherMode, 0);
+      if (weather) gl.clearColor(.86 - cover * .31, .93 - cover * .30, .91 - cover * .22, 1);
       const f = 1 / Math.tan(halfAngle);
       const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
       gl.uniform3fv(uniforms.center, framing.center);
@@ -173,9 +230,10 @@
         gl.uniform1f(uniforms.pointSize, emergence.size * dpr);
         drawWorkers([emergence], 3);
       }
+      if (atmosphere && weather) drawAtmosphere(weather);
     }
 
-    return { setCells, setTerrain, setFlowers, draw };
+    return { setCells, setTerrain, setFlowers, setAtmosphere, draw };
   }
 
   globalThis.HiveRenderer = Object.freeze({ create });

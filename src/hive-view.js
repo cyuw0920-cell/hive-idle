@@ -11,7 +11,8 @@
     let shownCount = 0;
     let startedAt = -Infinity;
     let overview = true;
-    const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 850;
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const duration = reducedMotion ? 0 : 850;
     const orbit = HiveOrbit.attach(canvas, () => {}, {
       minPitch: -.48, initial: { yaw: -.71, pitch: .61, zoom: 1 },
     });
@@ -55,6 +56,7 @@
         scene = HiveWorld.create(cells);
         renderer.setCells(cells, animate && duration ? shownCount : cells.length, scene.portal);
         renderer.setTerrain(HiveLandscape.terrain(scene), scene.camera);
+        renderer.setAtmosphere([HiveLandscape.clouds(scene, false), HiveLandscape.clouds(scene, true)], HiveLandscape.rain(scene));
         nectarSignature = undefined;
         layout = state.hive3d;
         shownCount = cells.length;
@@ -76,7 +78,9 @@
         x: scene.portal.x - .24 - age * .022, y: scene.portal.y + .08 + age * .011,
         z: scene.portal.z, size: 17 + age * .32,
       } : undefined;
-      renderer.draw(orbit.camera, { growth, workers, overview, emergence });
+      const weather = HiveWeather.sample(state.tick, state.weatherStart, fraction);
+      weather.motion = reducedMotion ? 0 : (state.tick + fraction) * Colony.settings.stepMs / 1000;
+      renderer.draw(orbit.camera, { growth, workers, overview, emergence, weather });
       const note = emergence ? "新工蜂羽化。" : elapsed < 5000 ? "蜂群剛擴建到第 " + shownCount + " 格。" : "";
       if (message.textContent !== note) message.textContent = note;
     }

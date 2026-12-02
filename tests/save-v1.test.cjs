@@ -9,15 +9,16 @@ const saves = require("../src/save.js");
 const legacyRaw = readFileSync(join(__dirname, "fixtures", "game-001-save-v1.json"), "utf8");
 const legacy = JSON.parse(legacyRaw);
 
-test("migration preserves all GAME-001 state and creates a stable v3 layout", () => {
+test("migration preserves all GAME-001 state and creates a stable layout", () => {
   const first = saves.read(legacyRaw);
   assert.equal(first.kind, "ready");
   assert.equal(first.sourceVersion, 1);
-  assert.equal(first.save.saveVersion, 3);
+  assert.equal(first.save.saveVersion, 4);
   assert.equal(first.save.savedAt, legacy.savedAt);
-  const { hive3d, queen, buildAt, emergence, brood, ...core } = first.save.state;
+  const { hive3d, queen, buildAt, emergence, brood, weatherStart, ...core } = first.save.state;
   const { brood: oldBrood, ...oldCore } = legacy.state;
   assert.deepEqual(core, oldCore);
+  assert.equal(weatherStart, core.tick);
   assert.deepEqual(brood, []);
   assert.equal(queen.credit, oldBrood !== null);
   assert.ok(buildAt > core.tick);
@@ -26,7 +27,7 @@ test("migration preserves all GAME-001 state and creates a stable v3 layout", ()
   assert.ok(space.validLayout(hive3d, core.cells.length));
   assert.deepEqual(saves.read(legacyRaw).save.state.hive3d, hive3d);
   const restored = saves.read(saves.write(first.save.state, legacy.savedAt));
-  assert.equal(restored.sourceVersion, 3);
+  assert.equal(restored.sourceVersion, 4);
   assert.deepEqual(restored.save, first.save);
 });
 
@@ -47,7 +48,7 @@ test("live and offline simulation append exactly one connected slot per expansio
   assert.deepEqual(saves.read(saves.write(live)).save.state, live);
 });
 
-test("v3 keeps actual stored coordinates and rejects mismatched or disconnected layouts", () => {
+test("current saves keep actual stored coordinates and rejects mismatched or disconnected layouts", () => {
   const snapshot = saves.read(legacyRaw).save;
   const cells = [{ q: 0, r: 0, layer: 0 }, { q: 0, r: 0, layer: 1 }, { q: 0, r: 0, layer: 2 }];
   snapshot.state.hive3d.cells = cells;

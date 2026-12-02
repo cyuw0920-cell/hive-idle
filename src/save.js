@@ -6,7 +6,7 @@
   const nursery = typeof module === "object" ? require("./nursery.js") : Nursery;
   const { settings } = colony;
   const key = "hive-idle.save";
-  const saveVersion = 3;
+  const saveVersion = 4;
   const offlineLimitMs = 20 * 60 * 1000;
   const migrations = Object.freeze({
     1(save) {
@@ -23,6 +23,11 @@
       return { ...save, saveVersion: 3,
         state: { ...state, ...colony.stageTwo(state.tick, state.cells.length, state.brood !== null) } };
     },
+    3(save) {
+      const state = save.state;
+      if (!validCoreState(state, false)) return null;
+      return { ...save, saveVersion: 4, state: { ...state, weatherStart: state.tick } };
+    },
   });
   const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
     Number.isSafeInteger(value) && value >= min && value <= max;
@@ -35,18 +40,25 @@
       && cell.r === colony.hiveSite(index).r);
   }
 
-  function validWorker(bee) {
-    if (!object(bee) || !["rest", "outbound", "gather", "inbound"].includes(bee.phase)) return false;
+  function validWorker(bee, allowShelter) {
+    if (!object(bee)) return false;
+    if (bee.phase === "shelter") {
+      if (!allowShelter || !integer(bee.target, 0, colony.flowerSites.length - 1) ||
+          !object(bee.recall) || !["outbound", "gather"].includes(bee.recall.phase)) return false;
+      return integer(bee.recall.elapsed, 1, colony.phaseTicks(bee.recall.phase, bee.target)) &&
+        integer(bee.elapsed, 0, colony.shelterTicks(bee) - 1) && bee.cargo === 0;
+    }
+    if (Object.hasOwn(bee, "recall") || !["rest", "outbound", "gather", "inbound"].includes(bee.phase)) return false;
     if (bee.phase === "rest" ? bee.target !== null : !integer(bee.target, 0, colony.flowerSites.length - 1)) return false;
     if (!integer(bee.elapsed, 0, colony.phaseTicks(bee.phase, bee.target) - 1)) return false;
     return integer(bee.cargo, 0, bee.phase === "inbound" ? settings.load : 0);
   }
 
-  function validCoreState(state) {
+  function validCoreState(state, allowShelter = true) {
     return object(state) && integer(state.tick, 0, Number.MAX_SAFE_INTEGER - 100_000) && integer(state.nectar, 0) &&
       integer(state.delivered, state.nectar) && validCells(state.cells) &&
       Array.isArray(state.bees) && state.bees.length >= 1 && state.bees.length <= nursery.maxWorkers &&
-      state.bees.every(validWorker) &&
+      state.bees.every((bee) => validWorker(bee, allowShelter)) &&
       integer(state.nextFlower, 0, colony.flowerSites.length - 1) &&
       Array.isArray(state.flowers) && state.flowers.length === colony.flowerSites.length &&
       state.flowers.every((flower) => object(flower) && integer(flower.nectar, 0, settings.flowerCapacity) &&
@@ -57,7 +69,7 @@
   }
 
   function validLegacy(state) {
-    if (!validCoreState(state) || state.cells.length > 19 || state.bees.length > 2 * state.cells.length) return false;
+    if (!validCoreState(state, false) || state.cells.length > 19 || state.bees.length > 2 * state.cells.length) return false;
     return state.brood === null || (state.cells.length > 1 && state.bees.length < 2 * state.cells.length &&
       integer(state.brood, 1, 120));
   }
@@ -94,6 +106,7 @@
         if (!object(save) || save.saveVersion !== version + 1) return { kind: "invalid" };
       }
       if (!integer(save.savedAt, 0) || !validCoreState(save.state) ||
+          !integer(save.state.weatherStart, 0, save.state.tick) ||
           !space.validLayout(save.state.hive3d, save.state.cells.length) || !validNursery(save.state)) return { kind: "invalid" };
       return { kind: "ready", save, sourceVersion };
     } catch {
@@ -107,7 +120,7 @@
 
   function catchUp(save, now = Date.now(), sourceVersion = saveVersion) {
     // Time spent under the old rules cannot create a retrospective v3 nursery or building queue.
-    if (sourceVersion < saveVersion) return { ticks: 0, delivered: 0, capped: false };
+    if (sourceVersion < 3) return { ticks: 0, delivered: 0, capped: false };
     const elapsed = Math.max(0, now - save.savedAt);
     const ticks = Math.floor(Math.min(elapsed, offlineLimitMs) / settings.stepMs);
     const previous = save.state.delivered;

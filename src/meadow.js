@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const { settings, flowerSites, home, beePosition, phaseTicks } = Colony;
+  const { settings, flowerSites, home, beePosition } = Colony;
   const entryY = 29;
   const palette = [
     ["#e88e3e", "#fff1b7"], ["#8b71b1", "#f6daf6"], ["#c97090", "#fce0dd"],
@@ -122,9 +122,7 @@
       state.bees.forEach((bee, i) => {
         if (bee.phase === "rest") return;
         const pos = beePosition(bee, fraction);
-        const elapsed = Math.min(1, (bee.elapsed + fraction) / phaseTicks(bee.phase, bee.target));
-        const progress = bee.phase === "outbound" ? elapsed : bee.phase === "inbound" ? 1 - elapsed : 1;
-        const y = pos.y + (entryY - home.y) * (1 - progress);
+        const y = pos.y + (entryY - home.y) * (1 - pos.progress);
         const sway = 3.2 * Math.sin(time / 170 + i * 1.78);
         const wings = 2.6 * Math.sin(time / 29 + i);
         drawBee(ctx, pos.x, y + sway, pos.left, wings, bee.cargo);

@@ -3,6 +3,7 @@
 
   const space = typeof module === "object" ? require("./hive-space.js") : globalThis.HiveGrowth;
   const nursery = typeof module === "object" ? require("./nursery.js") : Nursery;
+  const weather = typeof module === "object" ? require("./weather.js") : HiveWeather;
   const maxCells = 96;
   const settings = Object.freeze({
     stepMs: 100, width: 900, height: 500, hexRadius: 32, hiveRadius: 6,
@@ -59,7 +60,7 @@
       tick: 0, nectar: 0, delivered: 0, cells: [{ ...sites[0] }],
       hive3d: space.layoutForCount(1, seed),
       bees: [worker()], flowers: flowerSites.map(() => ({ nectar: settings.flowerCapacity, regen: 0 })),
-      ...stageTwo(0, 1), nextFlower: 0,
+      ...stageTwo(0, 1), nextFlower: 0, weatherStart: 0,
       events: [{ tick: 0, text: "第一隻工蜂在蜂巢安家。" }],
     };
   }
@@ -94,16 +95,28 @@
       }
     }
 
+    const age = weather.position(state.tick, state.weatherStart);
+    const raining = weather.phase(age) === "rainy";
+    if (age === weather.rainAt) record(state, "開始下雨，外勤工蜂返回巢口避雨。");
+    if (age === weather.clearAt) record(state, "雨停了，工蜂恢復外勤。");
     const claims = flowerSites.map(() => 0);
     for (const bee of state.bees) {
-      if (bee.phase === "outbound" || bee.phase === "gather") claims[bee.target]++;
+      if (!raining && (bee.phase === "outbound" || bee.phase === "gather")) claims[bee.target]++;
     }
     for (const bee of state.bees) {
+      if (raining && (bee.phase === "outbound" || bee.phase === "gather")) {
+        bee.recall = { phase: bee.phase, elapsed: bee.elapsed + 1 };
+        bee.phase = "shelter";
+        bee.elapsed = 0;
+        continue;
+      }
       bee.elapsed++;
-      if (bee.elapsed < phaseTicks(bee.phase, bee.target)) continue;
+      const duration = bee.phase === "shelter" ? shelterTicks(bee) : phaseTicks(bee.phase, bee.target);
+      if (bee.elapsed < duration) continue;
       bee.elapsed = 0;
       switch (bee.phase) {
         case "rest": {
+          if (raining) break;
           const target = chooseFlower(state, claims);
           if (target === null) break;
           claims[target]++;
@@ -123,6 +136,9 @@
           bee.phase = "inbound";
           break;
         }
+        case "shelter":
+          delete bee.recall;
+          // Empty workers use the same arrival and rest handling as returning collectors.
         case "inbound":
           state.nectar += bee.cargo;
           state.delivered += bee.cargo;
@@ -149,21 +165,40 @@
     return state;
   }
 
+  function shelterTicks(bee) {
+    const { phase, elapsed } = bee.recall;
+    return elapsed + (phase === "gather" ? flightTicks[bee.target] : 0);
+  }
+
+  function flightProgress(bee, frame = 0) {
+    const time = bee.elapsed + frame;
+    if (bee.phase === "shelter") {
+      const { phase, elapsed } = bee.recall;
+      // Retrace the exact positions already flown. A gathering bee first returns to its bloom.
+      if (time < elapsed) return { phase, progress: (elapsed - time) / phaseTicks(phase, bee.target) };
+      if (phase === "outbound") return { phase, progress: 0 };
+      return { phase: "inbound", progress: Math.min(1, (time - elapsed) / flightTicks[bee.target]) };
+    }
+    return { phase: bee.phase, progress: Math.min(1, time / phaseTicks(bee.phase, bee.target)) };
+  }
+
   function beePosition(bee, frame = 0) {
-    if (bee.target === null) return { ...home, left: false };
+    if (bee.target === null) return { ...home, left: false, progress: 0 };
     const { x, y } = flowerSites[bee.target];
-    const ratio = Math.min(1, (bee.elapsed + frame) / phaseTicks(bee.phase, bee.target));
-    const progress = bee.phase === "outbound" ? ratio : bee.phase === "inbound" ? 1 - ratio : 1;
+    const { phase, progress: ratio } = flightProgress(bee, frame);
+    const progress = phase === "outbound" ? ratio : phase === "inbound" ? 1 - ratio : 1;
     return {
+      progress,
       x: home.x + (x - home.x) * progress,
       y: home.y + (y - home.y) * progress - 25 * Math.sin(Math.PI * progress),
-      left: bee.phase === "inbound" ? x > home.x : x < home.x,
+      left: bee.phase === "shelter" || phase === "inbound" ? x > home.x : x < home.x,
     };
   }
 
   const colony = Object.freeze({
     settings, flowerSites, home, maxCells, hiveSite: (index) => sites[index], cellCenter, cellKey, radius, phaseTicks,
     capacity: nursery.capacity, expansionCost, buildDelay, stageTwo, initialState, advance, beePosition,
+    shelterTicks, flightProgress,
   });
   if (typeof module === "object") module.exports = colony;
   else globalThis.Colony = colony;

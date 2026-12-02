@@ -13,7 +13,7 @@ test("mature upgrade preserves exact workers, positions and nectar, with no retr
   const source = JSON.parse(file);
   const result = saves.read(file);
   assert.equal(result.sourceVersion, 2);
-  assert.equal(result.save.saveVersion, 3);
+  assert.equal(result.save.saveVersion, 4);
   const s = result.save.state;
   assert.equal(s.cells.length, 19);
   assert.equal(s.bees.length, 38);
@@ -53,7 +53,7 @@ test("the 39th worker hatches only after an egg, larva and capped interval in th
   assert.ok(!("target" in s.queen) && !("cargo" in s.queen));
 });
 
-test("resource and brood space limit laying, and v3 replay is the same as foreground", () => {
+test("resource and brood space limit laying, and offline replay is the same as foreground", () => {
   const s = mature().state;
   const dry = structuredClone(s);
   dry.nectar = 0;
