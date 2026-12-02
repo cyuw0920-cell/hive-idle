@@ -1,0 +1,70 @@
+(() => {
+  "use strict";
+
+  const space = typeof module === "object" ? require("./hive-space.js") : HiveGrowth;
+  const times = Object.freeze({ egg: 350, larva: 650, capped: 800, lay: 620, move: 60, pause: 30 });
+  const lifetime = times.egg + times.larva + times.capped;
+  const maxWorkers = 120;
+  const limit = (count) => Math.min(6, 1 + Math.floor(count / 7));
+  const capacity = (state) => Math.min(maxWorkers, state.cells.length < 19
+    ? Math.max(2, Math.floor(state.cells.length * 1.8 + 2))
+    : 40 + Math.floor((state.cells.length - 19) * 1.25));
+  const cost = (state) => 12 + Math.floor(state.bees.length * 1.5);
+  const stage = (brood, tick) => {
+    const age = tick - brood.bornAt;
+    return age < times.egg ? "egg" : age < times.egg + times.larva ? "larva" : "capped";
+  };
+
+  function initial(tick, credit = false) {
+    return {
+      queen: { cell: 0, moveAt: tick + times.move, layAt: tick + 150, stayUntil: tick, credit },
+      brood: [], emergence: null,
+    };
+  }
+
+  function step(state, makeWorker, record) {
+    const { tick, queen, brood } = state;
+    // Preserve the newest emergence briefly so both presenters can show the same event.
+    while (brood.length && tick - brood[0].bornAt >= lifetime) {
+      const newborn = brood.shift();
+      state.bees.push(makeWorker());
+      state.emergence = { cell: newborn.cell, tick };
+      record(state, "封蓋打開，新工蜂羽化。蜂群現有 " + state.bees.length + " 隻工蜂。");
+    }
+    if (tick < queen.stayUntil) return;
+
+    const hasBrood = (index) => brood.some((young) => young.cell === index);
+    const price = cost(state);
+    const canLay = tick >= queen.layAt && state.cells.length > 1 && brood.length < limit(state.cells.length)
+      && state.bees.length + brood.length < capacity(state) && (queen.credit || state.nectar >= price);
+    if (canLay && !hasBrood(queen.cell)) {
+      if (queen.credit) queen.credit = false;
+      else state.nectar -= price;
+      brood.push({ cell: queen.cell, bornAt: tick });
+      queen.layAt = tick + times.lay;
+      queen.stayUntil = tick + times.pause;
+      queen.moveAt = queen.stayUntil + times.move;
+      record(state, "女王在蜂巢第 " + (queen.cell + 1) + " 格產下一顆卵。");
+      return;
+    }
+
+    if (tick < queen.moveAt) return;
+    queen.moveAt = tick + times.move;
+    const cells = state.hive3d.cells;
+    const neighborKeys = new Set(space.adjacent(cells[queen.cell]).map(space.key));
+    const neighbors = [];
+    cells.forEach((cell, index) => {
+      if (neighborKeys.has(space.key(cell))) neighbors.push(index);
+    });
+    const vacant = canLay ? neighbors.filter((index) => !hasBrood(index)) : [];
+    const choices = vacant.length ? vacant : neighbors;
+    if (choices.length) {
+      const offset = Math.floor(tick / times.move) + (state.hive3d.seed % 97) + queen.cell;
+      queen.cell = choices[offset % choices.length];
+    }
+  }
+
+  const nursery = Object.freeze({ initial, step, stage, times, lifetime, capacity, cost, limit, maxWorkers });
+  if (typeof module === "object") module.exports = nursery;
+  else globalThis.Nursery = nursery;
+})();

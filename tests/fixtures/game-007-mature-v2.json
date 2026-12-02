@@ -1,0 +1,495 @@
+{
+  "saveVersion": 2,
+  "savedAt": 1796194800000,
+  "state": {
+    "tick": 216000,
+    "nectar": 13000,
+    "delivered": 25992,
+    "cells": [
+      {
+        "q": 0,
+        "r": 0
+      },
+      {
+        "q": 1,
+        "r": 0
+      },
+      {
+        "q": 0,
+        "r": 1
+      },
+      {
+        "q": -1,
+        "r": 1
+      },
+      {
+        "q": -1,
+        "r": 0
+      },
+      {
+        "q": 0,
+        "r": -1
+      },
+      {
+        "q": 1,
+        "r": -1
+      },
+      {
+        "q": 2,
+        "r": 0
+      },
+      {
+        "q": 1,
+        "r": 1
+      },
+      {
+        "q": 2,
+        "r": -1
+      },
+      {
+        "q": 0,
+        "r": 2
+      },
+      {
+        "q": -1,
+        "r": 2
+      },
+      {
+        "q": -2,
+        "r": 2
+      },
+      {
+        "q": -2,
+        "r": 1
+      },
+      {
+        "q": -2,
+        "r": 0
+      },
+      {
+        "q": -1,
+        "r": -1
+      },
+      {
+        "q": 0,
+        "r": -2
+      },
+      {
+        "q": 1,
+        "r": -2
+      },
+      {
+        "q": 2,
+        "r": -2
+      }
+    ],
+    "hive3d": {
+      "seed": 424242,
+      "cells": [
+        {
+          "q": 0,
+          "r": 0,
+          "layer": 0
+        },
+        {
+          "q": 1,
+          "r": -1,
+          "layer": 0
+        },
+        {
+          "q": 0,
+          "r": 0,
+          "layer": 1
+        },
+        {
+          "q": 0,
+          "r": 1,
+          "layer": 1
+        },
+        {
+          "q": 1,
+          "r": -1,
+          "layer": 1
+        },
+        {
+          "q": 0,
+          "r": 0,
+          "layer": -1
+        },
+        {
+          "q": 0,
+          "r": -1,
+          "layer": -1
+        },
+        {
+          "q": 1,
+          "r": -1,
+          "layer": -1
+        },
+        {
+          "q": 0,
+          "r": -1,
+          "layer": 0
+        },
+        {
+          "q": -1,
+          "r": 0,
+          "layer": -1
+        },
+        {
+          "q": 1,
+          "r": -2,
+          "layer": 1
+        },
+        {
+          "q": 1,
+          "r": -2,
+          "layer": 0
+        },
+        {
+          "q": 1,
+          "r": -2,
+          "layer": -1
+        },
+        {
+          "q": -1,
+          "r": 0,
+          "layer": 0
+        },
+        {
+          "q": -2,
+          "r": 0,
+          "layer": -1
+        },
+        {
+          "q": -1,
+          "r": -1,
+          "layer": 0
+        },
+        {
+          "q": 0,
+          "r": -2,
+          "layer": -1
+        },
+        {
+          "q": 1,
+          "r": 0,
+          "layer": 1
+        },
+        {
+          "q": -2,
+          "r": 0,
+          "layer": 0
+        }
+      ]
+    },
+    "bees": [
+      {
+        "phase": "inbound",
+        "elapsed": 4,
+        "target": 1,
+        "cargo": 1
+      },
+      {
+        "phase": "gather",
+        "elapsed": 6,
+        "target": 2,
+        "cargo": 0
+      },
+      {
+        "phase": "inbound",
+        "elapsed": 20,
+        "target": 5,
+        "cargo": 1
+      },
+      {
+        "phase": "outbound",
+        "elapsed": 2,
+        "target": 5,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 0,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "outbound",
+        "elapsed": 12,
+        "target": 4,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 4,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 2,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "inbound",
+        "elapsed": 4,
+        "target": 0,
+        "cargo": 1
+      },
+      {
+        "phase": "rest",
+        "elapsed": 0,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 2,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "outbound",
+        "elapsed": 22,
+        "target": 3,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 4,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 2,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 0,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 2,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 0,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 2,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 2,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 0,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 2,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 0,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 2,
+        "target": null,
+        "cargo": 0
+      },
+      {
+        "phase": "rest",
+        "elapsed": 6,
+        "target": null,
+        "cargo": 0
+      }
+    ],
+    "flowers": [
+      {
+        "nectar": 0,
+        "regen": 38
+      },
+      {
+        "nectar": 0,
+        "regen": 34
+      },
+      {
+        "nectar": 1,
+        "regen": 26
+      },
+      {
+        "nectar": 1,
+        "regen": 22
+      },
+      {
+        "nectar": 1,
+        "regen": 13
+      },
+      {
+        "nectar": 1,
+        "regen": 2
+      }
+    ],
+    "brood": null,
+    "nextFlower": 0,
+    "events": [
+      {
+        "tick": 215990,
+        "text": "工蜂帶回 1 滴花蜜。"
+      },
+      {
+        "tick": 215986,
+        "text": "工蜂帶回 1 滴花蜜。"
+      },
+      {
+        "tick": 215974,
+        "text": "工蜂帶回 1 滴花蜜。"
+      },
+      {
+        "tick": 215970,
+        "text": "工蜂帶回 1 滴花蜜。"
+      },
+      {
+        "tick": 215966,
+        "text": "工蜂帶回 1 滴花蜜。"
+      },
+      {
+        "tick": 215952,
+        "text": "工蜂帶回 1 滴花蜜。"
+      },
+      {
+        "tick": 215940,
+        "text": "工蜂帶回 1 滴花蜜。"
+      },
+      {
+        "tick": 215936,
+        "text": "工蜂帶回 1 滴花蜜。"
+      },
+      {
+        "tick": 215924,
+        "text": "工蜂帶回 1 滴花蜜。"
+      },
+      {
+        "tick": 215920,
+        "text": "工蜂帶回 1 滴花蜜。"
+      },
+      {
+        "tick": 215916,
+        "text": "工蜂帶回 1 滴花蜜。"
+      },
+      {
+        "tick": 215902,
+        "text": "工蜂帶回 1 滴花蜜。"
+      }
+    ]
+  }
+}

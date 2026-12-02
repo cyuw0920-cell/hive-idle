@@ -1,0 +1,127 @@
+{
+  "saveVersion": 1,
+  "savedAt": 1796187600000,
+  "state": {
+    "tick": 765,
+    "nectar": 10,
+    "delivered": 114,
+    "cells": [
+      {
+        "q": 0,
+        "r": 0
+      },
+      {
+        "q": 1,
+        "r": 0
+      },
+      {
+        "q": 0,
+        "r": 1
+      }
+    ],
+    "bees": [
+      {
+        "phase": "outbound",
+        "elapsed": 5,
+        "target": 4,
+        "cargo": 0
+      },
+      {
+        "phase": "outbound",
+        "elapsed": 23,
+        "target": 3,
+        "cargo": 0
+      },
+      {
+        "phase": "inbound",
+        "elapsed": 3,
+        "target": 1,
+        "cargo": 6
+      },
+      {
+        "phase": "inbound",
+        "elapsed": 1,
+        "target": 2,
+        "cargo": 6
+      }
+    ],
+    "flowers": [
+      {
+        "nectar": 7,
+        "regen": 3
+      },
+      {
+        "nectar": 5,
+        "regen": 49
+      },
+      {
+        "nectar": 5,
+        "regen": 41
+      },
+      {
+        "nectar": 10,
+        "regen": 37
+      },
+      {
+        "nectar": 9,
+        "regen": 28
+      },
+      {
+        "nectar": 8,
+        "regen": 17
+      }
+    ],
+    "brood": 89,
+    "nextFlower": 5,
+    "events": [
+      {
+        "tick": 752,
+        "text": "工蜂帶回 6 滴花蜜。"
+      },
+      {
+        "tick": 734,
+        "text": "蜂群用 18 滴花蜜開始育蜂。"
+      },
+      {
+        "tick": 734,
+        "text": "工蜂帶回 6 滴花蜜。"
+      },
+      {
+        "tick": 726,
+        "text": "新工蜂羽化，總共 4 隻工蜂。"
+      },
+      {
+        "tick": 724,
+        "text": "工蜂帶回 6 滴花蜜。"
+      },
+      {
+        "tick": 686,
+        "text": "工蜂帶回 6 滴花蜜。"
+      },
+      {
+        "tick": 672,
+        "text": "蜂群用 26 滴花蜜擴建了第 3 格蜂巢。"
+      },
+      {
+        "tick": 672,
+        "text": "工蜂帶回 6 滴花蜜。"
+      },
+      {
+        "tick": 664,
+        "text": "工蜂帶回 6 滴花蜜。"
+      },
+      {
+        "tick": 620,
+        "text": "工蜂帶回 6 滴花蜜。"
+      },
+      {
+        "tick": 614,
+        "text": "工蜂帶回 6 滴花蜜。"
+      },
+      {
+        "tick": 606,
+        "text": "蜂群用 16 滴花蜜開始育蜂。"
+      }
+    ]
+  }
+}

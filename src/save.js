@@ -1,0 +1,121 @@
+(() => {
+  "use strict";
+
+  const colony = typeof module === "object" ? require("./colony.js") : globalThis.Colony;
+  const space = typeof module === "object" ? require("./hive-space.js") : globalThis.HiveGrowth;
+  const nursery = typeof module === "object" ? require("./nursery.js") : Nursery;
+  const { settings } = colony;
+  const key = "hive-idle.save";
+  const saveVersion = 3;
+  const offlineLimitMs = 20 * 60 * 1000;
+  const migrations = Object.freeze({
+    1(save) {
+      if (!validLegacy(save.state)) return null;
+      return {
+        ...save,
+        saveVersion: 2,
+        state: { ...save.state, hive3d: space.layoutForCount(save.state.cells.length) },
+      };
+    },
+    2(save) {
+      const state = save.state;
+      if (!validLegacy(state) || !space.validLayout(state.hive3d, state.cells.length)) return null;
+      return { ...save, saveVersion: 3,
+        state: { ...state, ...colony.stageTwo(state.tick, state.cells.length, state.brood !== null) } };
+    },
+  });
+  const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
+    Number.isSafeInteger(value) && value >= min && value <= max;
+  const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+  function validCells(cells) {
+    if (!Array.isArray(cells) || cells.length < 1 || cells.length > colony.maxCells) return false;
+    // Version 1 writes ring-order coordinates. Check them before letting expansion append to the list.
+    return cells.every((cell, index) => object(cell) && cell.q === colony.hiveSite(index).q
+      && cell.r === colony.hiveSite(index).r);
+  }
+
+  function validWorker(bee) {
+    if (!object(bee) || !["rest", "outbound", "gather", "inbound"].includes(bee.phase)) return false;
+    if (bee.phase === "rest" ? bee.target !== null : !integer(bee.target, 0, colony.flowerSites.length - 1)) return false;
+    if (!integer(bee.elapsed, 0, colony.phaseTicks(bee.phase, bee.target) - 1)) return false;
+    return integer(bee.cargo, 0, bee.phase === "inbound" ? settings.load : 0);
+  }
+
+  function validCoreState(state) {
+    return object(state) && integer(state.tick, 0, Number.MAX_SAFE_INTEGER - 100_000) && integer(state.nectar, 0) &&
+      integer(state.delivered, state.nectar) && validCells(state.cells) &&
+      Array.isArray(state.bees) && state.bees.length >= 1 && state.bees.length <= nursery.maxWorkers &&
+      state.bees.every(validWorker) &&
+      integer(state.nextFlower, 0, colony.flowerSites.length - 1) &&
+      Array.isArray(state.flowers) && state.flowers.length === colony.flowerSites.length &&
+      state.flowers.every((flower) => object(flower) && integer(flower.nectar, 0, settings.flowerCapacity) &&
+        integer(flower.regen, 0, flower.nectar === settings.flowerCapacity ? 0 : settings.regenTicks - 1)) &&
+      Array.isArray(state.events) && state.events.length <= 12 &&
+      state.events.every((event) => object(event) && integer(event.tick, 0, state.tick) &&
+        typeof event.text === "string" && event.text.length <= 160);
+  }
+
+  function validLegacy(state) {
+    if (!validCoreState(state) || state.cells.length > 19 || state.bees.length > 2 * state.cells.length) return false;
+    return state.brood === null || (state.cells.length > 1 && state.bees.length < 2 * state.cells.length &&
+      integer(state.brood, 1, 120));
+  }
+
+  function validNursery(state) {
+    const { queen, brood, emergence, tick } = state;
+    const validIndex = (index) => integer(index, 0, state.cells.length - 1);
+    if (!object(queen) || !validIndex(queen.cell) || !integer(queen.moveAt, 0) ||
+        !integer(queen.layAt, 0) || !integer(queen.stayUntil, 0) || typeof queen.credit !== "boolean" ||
+        !integer(state.buildAt, 0) || !Array.isArray(brood) || brood.length > nursery.limit(state.cells.length) ||
+        brood.length + state.bees.length > nursery.maxWorkers) return false;
+    const used = new Set();
+    let last = -1;
+    for (const young of brood) {
+      if (!object(young) || !validIndex(young.cell) || used.has(young.cell) ||
+          !integer(young.bornAt, Math.max(0, tick - nursery.lifetime + 1), tick) || young.bornAt <= last) return false;
+      used.add(young.cell);
+      last = young.bornAt;
+    }
+    return emergence === null || (object(emergence) && validIndex(emergence.cell) && integer(emergence.tick, 0, tick));
+  }
+
+  function read(raw) {
+    if (raw === null) return { kind: "empty" };
+    try {
+      let save = JSON.parse(raw);
+      if (!object(save) || !integer(save.saveVersion, 1)) return { kind: "invalid" };
+      const sourceVersion = save.saveVersion;
+      if (sourceVersion > saveVersion) return { kind: "future" };
+      while (save.saveVersion < saveVersion) {
+        const version = save.saveVersion;
+        if (!Object.hasOwn(migrations, version)) return { kind: "unsupported" };
+        save = migrations[version](save);
+        if (!object(save) || save.saveVersion !== version + 1) return { kind: "invalid" };
+      }
+      if (!integer(save.savedAt, 0) || !validCoreState(save.state) ||
+          !space.validLayout(save.state.hive3d, save.state.cells.length) || !validNursery(save.state)) return { kind: "invalid" };
+      return { kind: "ready", save, sourceVersion };
+    } catch {
+      return { kind: "invalid" };
+    }
+  }
+
+  function write(state, now = Date.now()) {
+    return JSON.stringify({ saveVersion, savedAt: now, state });
+  }
+
+  function catchUp(save, now = Date.now(), sourceVersion = saveVersion) {
+    // Time spent under the old rules cannot create a retrospective v3 nursery or building queue.
+    if (sourceVersion < saveVersion) return { ticks: 0, delivered: 0, capped: false };
+    const elapsed = Math.max(0, now - save.savedAt);
+    const ticks = Math.floor(Math.min(elapsed, offlineLimitMs) / settings.stepMs);
+    const previous = save.state.delivered;
+    colony.advance(save.state, ticks);
+    return { ticks, delivered: save.state.delivered - previous, capped: elapsed > offlineLimitMs };
+  }
+
+  const saves = Object.freeze({ key, saveVersion, offlineLimitMs, read, write, catchUp });
+  if (typeof module === "object") module.exports = saves;
+  else globalThis.HiveSaves = saves;
+})();

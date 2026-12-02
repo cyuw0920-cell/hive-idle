@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#162722">
+  <title>立體蜂巢原型｜蜂巢放置</title>
+  <link rel="stylesheet" href="prototype.css">
+  <script defer src="../src/hive-space.js"></script>
+  <script defer src="../src/hive-orbit.js"></script>
+  <script defer src="../src/hive-shell.js"></script>
+  <script defer src="../src/hive-renderer.js"></script>
+  <script defer src="viewer.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div><a href="../index.html">返回 2D 遊戲</a><h1>立體蜂巢原型</h1></div>
+      <div class="counts" aria-label="生長規模">
+        <span>蜂巢格 <strong id="cell-count">1</strong></span>
+        <span>生長層 <strong id="layer-count">1</strong></span>
+      </div>
+    </header>
+    <section class="viewport" aria-label="立體蜂巢觀察窗">
+      <canvas id="hive-view" tabindex="0" aria-label="用方向鍵旋轉，使用加號、減號縮放，Home 置中" aria-describedby="view-help"></canvas>
+      <p class="caption" id="view-help">拖曳旋轉 · 滾輪或雙指縮放 · 方向鍵也可旋轉</p>
+      <p id="view-error" role="status" hidden></p>
+    </section>
+    <div class="controls">
+      <label for="target-count">觀察規模</label>
+      <select id="target-count">
+        <option value="20">20 格</option>
+        <option value="35">35 格</option>
+        <option value="50" selected>50 格</option>
+      </select>
+      <button type="button" id="toggle-growth" aria-pressed="false">暫停生長</button>
+      <button type="button" id="new-colony">觀察新蜂巢</button>
+      <button type="button" id="fit-view">置中並縮放至全景</button>
+    </div>
+    <p class="growth-status" id="growth-status">蜂巢正在從第一格向外生長。</p>
+  </main>
+</body>
+</html>

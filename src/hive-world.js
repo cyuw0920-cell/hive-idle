@@ -1,0 +1,116 @@
+(() => {
+  "use strict";
+
+  const colony = typeof module === "object" ? require("./colony.js") : Colony;
+  const space = typeof module === "object" ? require("./hive-space.js") : HiveGrowth;
+  const flight = typeof module === "object" ? require("./hive-flight.js") : HiveFlight;
+  const shell = typeof module === "object" ? require("./hive-shell.js") : HiveShell;
+  const routes = new WeakMap();
+
+  function treeAt([tx, tz], y, forkHeight, foot) {
+    const base = [tx, y - .02, tz];
+    const fork = [tx + .10, forkHeight, tz];
+    const trunkTop = [tx - .34, 1.36, tz - .21];
+    const crown = [tx - .64, 1.93, tz - .42];
+    const mid = [tx * .58, forkHeight + .11, tz * .54];
+    const end = [-.52, forkHeight + .23, -.23];
+    const branch = (from, to, start, end, sides = 8, tone = 1) => ({ from, to, start, end, sides, tone });
+    const branches = [
+      branch(base, fork, .72, .51, 9),
+      branch(fork, trunkTop, .51, .32, 9),
+      branch(trunkTop, crown, .32, .16),
+      branch(fork, mid, .49, .42),
+      branch(mid, end, .42, .30),
+      branch(end, [0, foot + .018, 0], .30, .225, 8, 1.07),
+      branch([tx - .20, .68, tz - .08], [tx - 1.34, 1.53, tz - .72], .31, .13, 7),
+      branch([tx - .33, 1.20, tz - .28], [tx - .19, 1.78, tz - 1.48], .23, .11, 7),
+    ];
+    const crowns = [
+      { center: [tx - .60, 1.89, tz - .51], radii: [1.29, 1.06, 1.06], tint: [.52, .69, .36], sides: 9, turn: .3 },
+      { center: [tx - 1.54, 1.55, tz - .76], radii: [1.08, .80, .97], tint: [.42, .61, .34], sides: 8, turn: -.4 },
+      { center: [tx - .32, 1.93, tz - 1.67], radii: [.99, .82, .90], tint: [.57, .72, .40], sides: 8, turn: .4 },
+    ];
+    return { branches, crowns };
+  }
+
+  function create(cells) {
+    const centers = cells.map(space.center);
+    const lowest = Math.min(...centers.map((point) => point[1]));
+    const highest = Math.max(...centers.map((point) => point[1]));
+    const ground = Math.min(-5.05, lowest - 2.25);
+    const trunk = [Math.min(-3.9, Math.min(...centers.map((point) => point[0])) - 2.1), -2.8];
+    const column = cells.filter(({ q, r }) => q === 0 && r === 0);
+    const foot = Math.min(...column.map((cell) => space.center(cell)[1])) - .49;
+    const forkHeight = Math.max(ground + .9, Math.min(lowest - .92, foot - 1));
+    const portal = shell.entrance(cells);
+    const entrance = portal.point;
+
+    // The array index is the same target ID used by Colony. Y is presentation-only.
+    const flowers = colony.flowerSites.map((site, id) => ({
+      id, name: site.name,
+      bloom: [(site.x - colony.home.x) * .033, ground + .87 + id % 3 * .1, (site.y - colony.home.y) * .036],
+    }));
+    const sky = Math.max(3.2, highest + 1.02);
+    const worldCenter = [Math.min(0, (trunk[0] + 5.3) * .38), (ground + Math.max(1.8, highest + .42)) * .5 - .45, .38];
+    const hiveExtent = Math.max(...centers.map((point) =>
+      Math.hypot(...point.map((value, axis) => value - worldCenter[axis])))) + 1;
+    const camera = { center: worldCenter, ground,
+      radius: Math.max(10.1, hiveExtent, Math.abs(trunk[0] - worldCenter[0]) + 2.8) };
+    const tree = treeAt(trunk, ground, forkHeight, foot);
+    const right = Math.max(...centers.map((point) => point[0])) + 2.6;
+    const left = trunk[0] - 3.4;
+    const [gx, , gz] = entrance;
+    const bends = [[gx - 2.5, gz], [gx - 2.1, gz + 3], [gx - 2.1, gz - 3],
+      [left, gz + 2], [left, gz - 4], [right, gz + 3], [right, gz - 3]];
+    return { ground, trunk, foot, entrance, portal, flowers, sky, camera, tree, bends,
+      obstacles: flight.obstacles(centers, tree, cells.findIndex((cell) => space.key(cell) === portal.cell), portal) };
+  }
+
+  function travel(world, bloom, target, index, returning, t) {
+    let cache = routes.get(world);
+    if (!cache) {
+      cache = new Map();
+      routes.set(world, cache);
+    }
+    const lane = index % 7;
+    const id = target * 14 + lane * 2 + Number(returning);
+    if (!cache.has(id)) cache.set(id, flight.plan(world, bloom, lane, returning));
+    const route = cache.get(id);
+    return route ? flight.at(route, returning ? 1 - t : t) : null;
+  }
+
+  function flightPoint(world, bee, index, frame = 0) {
+    const flower = world.flowers[bee.target];
+    if (!flower || bee.phase === "rest") return null;
+    const t = Math.min(1, (bee.elapsed + frame) / colony.phaseTicks(bee.phase, bee.target));
+    const [x, y, z] = flower.bloom;
+    const bloom = [x, y + .25, z];
+    const lane = (index % 7 - 3) * .12;
+    if (bee.phase === "gather") {
+      const taper = Math.sin(Math.PI * t);
+      const sway = (index % 5 - 2) * .09;
+      return { x: x + (sway + Math.sin(t * 6.28) * .19) * taper,
+        y: bloom[1] + .14 * taper, z: z + (lane + Math.cos(t * 6.28) * .12) * taper,
+        carrying: false };
+    }
+
+    const p = travel(world, bloom, bee.target, index, bee.phase === "inbound", t);
+    return p && { x: p[0], y: p[1], z: p[2], carrying: bee.cargo > 0 };
+  }
+
+  function workers(world, bees, frame, limit) {
+    const active = [];
+    bees.forEach((bee, index) => {
+      if (bee.phase !== "rest") active.push({ bee, index });
+    });
+    const visible = Math.min(limit, active.length);
+    return Array.from({ length: visible }, (_, rank) => {
+      const { bee, index } = active[Math.floor(rank * active.length / visible)];
+      return flightPoint(world, bee, index, frame);
+    }).filter(Boolean);
+  }
+
+  const world = Object.freeze({ create, flightPoint, workers });
+  if (typeof module === "object") module.exports = world;
+  else globalThis.HiveWorld = world;
+})();

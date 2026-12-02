@@ -1,0 +1,290 @@
+(() => {
+  "use strict";
+
+  const { settings, initialState, advance } = Colony;
+  const saves = HiveSaves;
+  const byId = (id) => document.getElementById(id);
+  const ui = {
+    status: byId("save-status"), save: byId("save-now"), nectar: byId("nectar"), bees: byId("bees"),
+    cells: byId("cells"), activity: byId("activity"), brood: byId("brood"),
+    queen: byId("queen-status"), emergence: byId("next-emergence"), log: byId("log"),
+    exportSave: byId("export-save"), importFile: byId("import-file"),
+    importStatus: byId("import-status"), applyImport: byId("apply-import"),
+  };
+  const worldCanvas = byId("meadow");
+  const worldContext = worldCanvas.getContext("2d");
+  const camera = WorldCamera.attach(worldCanvas, byId("reset-2d"));
+  const renderMeadow = Meadow.create(worldCanvas);
+  const renderSlice = HiveSlice.create(worldCanvas, HiveContents.draw);
+  const levelSelect = byId("world-level");
+  const levelSummary = byId("layer-summary");
+  const layerViews = {
+    surface: { describe: () => "花田與外勤工蜂" },
+    hive: { describe: (entry) => "蜂巢剖面 · " + entry.cells.length + " 格",
+      draw: (entry) => renderSlice(entry.cells, state) },
+  };
+  let levels = [WorldLevels.surface];
+  let selectedLevel = WorldLevels.surface;
+  let levelCells;
+  let levelCount = -1;
+  const viewButtons = { meadow: byId("view-2d"), hive: byId("view-3d") };
+  const viewFields = { meadow: byId("field-2d"), hive: byId("field-3d") };
+  let view = "meadow";
+  let hiveView;
+  const clock = new Intl.DateTimeFormat("zh-TW", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  let savedRaw = null;
+  let writable = true;
+  let state = initialState(crypto.getRandomValues(new Uint32Array(1))[0]);
+  let offlineNote = "";
+  let lastEvent;
+
+  function lockSave(message) {
+    writable = false;
+    ui.save.disabled = true;
+    ui.importFile.disabled = true;
+    ui.applyImport.hidden = true;
+    ui.status.textContent = message;
+  }
+
+  try {
+    savedRaw = localStorage.getItem(saves.key);
+    const load = saves.read(savedRaw);
+    if (load.kind === "ready") {
+      state = load.save.state;
+      const offline = saves.catchUp(load.save, Date.now(), load.sourceVersion);
+      if (offline.ticks * settings.stepMs >= 10_000) {
+        offlineNote = "離開期間帶回 " + offline.delivered + " 滴花蜜" +
+          (offline.capped ? "（最多計算 20 分鐘）。" : "。");
+      }
+    } else if (load.kind !== "empty") {
+      lockSave(load.kind === "future" ? "存檔來自較新版本，已保留舊資料" : "存檔無法讀取，已保留原始資料");
+    }
+  } catch {
+    lockSave("瀏覽器儲存不可用");
+  }
+
+  function persist(snapshot = state) {
+    if (!writable) return false;
+    try {
+      if (localStorage.getItem(saves.key) !== savedRaw) {
+        lockSave("另一分頁更新了存檔，請重新整理");
+        return false;
+      }
+      const now = Date.now();
+      const raw = saves.write(snapshot, now);
+      localStorage.setItem(saves.key, raw);
+      savedRaw = raw;
+      ui.status.textContent = "已存檔 " + clock.format(now);
+      return true;
+    } catch {
+      lockSave("存檔失敗，請檢查瀏覽器儲存設定");
+      return false;
+    }
+  }
+
+  function selectLevel(id) {
+    selectedLevel = levels.find((entry) => entry.id === id) ?? WorldLevels.surface;
+    levelSelect.value = selectedLevel.id;
+    const layerView = layerViews[selectedLevel.kind];
+    levelSummary.textContent = layerView?.describe(selectedLevel) ?? "此層目前無可用視圖";
+  }
+
+  function refreshLevels() {
+    const cells = state.hive3d.cells;
+    if (cells === levelCells && cells.length === levelCount) return;
+    levelCells = cells;
+    levelCount = cells.length;
+    levels = WorldLevels.list(cells);
+    levelSelect.replaceChildren(...levels.map((entry) => new Option(entry.level + " " + entry.name, entry.id)));
+    selectLevel(selectedLevel.id);
+  }
+
+  function refreshPanel() {
+    refreshLevels();
+    ui.nectar.textContent = state.nectar;
+    ui.cells.textContent = state.cells.length;
+    ui.bees.textContent = state.bees.length;
+    const counts = { rest: 0, outbound: 0, gather: 0, inbound: 0 };
+    for (const bee of state.bees) counts[bee.phase]++;
+    const descriptions = { rest: "在巢內休息", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢" };
+    ui.activity.textContent = Object.entries(counts).filter(([, count]) => count > 0)
+      .map(([phase, count]) => count + " 隻" + descriptions[phase]).join("，") + "。";
+
+    const queenLayer = state.hive3d.cells[state.queen.cell].layer;
+    const height = levels.find((entry) => entry.sourceLayer === queenLayer)?.level ?? 1;
+    const queenAction = state.tick < state.queen.stayUntil ? "剛產卵" : "在巢內巡移";
+    ui.queen.textContent = "女王" + queenAction + " · 第 " + height + " 層";
+    const brood = { egg: 0, larva: 0, capped: 0 };
+    for (const young of state.brood) brood[Nursery.stage(young, state.tick)]++;
+    ui.brood.textContent = "卵 " + brood.egg + " · 幼蟲 " + brood.larva + " · 封蓋 " + brood.capped;
+    ui.emergence.textContent = state.brood.length
+      ? "下次羽化約 " + Math.ceil((state.brood[0].bornAt + Nursery.lifetime - state.tick) / 10) + " 秒"
+      : "";
+
+    if (state.events[0] === lastEvent) return;
+    lastEvent = state.events[0];
+    const rows = state.events.slice(0, offlineNote ? 4 : 5).map((event) => {
+      const row = document.createElement("li");
+      const stamp = document.createElement("time");
+      const seconds = Math.floor(event.tick * settings.stepMs / 1000);
+      stamp.textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+      row.append(stamp, event.text);
+      return row;
+    });
+    if (offlineNote) {
+      const row = document.createElement("li");
+      row.textContent = offlineNote;
+      rows.unshift(row);
+    }
+    ui.log.replaceChildren(...rows);
+  }
+
+  let lastFrame = performance.now();
+  let pending = 0;
+
+  function update(now) {
+    pending += Math.min(Math.max(0, now - lastFrame), saves.offlineLimitMs);
+    lastFrame = now;
+    const ticks = Math.floor(pending / settings.stepMs);
+    if (ticks) {
+      pending -= ticks * settings.stepMs;
+      advance(state, ticks);
+      refreshPanel();
+    }
+  }
+
+  function saveNow() {
+    update(performance.now());
+    persist();
+  }
+
+  function exportSave() {
+    update(performance.now());
+    const now = new Date();
+    const url = URL.createObjectURL(new Blob([saves.write(state, now.getTime())], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "hive-save-" + now.toISOString().slice(0, 10) + ".json";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  let importSelection = 0;
+  let stagedSave = null;
+  const maxImportBytes = 256 * 1024;
+
+  async function previewImport() {
+    const selection = ++importSelection;
+    const file = ui.importFile.files[0];
+    stagedSave = null;
+    ui.applyImport.hidden = true;
+    ui.importStatus.textContent = "";
+    if (!file || !writable) return;
+    if (file.size > maxImportBytes) {
+      ui.importStatus.textContent = "檔案超過 256 KB，請選擇蜂巢放置匯出的存檔。";
+      return;
+    }
+    try {
+      const raw = await file.text();
+      if (selection !== importSelection || !writable) return;
+      const result = saves.read(raw);
+      if (result.kind !== "ready") {
+        ui.importStatus.textContent = result.kind === "future" || result.kind === "unsupported"
+          ? "此存檔版本與目前遊戲不相容。"
+          : "找不到有效的蜂巢放置存檔資料。";
+        return;
+      }
+      stagedSave = result.save;
+      const { cells, bees, nectar } = stagedSave.state;
+      const version = result.sourceVersion === stagedSave.saveVersion
+        ? "v" + stagedSave.saveVersion : "v" + result.sourceVersion + " 可升級至 v" + stagedSave.saveVersion;
+      ui.importStatus.textContent = "存檔 " + version + " · 蜂巢 " + cells.length +
+        " 格、工蜂 " + bees.length + " 隻、花蜜 " + nectar + " 滴。確認後將替換目前進度。";
+      ui.applyImport.hidden = false;
+    } catch {
+      if (selection === importSelection && writable) ui.importStatus.textContent = "無法讀取所選檔案。";
+    }
+  }
+
+  function applyImport() {
+    if (!stagedSave || !writable) return;
+    // Commit the validated snapshot through the same storage guard before changing the live colony.
+    if (!persist(stagedSave.state)) {
+      ui.importStatus.textContent = "匯入未完成，原有進度已保留。";
+      return;
+    }
+    state = stagedSave.state;
+    offlineNote = "";
+    lastEvent = undefined;
+    lastFrame = performance.now();
+    pending = 0;
+    stagedSave = null;
+    ui.importFile.value = "";
+    ui.applyImport.hidden = true;
+    ui.importStatus.textContent = "匯入完成，已從備份進度繼續。";
+    refreshPanel();
+  }
+
+  function selectView(next) {
+    if (view === next) return;
+    view = next;
+    for (const [name, panel] of Object.entries(viewFields)) {
+      const active = name === view;
+      panel.hidden = !active;
+      viewButtons[name].setAttribute("aria-pressed", active);
+    }
+    if (view === "hive") {
+      hiveView ??= HiveView.create(byId("hive-view"), byId("hive-growth"), byId("fit-view"), byId("close-view"));
+      hiveView.draw(state, pending / settings.stepMs, performance.now());
+    } else {
+      hiveView?.hide();
+    }
+  }
+
+  function frame(now) {
+    update(now);
+    const fraction = pending / settings.stepMs;
+    if (view === "hive") hiveView.draw(state, fraction, now);
+    else {
+      const { zoom, x, y } = camera.transform();
+      worldContext.setTransform(1, 0, 0, 1, 0, 0);
+      worldContext.fillStyle = "#edf0d8";
+      worldContext.fillRect(0, 0, worldCanvas.width, worldCanvas.height);
+      worldContext.setTransform(zoom, 0, 0, zoom, x, y);
+      renderMeadow(state, fraction, now, selectedLevel.kind === "surface");
+      layerViews[selectedLevel.kind]?.draw?.(selectedLevel);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  for (const [name, button] of Object.entries(viewButtons)) {
+    button.addEventListener("click", () => selectView(name));
+  }
+  levelSelect.addEventListener("change", () => selectLevel(levelSelect.value));
+  byId("find-queen").addEventListener("click", () => {
+    selectView("meadow");
+    const cell = state.hive3d.cells[state.queen.cell];
+    selectLevel("hive:" + cell.layer);
+    const point = Colony.cellCenter(cell);
+    camera.focus(point.x, point.y);
+  });
+  ui.save.addEventListener("click", saveNow);
+  ui.exportSave.addEventListener("click", exportSave);
+  ui.importFile.addEventListener("change", previewImport);
+  ui.applyImport.addEventListener("click", applyImport);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) saveNow();
+  });
+  window.addEventListener("pagehide", saveNow);
+  window.addEventListener("storage", (event) => {
+    if (writable && (event.key === saves.key || event.key === null) && event.newValue !== savedRaw) {
+      lockSave("另一分頁更新了存檔，請重新整理");
+    }
+  });
+  refreshPanel();
+  persist();
+  setInterval(saveNow, 5000);
+  requestAnimationFrame(frame);
+})();

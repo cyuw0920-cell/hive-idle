@@ -1,0 +1,136 @@
+(() => {
+  "use strict";
+
+  const { settings, flowerSites, home, beePosition, phaseTicks } = Colony;
+  const entryY = 29;
+  const palette = [
+    ["#e88e3e", "#fff1b7"], ["#8b71b1", "#f6daf6"], ["#c97090", "#fce0dd"],
+    ["#6486bc", "#e0ecff"], ["#e88e3e", "#fff1b7"], ["#c97090", "#fce0dd"],
+  ];
+
+  function oval(ctx, x, y, rx, ry, color, angle = 0) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, angle, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  function drawBackground() {
+    const surface = document.createElement("canvas");
+    surface.width = settings.width;
+    surface.height = settings.height;
+    const ctx = surface.getContext("2d");
+    const gradient = ctx.createLinearGradient(0, 0, 800, 500);
+    gradient.addColorStop(0, "#dfeab3");
+    gradient.addColorStop(.46, "#cedda0");
+    gradient.addColorStop(1, "#a9c986");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, surface.width, surface.height);
+    oval(ctx, 302, 224, 146, 58, "#e8edaf77", -.34);
+    oval(ctx, 583, 330, 193, 71, "#9ebf7a44", -.29);
+    oval(ctx, 498, 167, 134, 48, "#f0edb262", .13);
+    oval(ctx, 74, 53, 160, 96, "#edf3c16b", -.3);
+    oval(ctx, 859, 447, 172, 98, "#82ae6f66", -.5);
+
+    let seed = 482;
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 235; i++) {
+      const x = random() * settings.width;
+      const y = random() * settings.height;
+      const size = 2 + random() * 4;
+      ctx.strokeStyle = i % 3 === 0 ? "#f7f5c6ae" : "#678d5373";
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(x - size, y - size * .55);
+      ctx.quadraticCurveTo(x, y - size * .4, x + .5, y + 1);
+      ctx.quadraticCurveTo(x + 1, y - size * .75, x + size, y - size);
+      ctx.stroke();
+      if (i % 9 === 0) oval(ctx, x + 2, y - size - 2, 1.8, 1.8, "#fff5cb");
+    }
+    // Mirrored neighbors continue the same grass and lighting at the edge without duplicating flowers.
+    const extended = document.createElement("canvas");
+    extended.width = surface.width * 3;
+    extended.height = surface.height * 3;
+    const surround = extended.getContext("2d");
+    for (let row = 0; row < 3; row++) {
+      for (let column = 0; column < 3; column++) {
+        const flipX = column !== 1;
+        const flipY = row !== 1;
+        surround.setTransform(flipX ? -1 : 1, 0, 0, flipY ? -1 : 1,
+          (column + Number(flipX)) * surface.width, (row + Number(flipY)) * surface.height);
+        surround.drawImage(surface, 0, 0);
+      }
+    }
+    return extended;
+  }
+
+  function drawFlower(ctx, site, nectar, pair) {
+    const { x, y } = site;
+    oval(ctx, x + 3, y + 24, 31, 8, "#5d743b28");
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#507948";
+    ctx.beginPath();
+    ctx.moveTo(x + 2, y + 24);
+    ctx.quadraticCurveTo(x + 5, y + 8, x, y);
+    ctx.stroke();
+    oval(ctx, x - 8, y + 16, 12, 4, "#719d58", .5);
+    oval(ctx, x + 11, y + 11, 12, 4, "#608e51", -.52);
+    for (let i = 0; i < 6; i++) {
+      const angle = i * Math.PI / 3;
+      const dx = Math.cos(angle);
+      const dy = Math.sin(angle);
+      oval(ctx, x + 12 * dx, y + 12 * dy, 10, 7, pair[0], angle);
+      oval(ctx, x + 15 * dx, y + 15 * dy, 6, 3, pair[1], angle);
+    }
+    oval(ctx, x, y, 7, 7, "#f3ce61");
+    oval(ctx, x - 1.5, y - 2, 3, 2, "#fff1ad");
+    for (let i = 0; i < 3; i++) {
+      oval(ctx, x + 26 + i * 8, y - 16, 3, 3, nectar > i * 6 ? "#fff2a0" : "#52673f78");
+    }
+  }
+
+  function drawBee(ctx, x, y, left, wings, cargo) {
+    oval(ctx, x + 3, y + 15, 12, 4, "#353f292b");
+    ctx.save();
+    ctx.translate(x, y);
+    if (left) ctx.scale(-1, 1);
+    oval(ctx, -5, -8, 8, 4 + wings, "#f8ffffc9", -.65);
+    oval(ctx, 3, -8, 8, 4 + wings, "#f8ffffe6", .6);
+    oval(ctx, 0, 1, 12, 8, "#433620");
+    oval(ctx, 0, 1, 10.8, 6.7, "#ffd466");
+    oval(ctx, -5, 1, 2.1, 6.5, "#524029", -.14);
+    oval(ctx, 1, 1, 2.2, 6.5, "#524029");
+    oval(ctx, 7, 0, 1.8, 1.8, "#392b1f");
+    oval(ctx, 9, 3, 2.3, 1.25, "#ea9761");
+    if (cargo) oval(ctx, -2, 7, 4, 3, "#e5942a");
+    ctx.restore();
+  }
+
+  function create(canvas) {
+    const ctx = canvas.getContext("2d");
+    const background = drawBackground();
+    return (state, fraction, time, showWorkers) => {
+      ctx.drawImage(background, -settings.width, -settings.height);
+      for (let i = 0; i < 3; i++) {
+        oval(ctx, home.x, 6 + i * 10, 7 - i, 1.7, "#5575449a");
+      }
+      flowerSites.forEach((site, i) => drawFlower(ctx, site, state.flowers[i].nectar, palette[i]));
+      if (!showWorkers) return;
+      state.bees.forEach((bee, i) => {
+        if (bee.phase === "rest") return;
+        const pos = beePosition(bee, fraction);
+        const elapsed = Math.min(1, (bee.elapsed + fraction) / phaseTicks(bee.phase, bee.target));
+        const progress = bee.phase === "outbound" ? elapsed : bee.phase === "inbound" ? 1 - elapsed : 1;
+        const y = pos.y + (entryY - home.y) * (1 - progress);
+        const sway = 3.2 * Math.sin(time / 170 + i * 1.78);
+        const wings = 2.6 * Math.sin(time / 29 + i);
+        drawBee(ctx, pos.x, y + sway, pos.left, wings, bee.cargo);
+      });
+    };
+  }
+
+  globalThis.Meadow = Object.freeze({ create });
+})();
