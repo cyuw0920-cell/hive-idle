@@ -7,7 +7,7 @@
   const ui = {
     status: byId("save-status"), save: byId("save-now"), nectar: byId("nectar"), bees: byId("bees"),
     cells: byId("cells"), activity: byId("activity"), brood: byId("brood"),
-    queen: byId("queen-status"), weather: byId("weather-status"), emergence: byId("next-emergence"), log: byId("log"),
+    queen: byId("queen-status"), weather: byId("weather-status"), water: byId("water-status"), emergence: byId("next-emergence"), log: byId("log"),
     exportSave: byId("export-save"), importFile: byId("import-file"),
     importStatus: byId("import-status"), applyImport: byId("apply-import"),
   };
@@ -107,9 +107,16 @@
     const phase = HiveWeather.phase(HiveWeather.position(state.tick, state.weatherStart));
     const weatherText = "天氣：" + HiveWeather.labels[phase];
     if (ui.weather.textContent !== weatherText) ui.weather.textContent = weatherText;
-    const counts = { rest: 0, outbound: 0, gather: 0, inbound: 0, shelter: 0 };
-    for (const bee of state.bees) counts[bee.phase]++;
-    const descriptions = { rest: "在巢內休息", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢", shelter: "返巢避雨" };
+    const workers = state.bees.length;
+    const waterText = "水量 " + state.water + "／" + Colony.waterCapacity(workers)
+      + (state.water <= Colony.lowWater(workers) ? " · 偏低" : " · 充足");
+    if (ui.water.textContent !== waterText) ui.water.textContent = waterText;
+    const counts = { rest: 0, outbound: 0, gather: 0, inbound: 0, shelter: 0,
+      waterOutbound: 0, waterGather: 0, waterInbound: 0 };
+    const waterPhase = { outbound: "waterOutbound", gather: "waterGather", inbound: "waterInbound" };
+    for (const bee of state.bees) counts[(Colony.isWaterTarget(bee.target) && waterPhase[bee.phase]) || bee.phase]++;
+    const descriptions = { rest: "在巢內休息", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢",
+      shelter: "返巢避雨", waterOutbound: "飛往河岸", waterGather: "在河岸取水", waterInbound: "帶水返巢" };
     ui.activity.textContent = Object.entries(counts).filter(([, count]) => count > 0)
       .map(([phase, count]) => count + " 隻" + descriptions[phase]).join("，") + "。";
 
@@ -200,11 +207,11 @@
         return;
       }
       stagedSave = result.save;
-      const { cells, bees, nectar } = stagedSave.state;
+      const { cells, bees, nectar, water } = stagedSave.state;
       const version = result.sourceVersion === stagedSave.saveVersion
         ? "v" + stagedSave.saveVersion : "v" + result.sourceVersion + " 可升級至 v" + stagedSave.saveVersion;
       ui.importStatus.textContent = "存檔 " + version + " · 蜂巢 " + cells.length +
-        " 格、工蜂 " + bees.length + " 隻、花蜜 " + nectar + " 滴。確認後將替換目前進度。";
+        " 格、工蜂 " + bees.length + " 隻、花蜜 " + nectar + " 滴、水 " + water + " 滴。確認後將替換目前進度。";
       ui.applyImport.hidden = false;
     } catch {
       if (selection === importSelection && writable) ui.importStatus.textContent = "無法讀取所選檔案。";

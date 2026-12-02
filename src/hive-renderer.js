@@ -17,10 +17,10 @@
     const vertexShader = compile(gl.VERTEX_SHADER, `
       attribute vec3 position;
       attribute vec3 color;
-      attribute float growing, dropTip;
+      attribute float growing, dropTip, waterSurface;
       uniform vec3 center, right, up, towardEye;
       uniform vec4 projection;
-      uniform float distance, growth, pointSize, rainClock, rainCeiling;
+      uniform float distance, growth, pointSize, rainClock, rainCeiling, riverTime;
       uniform mediump float weatherMode;
       uniform vec3 cloudOffset;
       varying vec3 tint;
@@ -39,6 +39,7 @@
                            depth * projection.z - projection.w, depth);
         gl_PointSize = pointSize;
         tint = mix(color, vec3(1., .84, .48), growing * (1. - growth) * .74);
+        if (waterSurface > .5) tint *= 1. + .075 * sin(position.x * 1.6 - riverTime + position.z * .68);
       }
     `);
     const fragmentShader = compile(gl.FRAGMENT_SHADER, `
@@ -69,9 +70,14 @@
         vec2 body = (p - vec2(0., .16)) / vec2(.78, .48);
         vec2 wingA = (p - vec2(-.32, -.37)) / vec2(.31, .31);
         vec2 wingB = (p - vec2(.28, -.37)) / vec2(.34, .35);
-        if (dot(body, body) < 1.) {
+        bool carriesWater = tint.b > .85;
+        vec2 cargo = (p - vec2(.39, .48)) / vec2(.29, .34);
+        if (carriesWater && dot(cargo, cargo) < 1.) {
+          gl_FragColor = vec4(mix(tint, vec3(.87, .97, 1.), smoothstep(-.40, .45, -cargo.y)), 1.);
+        } else if (dot(body, body) < 1.) {
           float stripes = step(.52, cos(13. * p.x - 1.3 * p.y));
-          gl_FragColor = vec4(mix(tint, vec3(.24, .14, .08), stripes), 1.);
+          vec3 beeColor = carriesWater ? vec3(1., .88, .43) : tint;
+          gl_FragColor = vec4(mix(beeColor, vec3(.24, .14, .08), stripes), 1.);
         } else if (min(dot(wingA, wingA), dot(wingB, wingB)) < 1.) {
           gl_FragColor = vec4(.90, .97, .83, 1.);
         } else {
@@ -88,7 +94,7 @@
     gl.deleteShader(fragmentShader);
     gl.useProgram(program);
     const uniforms = Object.fromEntries(["center", "right", "up", "towardEye", "projection", "distance", "growth", "pointSize", "beeMode", "haze",
-      "weatherMode", "rainClock", "rainCeiling", "cloudOffset", "opacity", "cloudCover"]
+      "weatherMode", "rainClock", "rainCeiling", "cloudOffset", "opacity", "cloudCover", "riverTime"]
       .map((name) => [name, gl.getUniformLocation(program, name)]));
     const buffer = gl.createBuffer();
     const beeBuffer = gl.createBuffer();
@@ -96,7 +102,7 @@
     const flowerBuffer = gl.createBuffer();
     const cloudBuffers = [gl.createBuffer(), gl.createBuffer()];
     const rainBuffer = gl.createBuffer();
-    const attributes = [["position", 3, 0], ["color", 3, 12], ["dropTip", 1, 24], ["growing", 1, 36]]
+    const attributes = [["position", 3, 0], ["color", 3, 12], ["dropTip", 1, 24], ["waterSurface", 1, 28], ["growing", 1, 36]]
       .map(([name, size, offset]) => ({ location: gl.getAttribLocation(program, name), size, offset }));
     for (const { location } of attributes) gl.enableVertexAttribArray(location);
 
@@ -142,8 +148,8 @@
 
     function drawWorkers(workers, mode = 1) {
       const data = new Float32Array(workers.length * floatsPerVertex);
-      workers.forEach(({ x, y, z, carrying }, index) => {
-        const tint = carrying ? [1, .67, .22] : [1, .88, .43];
+      workers.forEach(({ x, y, z, carrying, water }, index) => {
+        const tint = carrying ? (water ? [.54, .81, .98] : [1, .67, .22]) : [1, .88, .43];
         data.set([x, y, z, ...tint], index * floatsPerVertex);
       });
       bind(beeBuffer);
@@ -201,6 +207,7 @@
       const cover = weather?.cover ?? 0;
       gl.uniform1f(uniforms.haze, worldBounds ? 1 : 0);
       gl.uniform1f(uniforms.cloudCover, cover);
+      gl.uniform1f(uniforms.riverTime, ((weather?.motion ?? 0) * 2.2) % (2 * Math.PI));
       gl.uniform1f(uniforms.weatherMode, 0);
       if (weather) gl.clearColor(.86 - cover * .31, .93 - cover * .30, .91 - cover * .22, 1);
       const f = 1 / Math.tan(halfAngle);

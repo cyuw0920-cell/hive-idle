@@ -1,6 +1,7 @@
 (() => {
   "use strict";
 
+  const { riverSection } = typeof module === "object" ? require("./hive-world.js") : HiveWorld;
   const blossom = [
     [.99, .67, .27], [.73, .62, .88], [.96, .55, .68],
     [.47, .71, .91], [.99, .72, .35], [.95, .59, .72],
@@ -16,12 +17,12 @@
 
   function shapes() {
     const data = [];
-    function triangle(a, b, c, tint) {
-      for (const point of [a, b, c]) data.push(...point, ...tint, 0, 0, 0, 0);
+    function triangle(a, b, c, tint, water = 0) {
+      for (const point of [a, b, c]) data.push(...point, ...tint, 0, water, 0, 0);
     }
-    function quad(a, b, c, d, tint) {
-      triangle(a, b, c, tint);
-      triangle(a, c, d, tint);
+    function quad(a, b, c, d, tint, water = 0) {
+      triangle(a, b, c, tint, water);
+      triangle(a, c, d, tint, water);
     }
     function tube(start, end, startRadius, endRadius, tint, sides = 8) {
       const axis = unit(end.map((value, i) => value - start[i]));
@@ -64,9 +65,43 @@
     return { triangle, quad, tube, oval, disk, finish: () => new Float32Array(data) };
   }
 
+  function river(world, { quad, disk, oval }) {
+    const wetBank = [.48, .60, .43];
+    const sand = [.54, .65, .51];
+    const shallows = [.35, .60, .60];
+    const current = [.29, .52, .56];
+    const bands = [-1.26, -1.10, -.96, -.71, -.24, .32, .75, .96, 1.10, 1.26];
+    const colors = [wetBank, sand, shallows, current, [.33, .56, .59], current, shallows, sand, wetBank];
+    const at = (x, t, lift) => {
+      const { center, halfWidth } = riverSection(x);
+      return [x, world.ground + lift, center + halfWidth * t];
+    };
+    for (let x = -110; x < 110; x += 1.6) {
+      const next = Math.min(110, x + 1.6);
+      for (let i = 0; i < colors.length; i++) {
+        const a = bands[i], b = bands[i + 1];
+        const flowing = i >= 2 && i <= 6 ? 1 : 0;
+        const tint = shade(colors[i], 1 + .032 * Math.sin(x * .7 + i * 1.2));
+        quad(at(x, a, .020), at(next, a, .020), at(next, b, .020), at(x, b, .020), tint, flowing);
+      }
+      // Thin current streaks follow the banks' bends.
+      const t = .72 * Math.sin(x * .83);
+      const stripe = .032 + .015 * Math.cos(x);
+      const end = Math.min(next, x + .55 + .45 * (1 + Math.sin(x)));
+      quad(at(x, t, .024), at(end, t - .018, .024), at(end, t + stripe, .024),
+        at(x, t + stripe * .5, .024), [.45, .66, .67], 1);
+    }
+    for (const [x, , z] of world.waterSites) {
+      disk(x, world.ground + .028, z, .58, .28, [.65, .70, .55], 9);
+      oval([x, world.ground + .072, z], [.30, .061, .19], [.70, .73, .65], 7, .32);
+      oval([x + .31, world.ground + .044, z + .16], [.16, .041, .11], [.56, .61, .55], 6);
+    }
+  }
+
   function terrain(world) {
     const { ground: y, trunk: [tx, tz], tree, flowers } = world;
-    const { triangle, tube, oval, disk, finish } = shapes();
+    const terrainMesh = shapes();
+    const { triangle, tube, oval, disk, finish } = terrainMesh;
     let seed = 8003;
     const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     const grass = [.61, .74, .43];
@@ -82,13 +117,15 @@
         corners.forEach((p, i) => triangle(middle, p, corners[(i + 1) % 4], shade(tint, .96 + random() * .08)));
       }
     }
+    river(world, terrainMesh);
     disk(tx + .25, y + .007, tz + .32, 1.44, .92, [.47, .60, .33]);
     disk(.05, y + .011, .14, 1.44, 1.12, [.51, .65, .35]);
     flowers.forEach(({ bloom: [x, , z] }) => disk(x, y + .008, z, .83, .52, [.53, .68, .36]));
     for (let i = 0; i < 245; i++) {
       const x = (random() - .5) * 32;
       const z = (random() - .5) * 28;
-      if (Math.hypot(x - tx, z - tz) < .85) continue;
+      const { center, halfWidth } = riverSection(x);
+      if (Math.abs(z - center) < halfWidth * 1.12 || Math.hypot(x - tx, z - tz) < .85) continue;
       const tip = .12 + random() * .22;
       const tint = i % 4 === 0 ? [.79, .81, .45] : shade(green, 1.03 + random() * .35);
       triangle([x - .058, y + .013, z], [x + .06, y + .013, z], [x + .17, y + tip, z - .05], tint);

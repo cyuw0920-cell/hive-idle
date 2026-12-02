@@ -71,7 +71,11 @@ time { font-variant-numeric: tabular-nums; color: #566248; margin-inline-end: 7p
 
 .view-controls { display: flex; flex-wrap: wrap; gap: 6px; }
 .view-controls button[aria-pressed="true"] { background: #42573a; border-color: #42573a; color: #fff8db; }
-.weather-status { align-self: center; margin-left: auto; font-size: .93rem; font-weight: 600; color: #3d543c; white-space: nowrap; }
+.environment {
+  display: flex; align-self: center; flex-wrap: wrap; gap: 4px 14px; margin-left: auto;
+  font-size: .91rem; font-weight: 600; color: #3d543c;
+}
+#water-status { color: #315b63; font-variant-numeric: tabular-nums; }
 .hive-viewport {
   position: relative; background: linear-gradient(#f0f5dc 2%, #d8e8bd 73%);
 }

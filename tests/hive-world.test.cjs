@@ -18,11 +18,12 @@ test("the v2 fixture round-trips unchanged and world layout derives only from sa
   const original = JSON.parse(v2);
   const restored = saves.read(v2);
   assert.equal(restored.sourceVersion, 2);
-  assert.equal(restored.save.saveVersion, 4);
-  const { queen, buildAt, emergence, brood, weatherStart, ...core } = restored.save.state;
+  assert.equal(restored.save.saveVersion, 5);
+  const { queen, buildAt, emergence, brood, weatherStart, water, ...core } = restored.save.state;
   const { brood: oldBrood, ...legacyCore } = original.state;
   assert.deepEqual(core, legacyCore);
   assert.equal(weatherStart, core.tick);
+  assert.equal(water, colony.initialWater(core.bees.length));
   assert.deepEqual(brood, []);
   assert.equal(queen.credit, oldBrood !== null);
   assert.ok(buildAt > core.tick);
@@ -33,7 +34,7 @@ test("the v2 fixture round-trips unchanged and world layout derives only from sa
 
   const legacy = saves.read(loadFixture("game-001-save-v1.json"));
   assert.equal(legacy.sourceVersion, 1);
-  assert.equal(legacy.save.saveVersion, 4);
+  assert.equal(legacy.save.saveVersion, 5);
   assert.equal(world.create(legacy.save.state.hive3d.cells).flowers.length, colony.flowerSites.length);
 });
 

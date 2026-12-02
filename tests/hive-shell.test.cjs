@@ -2,6 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
+const Colony = require("../src/colony.js");
 const shell = require("../src/hive-shell.js");
 const space = require("../src/hive-space.js");
 const world = require("../src/hive-world.js");
@@ -54,5 +55,5 @@ test("v3 nursery fields survive migration and deriving both geometry views", () 
   assert.ok(saved.state.brood.length >= 2);
   shell.create(parsed.save.state.hive3d.cells);
   world.create(parsed.save.state.hive3d.cells);
-  assert.deepEqual(parsed.save, { ...saved, saveVersion: 4, state: { ...saved.state, weatherStart: saved.state.tick } });
+  assert.deepEqual(parsed.save, { ...saved, saveVersion: 5, state: { ...saved.state, weatherStart: saved.state.tick, water: Colony.initialWater(saved.state.bees.length) } });
 });

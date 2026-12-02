@@ -33,6 +33,13 @@
     return { branches, crowns };
   }
 
+  function riverSection(x) {
+    return {
+      center: -11.8 + 1.42 * Math.sin(x * .21) + .81 * Math.sin(x * .41 + 1.25),
+      halfWidth: 2.09 + .39 * Math.cos(x * .19 - .3) + .22 * Math.sin(x * .39),
+    };
+  }
+
   function create(cells) {
     const centers = cells.map(space.center);
     const lowest = Math.min(...centers.map((point) => point[1]));
@@ -50,6 +57,11 @@
       id, name: site.name,
       bloom: [(site.x - colony.home.x) * .033, ground + .87 + id % 3 * .1, (site.y - colony.home.y) * .036],
     }));
+    const waterSites = colony.waterSites.map((site) => {
+      const x = (site.x - colony.home.x) * .033;
+      const { center, halfWidth } = riverSection(x);
+      return [x, ground + .34, center + halfWidth + .18];
+    });
     const sky = Math.max(3.2, highest + 1.02);
     const worldCenter = [Math.min(0, (trunk[0] + 5.3) * .38), (ground + Math.max(1.8, highest + .42)) * .5 - .45, .38];
     const hiveExtent = Math.max(...centers.map((point) =>
@@ -62,7 +74,7 @@
     const [gx, , gz] = entrance;
     const bends = [[gx - 2.5, gz], [gx - 2.1, gz + 3], [gx - 2.1, gz - 3],
       [left, gz + 2], [left, gz - 4], [right, gz + 3], [right, gz - 3]];
-    return { ground, trunk, foot, entrance, portal, flowers, sky, camera, tree, bends,
+    return { ground, trunk, foot, entrance, portal, flowers, waterSites, sky, camera, tree, bends,
       obstacles: flight.obstacles(centers, tree, cells.findIndex((cell) => space.key(cell) === portal.cell), portal) };
   }
 
@@ -80,22 +92,24 @@
   }
 
   function flightPoint(world, bee, index, frame = 0) {
-    const flower = world.flowers[bee.target];
-    if (!flower || bee.phase === "rest") return null;
+    if (bee.phase === "rest") return null;
+    const water = colony.isWaterTarget(bee.target);
+    const destination = water ? world.waterSites[bee.target - world.flowers.length] : world.flowers[bee.target]?.bloom;
+    if (!destination) return null;
     const { phase, progress: t } = colony.flightProgress(bee, frame);
-    const [x, y, z] = flower.bloom;
-    const bloom = [x, y + .25, z];
+    const [x, y, z] = destination;
+    const landing = [x, water ? y : y + .25, z];
     const lane = (index % 7 - 3) * .12;
     if (phase === "gather") {
       const taper = Math.sin(Math.PI * t);
       const sway = (index % 5 - 2) * .09;
       return { x: x + (sway + Math.sin(t * 6.28) * .19) * taper,
-        y: bloom[1] + .14 * taper, z: z + (lane + Math.cos(t * 6.28) * .12) * taper,
+        y: landing[1] + (water ? .045 : .14) * taper, z: z + (lane + Math.cos(t * 6.28) * .12) * taper,
         carrying: false };
     }
 
-    const p = travel(world, bloom, bee.target, index, phase === "inbound", t);
-    return p && { x: p[0], y: p[1], z: p[2], carrying: bee.cargo > 0 };
+    const p = travel(world, landing, bee.target, index, phase === "inbound", t);
+    return p && { x: p[0], y: p[1], z: p[2], carrying: bee.cargo > 0, water };
   }
 
   function workers(world, bees, frame, limit) {
@@ -110,7 +124,7 @@
     }).filter(Boolean);
   }
 
-  const world = Object.freeze({ create, flightPoint, workers });
+  const world = Object.freeze({ create, flightPoint, workers, riverSection });
   if (typeof module === "object") module.exports = world;
   else globalThis.HiveWorld = world;
 })();

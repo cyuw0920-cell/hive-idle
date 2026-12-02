@@ -1,0 +1,101 @@
+{
+  "saveVersion": 4,
+  "savedAt": 1796194800000,
+  "state": {
+    "tick": 962,
+    "nectar": 0,
+    "delivered": 0,
+    "cells": [
+      {
+        "q": 0,
+        "r": 0
+      }
+    ],
+    "hive3d": {
+      "seed": 425,
+      "cells": [
+        {
+          "q": 0,
+          "r": 0,
+          "layer": 0
+        }
+      ]
+    },
+    "bees": [
+      {
+        "phase": "shelter",
+        "elapsed": 2,
+        "target": 0,
+        "cargo": 0,
+        "recall": {
+          "phase": "outbound",
+          "elapsed": 8
+        }
+      },
+      {
+        "phase": "shelter",
+        "elapsed": 2,
+        "target": 1,
+        "cargo": 0,
+        "recall": {
+          "phase": "gather",
+          "elapsed": 8
+        }
+      },
+      {
+        "phase": "inbound",
+        "elapsed": 11,
+        "target": 2,
+        "cargo": 6
+      }
+    ],
+    "flowers": [
+      {
+        "nectar": 18,
+        "regen": 0
+      },
+      {
+        "nectar": 18,
+        "regen": 0
+      },
+      {
+        "nectar": 18,
+        "regen": 0
+      },
+      {
+        "nectar": 18,
+        "regen": 0
+      },
+      {
+        "nectar": 18,
+        "regen": 0
+      },
+      {
+        "nectar": 18,
+        "regen": 0
+      }
+    ],
+    "queen": {
+      "cell": 0,
+      "moveAt": 1020,
+      "layAt": 150,
+      "stayUntil": 0,
+      "credit": false
+    },
+    "brood": [],
+    "emergence": null,
+    "buildAt": 120,
+    "nextFlower": 0,
+    "weatherStart": 0,
+    "events": [
+      {
+        "tick": 960,
+        "text": "開始下雨，外勤工蜂返回巢口避雨。"
+      },
+      {
+        "tick": 0,
+        "text": "第一隻工蜂在蜂巢安家。"
+      }
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const { settings, flowerSites, home, beePosition } = Colony;
+  const { settings, flowerSites, waterSites, home, beePosition, isWaterTarget } = Colony;
   const entryY = 29;
   const palette = [
     ["#e88e3e", "#fff1b7"], ["#8b71b1", "#f6daf6"], ["#c97090", "#fce0dd"],
@@ -92,7 +92,7 @@
     }
   }
 
-  function drawBee(ctx, x, y, left, wings, cargo) {
+  function drawBee(ctx, x, y, left, wings, cargo, water) {
     oval(ctx, x + 3, y + 15, 12, 4, "#353f292b");
     ctx.save();
     ctx.translate(x, y);
@@ -105,7 +105,7 @@
     oval(ctx, 1, 1, 2.2, 6.5, "#524029");
     oval(ctx, 7, 0, 1.8, 1.8, "#392b1f");
     oval(ctx, 9, 3, 2.3, 1.25, "#ea9761");
-    if (cargo) oval(ctx, -2, 7, 4, 3, "#e5942a");
+    if (cargo) oval(ctx, -2, 7, 4, 3, water ? "#72c8da" : "#e5942a");
     ctx.restore();
   }
 
@@ -119,13 +119,18 @@
       }
       flowerSites.forEach((site, i) => drawFlower(ctx, site, state.flowers[i].nectar, palette[i]));
       if (!showWorkers) return;
+      for (const { x, y } of waterSites) {
+        oval(ctx, x, y, 21, 9, "#83b1ae", -.16);
+        oval(ctx, x - 5, y + 2, 11, 3, "#b5d8cc", -.16);
+        oval(ctx, x + 5, y - 2, 5, 3, "#818e76", -.26);
+      }
       state.bees.forEach((bee, i) => {
         if (bee.phase === "rest") return;
         const pos = beePosition(bee, fraction);
         const y = pos.y + (entryY - home.y) * (1 - pos.progress);
         const sway = 3.2 * Math.sin(time / 170 + i * 1.78);
         const wings = 2.6 * Math.sin(time / 29 + i);
-        drawBee(ctx, pos.x, y + sway, pos.left, wings, bee.cargo);
+        drawBee(ctx, pos.x, y + sway, pos.left, wings, bee.cargo, isWaterTarget(bee.target));
       });
     };
   }

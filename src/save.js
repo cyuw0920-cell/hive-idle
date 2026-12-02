@@ -6,7 +6,7 @@
   const nursery = typeof module === "object" ? require("./nursery.js") : Nursery;
   const { settings } = colony;
   const key = "hive-idle.save";
-  const saveVersion = 4;
+  const saveVersion = 5;
   const offlineLimitMs = 20 * 60 * 1000;
   const migrations = Object.freeze({
     1(save) {
@@ -28,6 +28,11 @@
       if (!validCoreState(state, false)) return null;
       return { ...save, saveVersion: 4, state: { ...state, weatherStart: state.tick } };
     },
+    4(save) {
+      const state = save.state;
+      if (!validCoreState(state, true, false)) return null;
+      return { ...save, saveVersion: 5, state: { ...state, water: colony.initialWater(state.bees.length) } };
+    },
   });
   const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
     Number.isSafeInteger(value) && value >= min && value <= max;
@@ -40,25 +45,28 @@
       && cell.r === colony.hiveSite(index).r);
   }
 
-  function validWorker(bee, allowShelter) {
+  function validWorker(bee, allowShelter, allowWater) {
     if (!object(bee)) return false;
+    const targetCount = colony.flowerSites.length + (allowWater ? colony.waterSites.length : 0);
+    const validTarget = integer(bee.target, 0, targetCount - 1);
     if (bee.phase === "shelter") {
-      if (!allowShelter || !integer(bee.target, 0, colony.flowerSites.length - 1) ||
+      if (!allowShelter || !validTarget ||
           !object(bee.recall) || !["outbound", "gather"].includes(bee.recall.phase)) return false;
       return integer(bee.recall.elapsed, 1, colony.phaseTicks(bee.recall.phase, bee.target)) &&
         integer(bee.elapsed, 0, colony.shelterTicks(bee) - 1) && bee.cargo === 0;
     }
     if (Object.hasOwn(bee, "recall") || !["rest", "outbound", "gather", "inbound"].includes(bee.phase)) return false;
-    if (bee.phase === "rest" ? bee.target !== null : !integer(bee.target, 0, colony.flowerSites.length - 1)) return false;
+    if (bee.phase === "rest" ? bee.target !== null : !validTarget) return false;
     if (!integer(bee.elapsed, 0, colony.phaseTicks(bee.phase, bee.target) - 1)) return false;
-    return integer(bee.cargo, 0, bee.phase === "inbound" ? settings.load : 0);
+    if (bee.phase !== "inbound") return bee.cargo === 0;
+    return colony.isWaterTarget(bee.target) ? bee.cargo === colony.waterLoad : integer(bee.cargo, 0, settings.load);
   }
 
-  function validCoreState(state, allowShelter = true) {
+  function validCoreState(state, allowShelter = true, allowWater = false) {
     return object(state) && integer(state.tick, 0, Number.MAX_SAFE_INTEGER - 100_000) && integer(state.nectar, 0) &&
       integer(state.delivered, state.nectar) && validCells(state.cells) &&
       Array.isArray(state.bees) && state.bees.length >= 1 && state.bees.length <= nursery.maxWorkers &&
-      state.bees.every((bee) => validWorker(bee, allowShelter)) &&
+      state.bees.every((bee) => validWorker(bee, allowShelter, allowWater)) &&
       integer(state.nextFlower, 0, colony.flowerSites.length - 1) &&
       Array.isArray(state.flowers) && state.flowers.length === colony.flowerSites.length &&
       state.flowers.every((flower) => object(flower) && integer(flower.nectar, 0, settings.flowerCapacity) &&
@@ -105,8 +113,9 @@
         save = migrations[version](save);
         if (!object(save) || save.saveVersion !== version + 1) return { kind: "invalid" };
       }
-      if (!integer(save.savedAt, 0) || !validCoreState(save.state) ||
+      if (!integer(save.savedAt, 0) || !validCoreState(save.state, true, true) ||
           !integer(save.state.weatherStart, 0, save.state.tick) ||
+          !integer(save.state.water, 0, colony.waterCapacity(save.state.bees.length)) ||
           !space.validLayout(save.state.hive3d, save.state.cells.length) || !validNursery(save.state)) return { kind: "invalid" };
       return { kind: "ready", save, sourceVersion };
     } catch {
