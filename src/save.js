@@ -7,7 +7,7 @@
   const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
   const { settings } = colony;
   const key = "hive-idle.save";
-  const saveVersion = 9;
+  const saveVersion = 10;
   const offlineLimitMs = 20 * 60 * 1000;
   const migrations = Object.freeze({
     1(save) {
@@ -77,6 +77,15 @@
       }
       return { ...save, saveVersion: 9 };
     },
+    9(save) {
+      if (!validSnapshot(save, 0, validFanStores, true) || !validLife(save.state) ||
+          !validFeedingTrips(save.state)) return null;
+      const { water, ...state } = save.state;
+      if (state.bees.some((bee) => bee.phase === "receive" || bee.phase === "unload" ||
+          Object.hasOwn(bee, "heldWater") || Object.hasOwn(bee, "waterFrom") || Object.hasOwn(bee, "waterRestUntil"))) return null;
+      colony.seedHeldWater(state, water);
+      return { ...save, saveVersion: 10, state };
+    },
   });
   const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
     Number.isSafeInteger(value) && value >= min && value <= max;
@@ -93,6 +102,13 @@
     if (!object(bee)) return false;
     const targetCount = colony.flowerSites.length + (allowWater ? colony.waterSites.length : 0);
     const validTarget = integer(bee.target, 0, targetCount - 1);
+    if (bee.phase === "unload" || bee.phase === "receive") {
+      if (Object.hasOwn(bee, "recall") || Object.hasOwn(bee, "haul") || Object.hasOwn(bee, "cell")) return false;
+      return bee.phase === "unload"
+        ? allowWater && validTarget && colony.isWaterTarget(bee.target) &&
+          integer(bee.cargo, 1, colony.waterLoad) && integer(bee.elapsed, 0, colony.unloadTimeout - 1)
+        : bee.target === null && bee.cargo === 0 && integer(bee.elapsed, 0, colony.receiveTicks - 1);
+    }
     if (bee.phase === "shelter") {
       if (!allowShelter || !validTarget ||
           !object(bee.recall) || !["outbound", "gather"].includes(bee.recall.phase)) return false;
@@ -210,12 +226,26 @@
       integer(batch.amount, 1, storage.cellCapacity) && integer(batch.fan, 0, storage.ripenTicks - 1));
   }
 
-  function validSnapshot(save, minWorkers, stores = validFanStores, withFeeding = false) {
+  function validSnapshot(save, minWorkers, stores = validFanStores, withFeeding = false, withLivingWater = false) {
     return integer(save.savedAt, 0) && validCoreState(save.state, true, true, minWorkers) &&
       integer(save.state.weatherStart, 0, save.state.tick) &&
-      integer(save.state.water, 0, colony.waterCapacity(save.state.bees.length)) &&
+      (withLivingWater ? validLivingWater(save.state)
+        : integer(save.state.water, 0, colony.waterCapacity(save.state.bees.length))) &&
       space.validLayout(save.state.hive3d, save.state.cells.length) && validNursery(save.state, withFeeding) &&
       stores(save.state);
+  }
+
+  function validLivingWater(state) {
+    if (Object.hasOwn(state, "water")) return false;
+    const donors = new Set(state.bees.filter((bee) => bee.phase === "unload").map((bee) => bee.id));
+    for (const bee of state.bees) {
+      if (Object.hasOwn(bee, "heldWater") && !integer(bee.heldWater, 1, colony.heldWaterCapacity) ||
+          Object.hasOwn(bee, "waterRestUntil") && !integer(bee.waterRestUntil, 0, state.tick + 240)) return false;
+      if (bee.phase === "receive") {
+        if (!donors.delete(bee.waterFrom) || (bee.heldWater || 0) >= colony.heldWaterCapacity) return false;
+      } else if (Object.hasOwn(bee, "waterFrom")) return false;
+    }
+    return true;
   }
 
   function validFeedingTrips(state) {
@@ -266,7 +296,7 @@
         save = migrations[version](save);
         if (!object(save) || save.saveVersion !== version + 1) return { kind: "invalid" };
       }
-      if (!validSnapshot(save, 0, validFanStores, true) || !validLife(save.state) || !validFeedingTrips(save.state)) return { kind: "invalid" };
+      if (!validSnapshot(save, 0, validFanStores, true, true) || !validLife(save.state) || !validFeedingTrips(save.state)) return { kind: "invalid" };
       return { kind: "ready", save, sourceVersion };
     } catch {
       return { kind: "invalid" };

@@ -23,7 +23,7 @@ function colonyOf(seed, ages) {
     space.appendCell(state.hive3d);
     state.stores.push(null);
   }
-  state.water = colony.waterCapacity(state.bees.length);
+  colony.seedHeldWater(state, colony.waterCapacity(state.bees.length));
   state.flowers.forEach((flower) => { flower.nectar = colony.settings.flowerCapacity; });
   return state;
 }
@@ -187,7 +187,7 @@ test("fanning survives a save, and drawing fewer bees does not change the simula
 
   const saved = saves.read(saves.write(state, 50));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 9);
+  assert.equal(saved.save.saveVersion, 10);
   assert.deepEqual(saved.save.state, state);
   const live = structuredClone(state);
   colony.advance(live, 80);
@@ -201,11 +201,13 @@ test("a v7 readyAt clock becomes an unfanned batch and does not mature on the fi
   pack(state, 1, 20, 0, 16);
   const raw = JSON.parse(saves.write(state, 80));
   raw.saveVersion = 7;
+  raw.state.water = colony.waterStock(raw.state);
+  for (const bee of raw.state.bees) delete bee.heldWater;
   raw.state.stores[1].fresh = [{ amount: 20, readyAt: raw.state.tick + 1 }];
   const loaded = saves.read(JSON.stringify(raw));
   assert.equal(loaded.kind, "ready");
   assert.equal(loaded.sourceVersion, 7);
-  assert.equal(loaded.save.saveVersion, 9);
+  assert.equal(loaded.save.saveVersion, 10);
   assert.equal(loaded.save.state.stores[1].honey, 16);
   assert.deepEqual(loaded.save.state.stores[1].fresh, [{ amount: 20, fan: 0 }]);
   loaded.save.state.bees = [];

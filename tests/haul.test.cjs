@@ -22,7 +22,7 @@ function colonyOf(seed, ages) {
     space.appendCell(state.hive3d);
     state.stores.push(null);
   }
-  state.water = colony.waterCapacity(state.bees.length);
+  colony.seedHeldWater(state, colony.waterCapacity(state.bees.length));
   state.buildAt = state.tick + 100000;
   state.queen.layAt = state.tick + 100000;
   state.queen.cell = 1;
@@ -142,7 +142,7 @@ test("picked-up cargo survives a save and matches a continuous run", () => {
   assert.ok(carrier);
   const saved = saves.read(saves.write(state, 20));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 9);
+  assert.equal(saved.save.saveVersion, 10);
   assert.deepEqual(saved.save.state, state);
   const live = structuredClone(state);
   colony.advance(live, 30);
@@ -221,6 +221,8 @@ test("a v8 save keeps its honey, credits larva gates already passed, and does no
   state.brood = [{ cell: 2, bornAt: state.tick - nursery.times.egg - nursery.feedGap, feeds: 0, paused: 0 }];
   const raw = JSON.parse(saves.write(state, 70));
   raw.saveVersion = 8;
+  raw.state.water = colony.waterStock(raw.state);
+  for (const bee of raw.state.bees) delete bee.heldWater;
   delete raw.state.queen.wait;
   delete raw.state.brood[0].feeds;
   delete raw.state.brood[0].paused;
@@ -229,7 +231,7 @@ test("a v8 save keeps its honey, credits larva gates already passed, and does no
   const loaded = saves.read(JSON.stringify(raw));
   assert.equal(loaded.kind, "ready");
   assert.equal(loaded.sourceVersion, 8);
-  assert.equal(loaded.save.saveVersion, 9);
+  assert.equal(loaded.save.saveVersion, 10);
   assert.equal(loaded.save.state.queen.wait, null);
   assert.equal(loaded.save.state.brood.length, brood);
   assert.equal(loaded.save.state.brood[0].feeds, 1);
@@ -291,9 +293,11 @@ test("an actual GAME-025 snapshot round-trips through v8 migration", () => {
   assert.equal(parsed.kind, "ready");
   assert.equal(parsed.sourceVersion, 8);
   const { state } = parsed.save;
-  const { brood, queen, ...rest } = state;
-  const { brood: oldBrood, queen: oldQueen, ...oldRest } = old;
+  const { brood, queen, bees, ...rest } = state;
+  const { brood: oldBrood, queen: oldQueen, bees: oldBees, water, ...oldRest } = old;
   assert.deepEqual(rest, oldRest);
+  assert.deepEqual(bees.map(({ heldWater, ...bee }) => bee), oldBees);
+  assert.equal(colony.waterStock(state), water);
   assert.deepEqual(queen, { ...oldQueen, wait: null });
   assert.deepEqual(brood.map(({ feeds, paused, ...young }) => young), oldBrood);
   assert.deepEqual(saves.read(saves.write(state)).save.state, state);

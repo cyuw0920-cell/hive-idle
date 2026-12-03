@@ -23,7 +23,7 @@ test("the terrain mesh is deterministic and scenery adds no resource or save sta
   for (const { target } of state.bees) {
     assert.ok(target === null || target < scene.flowers.length + scene.waterSites.length);
   }
-  assert.equal(saves.read(saves.write(state)).sourceVersion, 9);
+  assert.equal(saves.read(saves.write(state)).sourceVersion, 10);
 });
 
 test("extra tree canopies stay outside the current flower and water routes", () => {

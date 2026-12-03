@@ -26,11 +26,28 @@
     const cells = state.hive3d.cells;
     if (!cells.length) return [];
     const keys = new Map(cells.map((cell, index) => [cell.q + "," + cell.r + "," + cell.layer, index]));
+    const water = [];
     const fanning = [];
+    let entrance;
     const hauling = [];
     const resting = [];
     for (const bee of state.bees) {
-      if (bee.phase === "haul") {
+      if (bee.phase === "unload" || bee.phase === "receive") {
+        if (entrance === undefined) {
+          const shell = typeof module === "object" ? require("./hive-shell.js") : HiveShell;
+          const portal = shell.entrance(cells).cell;
+          entrance = cells.findIndex(({ q, r, layer }) => [q, r, layer].join(",") === portal);
+        }
+        const goal = cells[Math.max(0, entrance)];
+        if (goal.layer !== layer) continue;
+        const to = colony.cellCenter(goal);
+        const from = colony.cellCenter(cells[anchorIndex(state, bee.id)]);
+        const progress = bee.phase === "receive" ? Math.min(1, (bee.elapsed + frame) / colony.receiveTicks) : 1;
+        water.push({ id: bee.id, layer, cell: entrance, waterPhase: bee.phase,
+          heldWater: bee.heldWater || 0, waterCargo: bee.phase === "unload" ? bee.cargo : 0,
+          x: from.x + (to.x - from.x) * progress + (bee.phase === "receive" ? 8 : -8),
+          y: from.y + (to.y - from.y) * progress + (bee.id % 5 - 2) * 3 });
+      } else if (bee.phase === "haul") {
         const goal = cells[bee.cell];
         if (!goal) continue;
         const origin = bee.haul.picked ? bee.haul.source : anchorIndex(state, bee.id);
@@ -84,10 +101,12 @@
         });
       }
     }
+    const held = new Map(state.bees.filter((bee) => bee.heldWater).map((bee) => [bee.id, bee.heldWater]));
+    for (const mark of [...fanning, ...hauling, ...resting]) mark.heldWater = held.get(mark.id) || 0;
     fanning.sort((a, b) => a.id - b.id);
     hauling.sort((a, b) => a.id - b.id);
     resting.sort((a, b) => a.id - b.id);
-    return [...fanning, ...hauling, ...resting].slice(0, cap);
+    return [...water, ...fanning, ...hauling, ...resting].slice(0, cap);
   }
 
   function draw(ctx, state, layer, frame = 0) {
@@ -115,6 +134,12 @@
         ctx.stroke();
       }
       sprite(ctx, false);
+      if (mark.heldWater || mark.waterCargo || mark.waterPhase === "receive") {
+        ctx.fillStyle = mark.waterCargo ? "#33c9ef" : mark.heldWater ? "#72deff" : "#d1f7ff";
+        ctx.beginPath();
+        ctx.arc(.43, .30, .17, 0, 2 * Math.PI);
+        ctx.fill();
+      }
       ctx.restore();
     }
     return marks;

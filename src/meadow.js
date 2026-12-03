@@ -125,7 +125,7 @@
         oval(ctx, x + 5, y - 2, 5, 3, "#818e76", -.26);
       }
       state.bees.forEach((bee, i) => {
-        if (bee.phase === "rest") return;
+        if (["rest", "fan", "haul", "receive"].includes(bee.phase)) return;
         const pos = beePosition(bee, fraction);
         const y = pos.y + (entryY - home.y) * (1 - pos.progress);
         const sway = 3.2 * Math.sin(time / 170 + i * 1.78);

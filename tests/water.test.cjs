@@ -24,7 +24,7 @@ test("water is consumed and a lone worker switches from nectar to shore as the r
   colony.advance(state, 1);
   assert.equal(waterWorkers(state).length, 0);
   colony.advance(state, 240 - state.tick);
-  assert.equal(state.water, 6);
+  assert.equal(colony.waterStock(state), 6);
   for (let i = 0; i < 100 && !waterWorkers(state).length; i++) colony.advance(state, 1);
   const [bee] = waterWorkers(state);
   assert.ok(bee);
@@ -36,12 +36,15 @@ test("water is consumed and a lone worker switches from nectar to shore as the r
   assert.equal(bee.phase, "inbound");
   assert.equal(bee.cargo, colony.waterLoad);
   const nectar = state.delivered;
-  const water = state.water;
+  const water = colony.waterStock(state);
   colony.advance(state, colony.phaseTicks("inbound", bee.target));
-  assert.ok(state.water >= water + colony.waterLoad - 1);
+  assert.ok(colony.waterStock(state) <= water);
+  assert.equal(bee.phase, "unload");
+  assert.equal(bee.cargo, colony.waterLoad);
   assert.equal(state.delivered, nectar);
-  assert.ok(state.events.some(({ text }) => text.includes("滴水")));
-  colony.advance(state, colony.settings.restTicks);
+  colony.advance(state, colony.unloadTimeout);
+  assert.equal(bee.cargo, 0);
+  assert.ok(bee.waterRestUntil > state.tick);
   assert.equal(waterWorkers(state).length, 0);
 });
 
@@ -50,7 +53,7 @@ test("urgent and ordinary water trips reserve supplies without creating workers 
     const state = colony.initialState(3);
     state.bees = Array.from({ length: 42 }, () => worker("rest", null, colony.settings.restTicks - 1));
   colony.seedWorkerHistory(state);
-    state.water = water;
+    colony.seedHeldWater(state, water);
     colony.advance(state, 1);
     const waterCrew = waterWorkers(state);
     assert.equal(waterCrew.length, expected);
@@ -58,15 +61,15 @@ test("urgent and ordinary water trips reserve supplies without creating workers 
     assert.equal(state.bees.length, 42);
     assert.ok(state.bees.some((bee) => bee.phase === "outbound" && !colony.isWaterTarget(bee.target)));
     colony.advance(state, 2 * weather.cycle);
-    assert.ok(state.water > 0 && state.water <= colony.waterCapacity(42));
+    assert.ok(colony.waterStock(state) > 0 && colony.waterStock(state) <= colony.waterCapacity(42));
     assert.ok(state.delivered > 0);
   }
 });
 
-test("rain recalls outgoing and gathering water carriers, deposits existing cargo and resumes after clearing", () => {
+test("rain recalls outgoing and gathering water carriers, hands off existing cargo and resumes after clearing", () => {
   const state = colony.initialState(11);
   state.tick = weather.rainAt - 1;
-  state.water = 0;
+  colony.seedHeldWater(state, 0);
   state.bees = [worker("outbound", waterTarget, 8), worker("gather", waterTarget + 1, 15),
     worker("inbound", waterTarget + 2, 7, colony.waterLoad), worker("rest", null, 7)];
   colony.seedWorkerHistory(state);
@@ -74,7 +77,7 @@ test("rain recalls outgoing and gathering water carriers, deposits existing carg
   const prior = state.bees.slice(0, 3).map((bee, index) => coordinates(world.flightPoint(scene, bee, index, 1)));
   colony.advance(state, 1);
   assert.deepEqual(state.bees.map((bee) => bee.phase), ["shelter", "shelter", "inbound", "rest"]);
-  assert.equal(state.water, 0);
+  assert.equal(colony.waterStock(state), 0);
   assert.equal(state.bees[2].cargo, colony.waterLoad);
   assert.deepEqual(saves.read(saves.write(state)).save.state, state);
   state.bees.slice(0, 3).forEach((bee, index) => near(world.flightPoint(scene, bee, index), prior[index]));
@@ -82,9 +85,9 @@ test("rain recalls outgoing and gathering water carriers, deposits existing carg
 
   for (let tick = state.tick; tick < weather.clearAt - 1; tick++) {
     colony.advance(state, 1);
-    assert.ok(state.bees.every((bee) => ["shelter", "inbound", "rest"].includes(bee.phase)));
+    assert.ok(state.bees.every((bee) => ["shelter", "inbound", "rest", "receive", "unload"].includes(bee.phase)));
   }
-  assert.equal(state.water, colony.waterLoad - 1);
+  assert.equal(colony.waterStock(state), colony.waterLoad - 1);
   assert.equal(stock.summary(state).total, 0);
   assert.equal(state.bees.filter((bee) => bee.phase === "rest").length, 4);
   colony.advance(state, 8);
@@ -101,7 +104,7 @@ test("v4 rain saves retain weather, shelter records and worker cargo while the c
   assert.equal(upgraded.kind, "ready");
   assert.equal(old.state.nectar, 0);
   const { nectar, ...oldState } = old.state;
-  assert.deepEqual({ ...upgraded.save, state: withoutLife(upgraded.save.state) }, { ...old, saveVersion: 9,
+  assert.deepEqual({ ...upgraded.save, state: withoutLife(upgraded.save.state) }, { ...old, saveVersion: 10,
     state: { ...oldState, queen: { ...oldState.queen, wait: null }, water: colony.initialWater(old.state.bees.length), stores: [null], legacyReserve: 0 } });
   const v5 = upgraded.save.state;
   assert.ok(v5.bees.some((bee) => bee.phase === "shelter"));
@@ -109,7 +112,7 @@ test("v4 rain saves retain weather, shelter records and worker cargo while the c
   saves.catchUp(upgraded.save, old.savedAt + 1400 * colony.settings.stepMs, upgraded.sourceVersion);
   assert.deepEqual(upgraded.save.state, live);
   for (const invalid of [
-    (s) => { s.water = colony.waterCapacity(s.bees.length) + 1; },
+    (s) => { s.bees[0].heldWater = colony.heldWaterCapacity + 1; },
     (s) => { s.bees[0].target = waterTarget + colony.waterSites.length; },
     (s) => { s.bees[0] = worker("inbound", waterTarget, 5, 6); },
   ]) {
@@ -151,4 +154,146 @@ test("three riverbank destinations and natural paths remain clear of flowers, gr
       }
     }
   }
+});
+
+function waterColony(count, tick = 1000) {
+  const state = colony.initialState(81);
+  state.tick = tick;
+  state.weatherStart = tick - weather.rainAt;
+  while (state.bees.length < count) state.bees.push(colony.newWorker(state));
+  for (const bee of state.bees) bee.elapsed = colony.settings.restTicks - 1;
+  colony.seedHeldWater(state, 0);
+  return state;
+}
+
+function waiting(bee, elapsed = 0) {
+  Object.assign(bee, worker("unload", waterTarget, elapsed, colony.waterLoad));
+}
+
+function replayable(state) {
+  const saved = saves.read(saves.write(state, 5000));
+  assert.equal(saved.kind, "ready");
+  assert.deepEqual(saved.save.state, state);
+  return saved.save;
+}
+
+test("water moves only after an identified receiver reaches a waiting collector", () => {
+  const state = waterColony(2);
+  const [donor, receiver] = state.bees;
+  Object.assign(donor, worker("inbound", waterTarget, colony.phaseTicks("inbound", waterTarget) - 1, 4));
+  replayable(state);
+  colony.advance(state, 1);
+  assert.equal(donor.phase, "unload");
+  replayable(state);
+  assert.equal(colony.waterStock(state), 0);
+  colony.advance(state, 6);
+  assert.equal(receiver.waterFrom, donor.id);
+  assert.equal(receiver.phase, "receive");
+  assert.equal(receiver.heldWater, undefined);
+  const offline = replayable(state);
+  colony.advance(state, colony.receiveTicks);
+  saves.catchUp(offline, 5000 + colony.receiveTicks * colony.settings.stepMs);
+  assert.deepEqual(offline.state, state);
+  assert.equal(donor.cargo, 0);
+  assert.equal(receiver.heldWater, 4);
+  assert.match(state.events[0].text, new RegExp("#" + donor.id + ".*#" + receiver.id));
+  replayable(state);
+});
+
+test("two donors resolve deterministically and a nearly full receiver splits the load", () => {
+  const state = waterColony(12);
+  const [oldest, newest, receiver] = state.bees;
+  waiting(oldest, 19);
+  waiting(newest, 18);
+  receiver.heldWater = 11;
+  for (const bee of state.bees.slice(3)) {
+    Object.assign(bee, worker("gather", 0));
+    bee.recall = { phase: "outbound", elapsed: 15 };
+    bee.phase = "shelter";
+  }
+  colony.advance(state, 1);
+  assert.equal(receiver.waterFrom, oldest.id);
+  colony.advance(state, colony.receiveTicks);
+  assert.equal(receiver.heldWater, colony.heldWaterCapacity);
+  assert.equal(oldest.cargo, 3);
+  assert.equal(newest.cargo, 4);
+  assert.equal(colony.waterStock(state) + oldest.cargo + newest.cargo, 19);
+  const invalid = structuredClone(state);
+  for (const bee of invalid.bees.slice(3, 5)) {
+    delete bee.recall;
+    Object.assign(bee, worker("receive"), { waterFrom: oldest.id });
+  }
+  assert.equal(saves.read(saves.write(invalid)).kind, "invalid");
+});
+
+test("either partner can die during a handoff and held water dies with its receiver", () => {
+  for (const role of ["donor", "receiver"]) {
+    const state = waterColony(2);
+    const [donor, receiver] = state.bees;
+    waiting(donor, 9);
+    Object.assign(receiver, worker("receive", null, colony.receiveTicks - 1), { waterFrom: donor.id, heldWater: 2 });
+    const doomed = role === "donor" ? donor : receiver;
+    doomed.bornAt = state.tick + 1 - doomed.lifespanTicks;
+    colony.advance(state, 1);
+    assert.equal(state.bees.length, 1);
+    assert.equal(colony.waterStock(state), role === "donor" ? 2 : 0);
+    assert.equal(state.bees[0].cargo, role === "donor" ? 0 : 4);
+    replayable(state);
+  }
+});
+
+test("water shortage unloads sooner, balance waits, and surplus times out with a cooldown", () => {
+  const samples = [];
+  for (const held of [0, 5, 12]) {
+    const state = waterColony(2, 2000);
+    const [donor, receiver] = state.bees;
+    waiting(donor);
+    receiver.heldWater = held || undefined;
+    let elapsed = 0;
+    let firstDelivery;
+    while (donor.phase === "unload" && elapsed <= colony.unloadTimeout) {
+      colony.advance(state, 1);
+      elapsed++;
+      if (donor.cargo < colony.waterLoad && state.events[0].text.includes("交給")) firstDelivery ??= elapsed;
+    }
+    samples.push(firstDelivery ?? elapsed);
+    if (held === 0) assert.equal(donor.waterRestUntil, undefined);
+    if (held === 5) assert.equal(donor.waterRestUntil, state.tick + 12);
+    if (held === 12) assert.equal(donor.waterRestUntil, state.tick + 240);
+  }
+  assert.deepEqual(samples, [14, 26, 96]);
+});
+
+test("the real GAME-026 v9 fixture migrates without losing water or mail in flight", () => {
+  const raw = readFileSync(join(__dirname, "fixtures", "game-026-save-v9.json"), "utf8");
+  const old = JSON.parse(raw).state;
+  const parsed = saves.read(raw);
+  assert.equal(parsed.sourceVersion, 9);
+  assert.equal(parsed.save.saveVersion, 10);
+  const { state } = parsed.save;
+  const { water, bees, ...core } = old;
+  assert.deepEqual(state.bees.map(({ heldWater, ...bee }) => bee), bees);
+  assert.deepEqual({ ...state, bees }, { ...core, bees });
+  assert.equal(colony.waterStock(state), water);
+  assert.deepEqual(saves.read(raw), parsed);
+  for (const count of [0, 1, 2, 6]) {
+    const sample = waterColony(Math.max(1, count));
+    if (!count) sample.bees = [];
+    const old = JSON.parse(saves.write(sample));
+    old.saveVersion = 9;
+    old.state.water = colony.waterCapacity(count);
+    const migrated = saves.read(JSON.stringify(old)).save.state;
+    assert.equal(colony.waterStock(migrated), count ? old.state.water : 0);
+  }
+});
+
+test("one available seat rotates through field, receiver, fanning and both brood roles", () => {
+  const names = ["field", "receive", "fan", "queen", "larva"];
+  const demand = names.map((name) => ({ name, count: 2 }));
+  const turns = names.map((_, turn) => {
+    const quota = colony.seatQuotas(1, demand, turn);
+    assert.equal(Object.values(quota).reduce((sum, n) => sum + n), 1);
+    return Object.keys(quota).find((name) => quota[name] === 1);
+  });
+  assert.deepEqual(turns, names);
 });

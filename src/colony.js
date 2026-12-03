@@ -23,6 +23,9 @@
   const isWaterTarget = (target) => target >= flowerSites.length;
   const waterLoad = 4;
   const waterUseTicks = 120;
+  const heldWaterCapacity = 12;
+  const receiveTicks = 8;
+  const unloadTimeout = 96;
   const waterCapacity = (workers) => Math.max(12, 2 * workers);
   const lowWater = (workers) => Math.floor(waterCapacity(workers) / 2);
   const initialWater = (workers) => Math.ceil(waterCapacity(workers) * 2 / 3);
@@ -121,7 +124,6 @@
       if (tick - bee.bornAt < bee.lifespanTicks) bees[survivors++] = bee;
     }
     bees.length = survivors;
-    state.water = Math.min(state.water, waterCapacity(survivors));
   }
 
   function advanceElapsed(state, elapsedMs) {
@@ -152,13 +154,14 @@
 
   function initialState(seed) {
     const state = {
-      tick: 0, delivered: 0, stores: [null], legacyReserve: 0, water: initialWater(1), cells: [{ ...sites[0] }],
+      tick: 0, delivered: 0, stores: [null], legacyReserve: 0, cells: [{ ...sites[0] }],
       hive3d: space.layoutForCount(1, seed),
       nextWorkerId: 1, speed: 1, pendingMs: 0, bees: [], flowers: flowerSites.map(() => ({ nectar: settings.flowerCapacity, regen: 0 })),
       ...stageTwo(0, 1), nextFlower: 0, weatherStart: 0,
       events: [{ tick: 0, text: "第一隻工蜂在蜂巢安家。" }],
     };
     state.bees.push(newWorker(state));
+    state.bees[0].heldWater = initialWater(1);
     return state;
   }
 
@@ -181,9 +184,82 @@
     return best;
   }
 
-  function consumeWater(state, workers) {
-    if (state.tick % waterUseTicks === 0) state.water = Math.max(0, state.water - Math.ceil(workers / 8));
+  const waterStock = (state) => state.bees.reduce((sum, bee) => sum + (bee.heldWater || 0), 0);
+
+  function seedHeldWater(state, water) {
+    const count = state.bees.length;
+    if (!count) return;
+    const amount = Math.min(water, count * heldWaterCapacity);
+    const share = Math.floor(amount / count);
+    const extra = amount % count;
+    state.bees.forEach((bee, index) => {
+      delete bee.heldWater;
+      const held = share + Number(index < extra);
+      if (held) bee.heldWater = held;
+    });
   }
+
+  function consumeWater(state, workers) {
+    if (state.tick % waterUseTicks !== 0) return;
+    let remaining = Math.ceil(workers / 8);
+    for (const bee of state.bees) {
+      if (!remaining) break;
+      if (!bee.heldWater) continue;
+      const used = Math.min(remaining, bee.heldWater);
+      remaining -= used;
+      bee.heldWater -= used;
+      if (!bee.heldWater) delete bee.heldWater;
+    }
+  }
+
+  function advanceWater(state, workers) {
+    let stock = 0;
+    let byId;
+    let receivers;
+    for (const bee of state.bees) {
+      stock += bee.heldWater || 0;
+      if (bee.phase === "receive") (receivers ??= []).push(bee);
+      if (bee.phase !== "unload") continue;
+      if (++bee.elapsed < unloadTimeout) (byId ??= new Map()).set(bee.id, bee);
+      else {
+        Object.assign(bee, worker());
+        bee.waterRestUntil = state.tick + 240;
+        record(state, "採水蜂久候無蜂接水，結束這趟採水。");
+      }
+    }
+    if (!byId && !receivers) return { stock, ready: [] };
+    const paired = new Set();
+    for (const receiver of receivers ?? []) {
+      const donor = byId?.get(receiver.waterFrom);
+      if (donor && ++receiver.elapsed < receiveTicks) {
+        paired.add(donor.id);
+        continue;
+      }
+      if (donor) {
+        const amount = Math.min(donor.cargo, heldWaterCapacity - (receiver.heldWater || 0), initialWater(workers) - stock);
+        if (amount > 0) {
+          receiver.heldWater = (receiver.heldWater || 0) + amount;
+          donor.cargo -= amount;
+          stock += amount;
+          record(state, "採水蜂 #" + donor.id + " 交給接水蜂 #" + receiver.id + " " + amount + " 滴水。");
+          if (!donor.cargo) {
+            if (donor.elapsed > 16) donor.waterRestUntil = state.tick + 12;
+            Object.assign(donor, worker());
+            byId.delete(donor.id);
+          }
+        }
+      }
+      delete receiver.waterFrom;
+      Object.assign(receiver, worker());
+      receiver.elapsed = -1; // The receiver spends this tick completing the handoff.
+    }
+    const delay = stock <= Math.floor(waterCapacity(workers) / 4) ? 6 : 18;
+    const ready = !byId || stock >= initialWater(workers) ? [] : [...byId.values()]
+      .filter((bee) => bee.elapsed >= delay && !paired.has(bee.id))
+      .sort((a, b) => b.elapsed - a.elapsed || a.id - b.id);
+    return { stock, ready };
+  }
+
 
   function regrowFlowers(state) {
     for (const flower of state.flowers) {
@@ -223,8 +299,8 @@
   // Empty stores call more foragers; a full hive calls fewer. Age never vetoes a short crew.
   function fieldBudget(state, trips, workers, capacity) {
     if (workers <= 0) return 0;
-    const waterOpen = (state.water <= lowWater(workers) || trips.waterCrew > 0) &&
-        state.water + trips.waterReserved < trips.desiredWater
+    const waterOpen = (trips.waterStock <= lowWater(workers) || trips.waterCrew > 0) &&
+        trips.waterStock + trips.waterReserved < trips.desiredWater
       ? trips.maxWaterCrew : 0;
     const free = capacity > 0 ? Math.min(1, Math.max(0, trips.room) / capacity) : 1;
     const nectarCrew = Math.max(1, Math.round((3 + workers / 24) * (0.55 + 0.9 * free)));
@@ -436,14 +512,19 @@
     if (haul.role === "queen" && state.queen.wait && !nursery.cellFree(state, state.queen.cell)) state.queen.wait = null;
   }
 
-  function planTrips(state, workers, room, raining) {
+  function planTrips(state, workers, room, raining, waterStock) {
     const trips = {
-      room, claims: flowerSites.map(() => 0), waterCrew: 0, waterReserved: 0,
+      room, waterStock, claims: flowerSites.map(() => 0), waterCrew: 0, waterReserved: 0,
       nectarReserved: 0, nextWater: state.tick % waterSites.length,
     };
     if (!raining) {
       for (const bee of state.bees) {
-        if (bee.phase === "rest" || bee.phase === "shelter" || bee.phase === "fan" || bee.phase === "haul") continue;
+        if (bee.phase === "unload") {
+          trips.waterCrew++;
+          trips.waterReserved += bee.cargo;
+          continue;
+        }
+        if (bee.phase === "rest" || bee.phase === "shelter" || bee.phase === "fan" || bee.phase === "haul" || bee.phase === "receive") continue;
         if (isWaterTarget(bee.target)) {
           trips.waterCrew++;
           trips.waterReserved += bee.phase === "inbound" ? bee.cargo : waterLoad;
@@ -455,14 +536,14 @@
       }
     }
     trips.desiredWater = initialWater(workers);
-    const urgent = state.water <= Math.floor(waterCapacity(workers) / 4);
+    const urgent = waterStock <= Math.floor(waterCapacity(workers) / 4);
     trips.maxWaterCrew = Math.ceil(workers / (urgent ? 7 : 12));
     return trips;
   }
 
   function dispatchWorker(state, bee, trips, workers) {
-    if ((state.water <= lowWater(workers) || trips.waterCrew > 0) &&
-        state.water + trips.waterReserved < trips.desiredWater && trips.waterCrew < trips.maxWaterCrew) {
+    if ((bee.waterRestUntil ?? 0) <= state.tick && (trips.waterStock <= lowWater(workers) || trips.waterCrew > 0) &&
+        trips.waterStock + trips.waterReserved < trips.desiredWater && trips.waterCrew < trips.maxWaterCrew) {
       bee.target = flowerSites.length + trips.nextWater;
       trips.nextWater = (trips.nextWater + 1) % waterSites.length;
       trips.waterCrew++;
@@ -491,15 +572,11 @@
     bee.phase = "inbound";
   }
 
-  function deliverCargo(state, bee, trips, workers, raining) {
+  function deliverCargo(state, bee, trips) {
     if (isWaterTarget(bee.target)) {
-      if (!raining) {
-        trips.waterCrew--;
-        trips.waterReserved -= bee.cargo;
-      }
-      const stored = Math.min(bee.cargo, waterCapacity(workers) - state.water);
-      state.water += stored;
-      if (stored > 0) record(state, "工蜂帶回 " + stored + " 滴水。");
+      bee.phase = "unload";
+      bee.elapsed = 0;
+      return;
     } else {
       const stored = storage.deposit(state, bee.cargo);
       trips.nectarReserved -= bee.cargo;
@@ -512,8 +589,8 @@
     Object.assign(bee, worker());
   }
 
-  function advanceWorkers(state, workers, room, raining, capacity) {
-    const trips = planTrips(state, workers, room, raining);
+  function advanceWorkers(state, workers, room, raining, capacity, water) {
+    const trips = planTrips(state, workers, room, raining, water.stock);
     const ranks = roleRanks(state);
     // Every 48 ticks, indoor workers rejoin the same draw as foragers. Between draws they keep their trip.
     const rebalance = state.tick % 48 === 0;
@@ -531,7 +608,7 @@
       if (bee.phase === "rest") resting.add(bee.id);
       else if (bee.phase === "fan") fanning.set(bee.id, bee.cell);
       else if (bee.phase === "haul") hauling.set(bee.id, bee);
-      else if (bee.phase !== "shelter") committed++;
+      else if (bee.phase !== "shelter" && bee.phase !== "unload" && bee.phase !== "receive") committed++;
     }
     const pool = new Set(resting);
     const fieldNeed = raining ? 0 : Math.max(0, fieldBudget(state, trips, workers, capacity) - committed);
@@ -551,12 +628,23 @@
     const fanRank = new Map(ranks.fan.map((id, index) => [id, index]));
     const assignable = (role) => openHaulJobs(state, haulAssign, role);
     const fanSeats = rebalance ? openCells.length : openCells.filter((cell) => ![...fanAssign.values()].includes(cell)).length;
+    const receivers = water.ready.length ? [...pool].filter((id) => {
+      const bee = byId.get(id);
+      return bee.elapsed >= 0 &&
+        (bee.heldWater || 0) < heldWaterCapacity;
+    }).sort((a, b) => {
+      const ageDistance = (id) => Math.abs((state.tick - byId.get(id).bornAt) / ticksPerDay - 15);
+      return ageDistance(a) - ageDistance(b) || fanRank.get(a) - fanRank.get(b);
+    }) : [];
     const quotas = seatQuotas(pool.size, [
       { name: "fan", count: fanSeats },
       { name: "queen", count: assignable("queen").length },
       { name: "larva", count: assignable("larva").length },
       { name: "field", count: fieldNeed },
+      { name: "receive", count: Math.min(receivers.length, water.ready.length) },
     ], turn);
+    const receiverIds = takeIds(receivers, pool, quotas.receive, taken);
+    const receiveAssign = new Map(receiverIds.map((id, index) => [id, water.ready[index].id]));
     const fieldIds = new Set(takeIds(ranks.field, pool, quotas.field, taken));
     if (rebalance) {
       // Field demand can pull an unpicked hauler or a fanner. A bee who stays keeps the same trip.
@@ -588,6 +676,14 @@
     const fanned = new Set();
     // Later workers in this tick see the reservations and deliveries of earlier workers.
     for (const bee of state.bees) {
+      if (bee.phase === "unload" || bee.phase === "receive") continue;
+      if (receiveAssign.has(bee.id)) {
+        if (bee.phase === "fan") releaseFan(bee, false);
+        bee.phase = "receive";
+        bee.elapsed = 0;
+        bee.waterFrom = receiveAssign.get(bee.id);
+        continue;
+      }
       if (raining && (bee.phase === "outbound" || bee.phase === "gather")) {
         bee.recall = { phase: bee.phase, elapsed: bee.elapsed + 1 };
         bee.phase = "shelter";
@@ -674,7 +770,7 @@
           Object.assign(bee, worker());
           break;
         case "inbound":
-          deliverCargo(state, bee, trips, workers, raining);
+          deliverCargo(state, bee, trips);
           break;
       }
     }
@@ -700,9 +796,10 @@
     const room = stock.capacity - stock.total;
     const workers = state.bees.length;
     consumeWater(state, workers);
+    const water = advanceWater(state, workers);
     regrowFlowers(state);
     const raining = updateWeather(state);
-    advanceWorkers(state, workers, room, raining, stock.capacity);
+    advanceWorkers(state, workers, room, raining, stock.capacity, water);
     expandHive(state);
     nursery.step(state, newWorker, record, storage);
   }
@@ -730,7 +827,7 @@
   }
 
   function beePosition(bee, frame = 0) {
-    if (bee.target === null) return { ...home, left: false, progress: 0 };
+    if (bee.target === null || bee.phase === "unload") return { ...home, left: false, progress: 0 };
     const { x, y } = tripSites[bee.target];
     const { phase, progress: ratio } = flightProgress(bee, frame);
     const progress = phase === "outbound" ? ratio : phase === "inbound" ? 1 - ratio : 1;
@@ -747,6 +844,7 @@
     settings, flowerSites, home, maxCells, hiveSite: (index) => sites[index], cellCenter, cellKey, radius, phaseTicks,
     capacity: nursery.capacity, expansionCost, buildDelay, stageTwo, initialState, advance, beePosition,
     shelterTicks, flightProgress, waterSites, isWaterTarget, waterLoad, waterCapacity, lowWater, initialWater,
+    waterStock, seedHeldWater, heldWaterCapacity, receiveTicks, unloadTimeout,
     lifeDraw, foragePreference, fieldBudget, interiorTravel, haulTravel, seatQuotas,
   });
   if (typeof module === "object") module.exports = colony;

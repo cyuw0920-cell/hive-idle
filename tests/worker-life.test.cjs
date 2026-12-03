@@ -47,7 +47,7 @@ test("v6 migration preserves trips and staggers age and natural death deadlines"
   const legacy = JSON.parse(fixture);
   const result = saves.read(fixture);
   assert.equal(result.sourceVersion, 6);
-  assert.equal(result.save.saveVersion, 9);
+  assert.equal(result.save.saveVersion, 10);
   const { state } = result.save;
   const comparable = structuredClone(withoutLife(state));
   delete comparable.queen.wait;
@@ -90,11 +90,10 @@ test("death precedes delivery, releases trips and retains IDs through extinction
   expireWithCargo(waterCarrier, waterTarget, 4);
   survivor.bornAt = state.tick;
   state.bees.push(survivor, waterCarrier);
-  const water = state.water;
   colony.advance(state, 1);
   assert.deepEqual(state.bees.map(b => b.id), [survivor.id]);
   assert.equal(state.delivered, 0);
-  assert.equal(state.water, state.tick % 120 === 0 ? water - 1 : water);
+  assert.equal(colony.waterStock(state), 0);
 
   state.bees[0].bornAt = state.tick + 1 - survivor.lifespanTicks;
   state.cells.push({ ...colony.hiveSite(1) });

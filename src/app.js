@@ -181,15 +181,17 @@
     const weatherText = "天氣：" + HiveWeather.labels[phase];
     if (ui.weather.textContent !== weatherText) ui.weather.textContent = weatherText;
     const workers = state.bees.length;
-    const waterText = "水量 " + state.water + "／" + Colony.waterCapacity(workers)
-      + (state.water <= Colony.lowWater(workers) ? " · 偏低" : " · 充足");
+    const water = Colony.waterStock(state);
+    const holders = state.bees.filter((bee) => bee.heldWater).length;
+    const waterText = "活體存水 " + water + " 滴 · " + holders + " 隻持水"
+      + (water <= Colony.lowWater(workers) ? " · 偏低" : " · 充足");
     if (ui.water.textContent !== waterText) ui.water.textContent = waterText;
     const counts = { rest: 0, fan: 0, haul: 0, outbound: 0, gather: 0, inbound: 0, shelter: 0,
-      waterOutbound: 0, waterGather: 0, waterInbound: 0 };
+      waterOutbound: 0, waterGather: 0, waterInbound: 0, unload: 0, receive: 0 };
     const waterPhase = { outbound: "waterOutbound", gather: "waterGather", inbound: "waterInbound" };
     for (const bee of state.bees) counts[(Colony.isWaterTarget(bee.target) && waterPhase[bee.phase]) || bee.phase]++;
     const descriptions = { rest: "在巢內", fan: "搧蜜", haul: "搬蜜", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢",
-      shelter: "返巢避雨", waterOutbound: "飛往河岸", waterGather: "在河岸取水", waterInbound: "帶水返巢" };
+      shelter: "返巢避雨", waterOutbound: "飛往河岸", waterGather: "在河岸取水", waterInbound: "帶水返巢", unload: "在巢口等卸水", receive: "前往巢口接水" };
     ui.activity.textContent = workers === 0 ? "目前沒有工蜂。" : Object.entries(counts).filter(([, count]) => count > 0)
       .map(([phase, count]) => count + " 隻" + descriptions[phase]).join("，") + "。";
 
@@ -283,12 +285,12 @@
         return;
       }
       stagedSave = result.save;
-      const { cells, bees, legacyReserve, water } = stagedSave.state;
+      const { cells, bees, legacyReserve } = stagedSave.state;
       const stock = HiveStorage.summary(stagedSave.state);
       const version = result.sourceVersion === stagedSave.saveVersion
         ? "v" + stagedSave.saveVersion : "v" + result.sourceVersion + " 可升級至 v" + stagedSave.saveVersion;
       ui.importStatus.textContent = "存檔 " + version + " · 蜂巢 " + cells.length +
-        " 格、工蜂 " + bees.length + " 隻、巢房存量 " + stock.total + " 滴、水 " + water + " 滴"
+        " 格、工蜂 " + bees.length + " 隻、巢房存量 " + stock.total + " 滴、水 " + Colony.waterStock(stagedSave.state) + " 滴"
         + (legacyReserve ? "、舊檔待搬 " + legacyReserve + " 滴" : "") + "。確認後將替換目前進度。";
       ui.applyImport.hidden = false;
     } catch {

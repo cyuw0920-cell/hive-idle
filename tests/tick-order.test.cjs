@@ -11,15 +11,15 @@ function finishingPhase(phase, target, cargo = 0) {
 test("water use and flower regrowth are visible to workers departing on the same tick", () => {
   const s = colony.initialState(425);
   s.tick = 119;
-  s.water = 7;
   s.flowers.forEach(flower => { flower.nectar = 0; });
   s.flowers[3].regen = colony.settings.regenTicks - 1;
   s.bees = [finishingPhase("rest", null), finishingPhase("rest", null)];
   colony.seedWorkerHistory(s);
+  colony.seedHeldWater(s, 7);
 
   colony.advance(s, 1);
 
-  assert.equal(s.water, 6);
+  assert.equal(colony.waterStock(s), 6);
   assert.equal(s.flowers[3].nectar, 1);
   assert.deepEqual(s.bees.map(bee => [bee.phase, bee.target]), [
     ["outbound", colony.flowerSites.length], ["outbound", 3],
@@ -36,6 +36,7 @@ test("a partial harvest frees reserved space only for workers later in the same 
     s.bees = harvestFirst ? [harvesting, waiting] : [waiting, harvesting];
     Object.assign(harvesting, colony.newWorker(s), finishingPhase("gather", 0));
     Object.assign(waiting, colony.newWorker(s), finishingPhase("rest", null));
+    colony.seedHeldWater(s, 8);
 
     colony.advance(s, 1);
 

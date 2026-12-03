@@ -64,6 +64,7 @@ test("true full and partial arrivals free workers; capacity reopens through exis
   loadStock(state, 34, true);
   state.bees = [incoming(0, 6), incoming(1, 6)];
   colony.seedWorkerHistory(state);
+  colony.seedHeldWater(state, 8);
   state.buildAt = 30;
   colony.advance(state, 1);
   assert.equal(storage.summary(state).total, 36);
@@ -137,17 +138,20 @@ test("oversized v5 savings and ongoing jobs survive migration; reserves drain in
 test("rain deposits only flower cargo in rooms; offline uses the same maturity, storage and costs", () => {
   const state = hive(2);
   state.tick = weather.rainAt - 1;
-  state.water = 0;
+  colony.seedHeldWater(state, 0);
   state.queen.layAt = 9000;
   state.bees = [incoming(0, 6), incoming(colony.flowerSites.length, 4)];
   colony.seedWorkerHistory(state);
   state.buildAt = state.tick + 360;
   const saved = saves.read(saves.write(state, 1000)).save;
   colony.advance(state, 1);
-  assert.equal(state.water, 4);
+  assert.equal(colony.waterStock(state), 0);
+  assert.equal(state.bees[1].phase, "unload");
   assert.equal(storage.summary(state).fresh, 6);
   assert.equal(state.delivered, 6);
-  colony.advance(state, 950);
+  for (let i = 0; i < 40 && !colony.waterStock(state); i++) colony.advance(state, 1);
+  assert.equal(colony.waterStock(state), 4);
+  colony.advance(state, 951 - (state.tick - (weather.rainAt - 1)));
   const replay = saves.catchUp(saved, 1000 + 951 * colony.settings.stepMs);
   assert.equal(replay.ticks, 951);
   assert.deepEqual(state, saved.state);

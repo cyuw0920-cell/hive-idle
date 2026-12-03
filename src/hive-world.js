@@ -92,6 +92,7 @@
   }
 
   function flightPoint(world, bee, index, frame = 0) {
+    if (bee.phase === "unload" || bee.phase === "receive") return null;
     if (bee.phase === "rest" || bee.phase === "fan" || bee.phase === "haul") return null;
     const water = colony.isWaterTarget(bee.target);
     const destination = water ? world.waterSites[bee.target - world.flowers.length] : world.flowers[bee.target]?.bloom;
