@@ -95,14 +95,11 @@
     return best;
   }
 
-  function step(state) {
-    state.tick++;
-    storage.ripen(state);
-    storage.restore(state);
-    const stock = storage.summary(state);
-    let room = stock.capacity - stock.total;
-    const workers = state.bees.length;
+  function consumeWater(state, workers) {
     if (state.tick % waterUseTicks === 0) state.water = Math.max(0, state.water - Math.ceil(workers / 8));
+  }
+
+  function regrowFlowers(state) {
     for (const flower of state.flowers) {
       if (flower.nectar === settings.flowerCapacity) continue;
       flower.regen++;
@@ -111,30 +108,94 @@
         flower.regen = 0;
       }
     }
+  }
 
+  function updateWeather(state) {
     const age = weather.position(state.tick, state.weatherStart);
     const raining = weather.phase(age) === "rainy";
     if (age === weather.rainAt) record(state, "開始下雨，外勤工蜂返回巢口避雨。");
     if (age === weather.clearAt) record(state, "雨停了，工蜂恢復外勤。");
-    const claims = flowerSites.map(() => 0);
-    let waterCrew = 0, reserved = 0, nectarReserved = 0;
-    let nextWater = state.tick % waterSites.length;
+    return raining;
+  }
+
+  function planTrips(state, workers, room, raining) {
+    const trips = {
+      room, claims: flowerSites.map(() => 0), waterCrew: 0, waterReserved: 0,
+      nectarReserved: 0, nextWater: state.tick % waterSites.length,
+    };
     if (!raining) {
       for (const bee of state.bees) {
         if (bee.phase === "rest" || bee.phase === "shelter") continue;
         if (isWaterTarget(bee.target)) {
-          waterCrew++;
-          reserved += bee.phase === "inbound" ? bee.cargo : waterLoad;
-        } else if (bee.phase === "inbound") nectarReserved += bee.cargo;
+          trips.waterCrew++;
+          trips.waterReserved += bee.phase === "inbound" ? bee.cargo : waterLoad;
+        } else if (bee.phase === "inbound") trips.nectarReserved += bee.cargo;
         else {
-          claims[bee.target]++;
-          nectarReserved += settings.load;
+          trips.claims[bee.target]++;
+          trips.nectarReserved += settings.load;
         }
       }
     }
-    const desiredWater = initialWater(workers);
+    trips.desiredWater = initialWater(workers);
     const urgent = state.water <= Math.floor(waterCapacity(workers) / 4);
-    const maxWaterCrew = Math.ceil(workers / (urgent ? 7 : 12));
+    trips.maxWaterCrew = Math.ceil(workers / (urgent ? 7 : 12));
+    return trips;
+  }
+
+  function dispatchWorker(state, bee, trips, workers) {
+    if ((state.water <= lowWater(workers) || trips.waterCrew > 0) &&
+        state.water + trips.waterReserved < trips.desiredWater && trips.waterCrew < trips.maxWaterCrew) {
+      bee.target = flowerSites.length + trips.nextWater;
+      trips.nextWater = (trips.nextWater + 1) % waterSites.length;
+      trips.waterCrew++;
+      trips.waterReserved += waterLoad;
+    } else {
+      if (trips.room <= trips.nectarReserved) return;
+      const target = chooseFlower(state, trips.claims);
+      if (target === null) return;
+      trips.claims[target]++;
+      trips.nectarReserved += settings.load;
+      state.nextFlower = (target + 1) % flowerSites.length;
+      bee.target = target;
+    }
+    bee.phase = "outbound";
+  }
+
+  function gatherCargo(state, bee, trips) {
+    if (isWaterTarget(bee.target)) bee.cargo = waterLoad;
+    else {
+      const flower = state.flowers[bee.target];
+      trips.claims[bee.target]--;
+      bee.cargo = Math.min(settings.load, flower.nectar);
+      flower.nectar -= bee.cargo;
+      trips.nectarReserved -= settings.load - bee.cargo;
+    }
+    bee.phase = "inbound";
+  }
+
+  function deliverCargo(state, bee, trips, workers, raining) {
+    if (isWaterTarget(bee.target)) {
+      if (!raining) {
+        trips.waterCrew--;
+        trips.waterReserved -= bee.cargo;
+      }
+      const stored = Math.min(bee.cargo, waterCapacity(workers) - state.water);
+      state.water += stored;
+      if (stored > 0) record(state, "工蜂帶回 " + stored + " 滴水。");
+    } else {
+      const stored = storage.deposit(state, bee.cargo);
+      trips.nectarReserved -= bee.cargo;
+      trips.room -= stored;
+      state.delivered = Math.min(Number.MAX_SAFE_INTEGER, state.delivered + stored);
+      if (stored) record(state, "工蜂存入 " + stored + " 滴花蜜。");
+      if (stored < bee.cargo) record(state, "巢房已滿，" + (bee.cargo - stored) + " 滴花蜜未能入庫。");
+    }
+    Object.assign(bee, worker());
+  }
+
+  function advanceWorkers(state, workers, room, raining) {
+    const trips = planTrips(state, workers, room, raining);
+    // Later workers in this tick see the reservations and deliveries of earlier workers.
     for (const bee of state.bees) {
       if (raining && (bee.phase === "outbound" || bee.phase === "gather")) {
         bee.recall = { phase: bee.phase, elapsed: bee.elapsed + 1 };
@@ -147,67 +208,27 @@
       if (bee.elapsed < duration) continue;
       bee.elapsed = 0;
       switch (bee.phase) {
-        case "rest": {
-          if (raining) break;
-          if ((state.water <= lowWater(workers) || waterCrew > 0) &&
-              state.water + reserved < desiredWater && waterCrew < maxWaterCrew) {
-            bee.target = flowerSites.length + nextWater;
-            nextWater = (nextWater + 1) % waterSites.length;
-            waterCrew++;
-            reserved += waterLoad;
-          } else {
-            if (room <= nectarReserved) break;
-            const target = chooseFlower(state, claims);
-            if (target === null) break;
-            claims[target]++;
-            nectarReserved += settings.load;
-            state.nextFlower = (target + 1) % flowerSites.length;
-            bee.target = target;
-          }
-          bee.phase = "outbound";
+        case "rest":
+          if (!raining) dispatchWorker(state, bee, trips, workers);
           break;
-        }
         case "outbound":
           bee.phase = "gather";
           break;
-        case "gather": {
-          if (isWaterTarget(bee.target)) bee.cargo = waterLoad;
-          else {
-            const flower = state.flowers[bee.target];
-            claims[bee.target]--;
-            bee.cargo = Math.min(settings.load, flower.nectar);
-            flower.nectar -= bee.cargo;
-            nectarReserved -= settings.load - bee.cargo;
-          }
-          bee.phase = "inbound";
+        case "gather":
+          gatherCargo(state, bee, trips);
           break;
-        }
         case "shelter":
           delete bee.recall;
           Object.assign(bee, worker());
           break;
         case "inbound":
-          if (isWaterTarget(bee.target)) {
-            if (!raining) {
-              waterCrew--;
-              reserved -= bee.cargo;
-            }
-            const stored = Math.min(bee.cargo, waterCapacity(workers) - state.water);
-            state.water += stored;
-            if (stored > 0) record(state, "工蜂帶回 " + stored + " 滴水。");
-          } else {
-            const stored = storage.deposit(state, bee.cargo);
-            nectarReserved -= bee.cargo;
-            room -= stored;
-            state.delivered = Math.min(Number.MAX_SAFE_INTEGER, state.delivered + stored);
-            if (stored) record(state, "工蜂存入 " + stored + " 滴花蜜。");
-            if (stored < bee.cargo) record(state, "巢房已滿，" + (bee.cargo - stored) + " 滴花蜜未能入庫。");
-          }
-          Object.assign(bee, worker());
+          deliverCargo(state, bee, trips, workers, raining);
           break;
       }
     }
+  }
 
+  function expandHive(state) {
     const cost = expansionCost(state);
     if (state.cells.length < maxCells && state.tick >= state.buildAt && storage.spend(state, cost)) {
       const nextCell = sites[state.cells.length];
@@ -217,6 +238,20 @@
       state.buildAt = state.tick + buildDelay(state.cells.length);
       record(state, "蜂群用 " + cost + " 滴花蜜擴建了第 " + state.cells.length + " 格蜂巢。");
     }
+  }
+
+  function step(state) {
+    state.tick++;
+    storage.ripen(state);
+    storage.restore(state);
+    const stock = storage.summary(state);
+    const room = stock.capacity - stock.total;
+    const workers = state.bees.length;
+    consumeWater(state, workers);
+    regrowFlowers(state);
+    const raining = updateWeather(state);
+    advanceWorkers(state, workers, room, raining);
+    expandHive(state);
     nursery.step(state, worker, record, storage);
   }
 
