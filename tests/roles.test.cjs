@@ -27,7 +27,7 @@ function stocked(seed, count, ages) {
 }
 
 function forageCount(state, ages, band) {
-  return state.bees.filter((bee) => ages.get(bee.id) === band && bee.phase !== "rest").length;
+  return state.bees.filter((bee) => ages.get(bee.id) === band && bee.phase !== "rest" && bee.phase !== "fan").length;
 }
 
 test("forage preference rises smoothly with age and ignores lifespan", () => {
@@ -143,7 +143,7 @@ test("a v7 save still loads and a short run keeps the worker cap", () => {
   colony.advance(state, 2 * day);
   const saved = saves.read(saves.write(state));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 7);
+  assert.equal(saved.save.saveVersion, 8);
   assert.ok(saved.save.state.bees.length <= nursery.maxWorkers);
   assert.ok(saved.save.state.cells.length <= colony.maxCells);
 });

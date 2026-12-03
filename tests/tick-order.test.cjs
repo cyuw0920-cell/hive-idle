@@ -46,13 +46,13 @@ test("a partial harvest frees reserved space only for workers later in the same 
   }
 });
 
-test("arriving nectar pays for expansion before the queen can spend it on an egg", () => {
+test("expansion spends honey before the queen, and arriving nectar cannot make up the cost", () => {
   const s = colony.initialState(425);
   s.cells.push({ ...colony.hiveSite(1) });
   space.appendCell(s.hive3d);
   s.stores.push(null);
   const cargo = colony.settings.load;
-  const initialStock = storage.deposit(s, colony.expansionCost(s) - cargo, true);
+  const initialStock = storage.deposit(s, colony.expansionCost(s), true);
   s.delivered = initialStock;
   s.tick = 149;
   s.buildAt = 150;
@@ -63,6 +63,7 @@ test("arriving nectar pays for expansion before the queen can spend it on an egg
 
   assert.equal(s.delivered, initialStock + cargo);
   assert.equal(s.cells.length, 3);
-  assert.equal(storage.summary(s).total, 0);
+  assert.equal(storage.summary(s).honey, 0);
+  assert.equal(storage.summary(s).fresh, cargo);
   assert.deepEqual(s.brood, []);
 });

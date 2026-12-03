@@ -15,7 +15,7 @@ test("mature upgrade preserves exact workers, positions and nectar, with no retr
   const source = JSON.parse(file);
   const result = saves.read(file);
   assert.equal(result.sourceVersion, 2);
-  assert.equal(result.save.saveVersion, 7);
+  assert.equal(result.save.saveVersion, 8);
   const s = result.save.state;
   assert.equal(s.cells.length, 19);
   assert.equal(s.bees.length, 38);

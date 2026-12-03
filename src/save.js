@@ -7,7 +7,7 @@
   const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
   const { settings } = colony;
   const key = "hive-idle.save";
-  const saveVersion = 7;
+  const saveVersion = 8;
   const offlineLimitMs = 20 * 60 * 1000;
   const migrations = Object.freeze({
     1(save) {
@@ -44,9 +44,21 @@
       return { ...save, saveVersion: 6, state };
     },
     6(save) {
-      if (!validSnapshot(save, 1)) return null;
+      if (!validSnapshot(save, 1, validReadyAtStores)) return null;
       colony.seedWorkerHistory(save.state);
       return { ...save, saveVersion: 7 };
+    },
+    7(save) {
+      // readyAt is the old clock. It is not converted into fan progress: no bee has fanned yet.
+      if (!validSnapshot(save, 0, validReadyAtStores) || !validLife(save.state)) return null;
+      for (const room of save.state.stores) {
+        if (!room) continue;
+        for (const batch of room.fresh) {
+          delete batch.readyAt;
+          batch.fan = 0;
+        }
+      }
+      return { ...save, saveVersion: 8 };
     },
   });
   const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
@@ -70,7 +82,12 @@
       return integer(bee.recall.elapsed, 1, colony.phaseTicks(bee.recall.phase, bee.target)) &&
         integer(bee.elapsed, 0, colony.shelterTicks(bee) - 1) && bee.cargo === 0;
     }
-    if (Object.hasOwn(bee, "recall") || !["rest", "outbound", "gather", "inbound"].includes(bee.phase)) return false;
+    if (bee.phase === "fan") {
+      if (Object.hasOwn(bee, "recall") || bee.target !== null || bee.cargo !== 0 || Object.hasOwn(bee, "travel")) return false;
+      return integer(bee.cell, 0) && integer(bee.elapsed, 0);
+    }
+    if (Object.hasOwn(bee, "cell") || Object.hasOwn(bee, "recall") ||
+        !["rest", "outbound", "gather", "inbound"].includes(bee.phase)) return false;
     if (bee.phase === "rest" ? bee.target !== null : !validTarget) return false;
     if (!integer(bee.elapsed, 0, colony.phaseTicks(bee.phase, bee.target) - 1)) return false;
     if (bee.phase !== "inbound") return bee.cargo === 0;
@@ -80,7 +97,8 @@
   function validCoreState(state, allowShelter = true, allowWater = false, minWorkers = 1) {
     return object(state) && integer(state.tick, 0, Number.MAX_SAFE_INTEGER - 100_000) && integer(state.delivered, 0) && validCells(state.cells) &&
       Array.isArray(state.bees) && state.bees.length >= minWorkers && state.bees.length <= nursery.maxWorkers &&
-      state.bees.every((bee) => validWorker(bee, allowShelter, allowWater)) &&
+      state.bees.every((bee) => validWorker(bee, allowShelter, allowWater) &&
+        (bee.phase !== "fan" || bee.cell < state.cells.length)) &&
       integer(state.nextFlower, 0, colony.flowerSites.length - 1) &&
       Array.isArray(state.flowers) && state.flowers.length === colony.flowerSites.length &&
       state.flowers.every((flower) => object(flower) && integer(flower.nectar, 0, settings.flowerCapacity) &&
@@ -116,7 +134,7 @@
     return emergence === null || (object(emergence) && validIndex(emergence.cell) && integer(emergence.tick, 0, tick));
   }
 
-  function validStores(state) {
+  function validStoreEnvelope(state, batchOk) {
     if (Object.hasOwn(state, "nectar") || !Array.isArray(state.stores) || state.stores.length !== state.cells.length ||
         !integer(state.legacyReserve, 0, state.delivered)) return false;
     const brood = new Set(state.brood.map(({ cell }) => cell));
@@ -125,11 +143,9 @@
       if (room === null) continue;
       if (!object(room) || brood.has(index) || !integer(room.honey, 0, storage.cellCapacity) ||
           !Array.isArray(room.fresh) || room.fresh.length > storage.cellCapacity) return false;
-      let total = room.honey, previous = state.tick;
+      let total = room.honey;
       for (const batch of room.fresh) {
-        if (!object(batch) || !integer(batch.amount, 1, storage.cellCapacity) ||
-            !integer(batch.readyAt, previous + 1, state.tick + storage.ripenTicks)) return false;
-        previous = batch.readyAt;
+        if (!batchOk(batch, index)) return false;
         total += batch.amount;
       }
       if (!integer(total, 1, storage.cellCapacity)) return false;
@@ -139,12 +155,29 @@
     return occupied <= storage.usableSlots(state) && stored <= state.delivered - state.legacyReserve;
   }
 
-  function validSnapshot(save, minWorkers) {
+  function validReadyAtStores(state) {
+    const previous = new Map();
+    return validStoreEnvelope(state, (batch, index) => {
+      const prior = previous.has(index) ? previous.get(index) : state.tick;
+      const ok = object(batch) && !Object.hasOwn(batch, "fan") &&
+        integer(batch.amount, 1, storage.cellCapacity) &&
+        integer(batch.readyAt, prior + 1, state.tick + storage.ripenTicks);
+      if (ok) previous.set(index, batch.readyAt);
+      return ok;
+    });
+  }
+
+  function validFanStores(state) {
+    return validStoreEnvelope(state, (batch) => object(batch) && !Object.hasOwn(batch, "readyAt") &&
+      integer(batch.amount, 1, storage.cellCapacity) && integer(batch.fan, 0, storage.ripenTicks - 1));
+  }
+
+  function validSnapshot(save, minWorkers, stores = validFanStores) {
     return integer(save.savedAt, 0) && validCoreState(save.state, true, true, minWorkers) &&
       integer(save.state.weatherStart, 0, save.state.tick) &&
       integer(save.state.water, 0, colony.waterCapacity(save.state.bees.length)) &&
       space.validLayout(save.state.hive3d, save.state.cells.length) && validNursery(save.state) &&
-      validStores(save.state);
+      stores(save.state);
   }
 
   function validLife(state) {

@@ -43,10 +43,11 @@ test("flowers recover and workers wait while all flowers are empty", () => {
 
 test("first expansion, timed brood, connected cell growth and long-run foraging", (context) => {
   const state = colony.initialState();
-  while (state.cells.length === 1 && state.tick < 600) colony.advance(state, 1);
+  while (state.cells.length === 1 && state.tick < 2000) colony.advance(state, 1);
   assert.equal(state.cells.length, 2);
-  assert.equal(state.delivered, 18);
-  assert.equal(stock.summary(state).total, 0);
+  assert.equal(state.delivered, 36);
+  assert.equal(stock.summary(state).honey, 18);
+  assert.equal(stock.summary(state).fresh, 0);
   const expansionSeconds = state.tick / 10;
   while (!state.brood.length && state.tick < 900) colony.advance(state, 1);
   assert.equal(nursery.stage(state.brood[0], state.tick), "egg");
@@ -78,7 +79,7 @@ test("save restores mid-flight progress and replays elapsed time using the same 
   const raw = saves.write(state, 10_000);
   const result = saves.read(raw);
   assert.equal(result.kind, "ready");
-  assert.equal(result.save.saveVersion, 7);
+  assert.equal(result.save.saveVersion, 8);
   assert.equal(result.save.savedAt, 10_000);
   assert.deepEqual(result.save.state, state);
   const offline = saves.catchUp(result.save, 75_000);
@@ -98,7 +99,7 @@ test("offline replay caps elapsed time and tolerates clock rollback", () => {
 test("empty, malformed or future saves never enter the simulation", () => {
   assert.equal(saves.read(null).kind, "empty");
   assert.equal(saves.read("{").kind, "invalid");
-  assert.equal(saves.read('{"saveVersion":8}').kind, "future");
+  assert.equal(saves.read('{"saveVersion":9}').kind, "future");
   const state = colony.initialState();
   state.cells[0].q = 2;
   assert.equal(saves.read(saves.write(state)).kind, "invalid");

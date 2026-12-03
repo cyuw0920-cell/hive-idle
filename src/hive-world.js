@@ -92,7 +92,7 @@
   }
 
   function flightPoint(world, bee, index, frame = 0) {
-    if (bee.phase === "rest") return null;
+    if (bee.phase === "rest" || bee.phase === "fan") return null;
     const water = colony.isWaterTarget(bee.target);
     const destination = water ? world.waterSites[bee.target - world.flowers.length] : world.flowers[bee.target]?.bloom;
     if (!destination) return null;
@@ -115,7 +115,7 @@
   function workers(world, bees, frame, limit) {
     const active = [];
     bees.forEach((bee, index) => {
-      if (bee.phase !== "rest") active.push({ bee, index });
+      if (bee.phase !== "rest" && bee.phase !== "fan") active.push({ bee, index });
     });
     const visible = Math.min(limit, active.length);
     return Array.from({ length: visible }, (_, rank) => {

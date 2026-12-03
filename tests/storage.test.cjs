@@ -28,28 +28,35 @@ function loadStock(state, amount, mature) {
 const total = (state) => storage.summary(state).total + state.legacyReserve;
 const incoming = (target, cargo) => ({ phase: "inbound", elapsed: colony.phaseTicks("inbound", target) - 1, target, cargo });
 
-test("per-batch maturation is exact, partially filled rooms are reused and expenses debit real stock", () => {
+test("a full cell can be fanned, a partial cell cannot, and expenses debit only honey", () => {
   const state = hive(4);
   assert.equal(loadStock(state, 35), 35);
-  state.tick = 100;
+  state.tick = 500;
   assert.equal(loadStock(state, 5), 5);
   assert.deepEqual(state.stores.map(room => room && storage.amount(room)), [null, 36, 4, null]);
-  state.tick = 299;
-  storage.ripen(state);
+  assert.equal(storage.processable(state.stores[1]), true);
+  assert.equal(storage.processable(state.stores[2]), false);
+  assert.equal(state.stores[1].fresh.length, 1);
+  assert.equal(state.stores[1].fresh[0].fan, 0);
+  for (let i = 0; i < storage.ripenTicks; i++) storage.fan(state, 2);
   assert.equal(storage.summary(state).honey, 0);
-  state.tick = 300;
-  storage.ripen(state);
-  assert.equal(storage.summary(state).honey, 35);
+  assert.equal(state.stores[2].fresh[0].fan, 0);
+  for (let i = 0; i < storage.ripenTicks - 1; i++) storage.fan(state, 1);
+  assert.equal(storage.summary(state).honey, 0);
+  assert.equal(state.stores[1].fresh[0].fan, storage.ripenTicks - 1);
+  storage.fan(state, 1);
+  assert.equal(storage.summary(state).honey, 36);
+  assert.equal(storage.summary(state).fresh, 4);
   const before = structuredClone(state);
-  assert.equal(storage.spend(state, 41), false);
+  assert.equal(storage.spend(state, 37), false);
   assert.deepEqual(state, before);
   assert.equal(storage.spend(state, 36), true);
   assert.equal(storage.summary(state).honey, 0);
   assert.equal(storage.summary(state).fresh, 4);
   assert.equal(state.stores[1], null);
-  state.tick = 400;
-  storage.ripen(state);
-  assert.equal(storage.summary(state).honey, 4);
+  state.tick += 500;
+  storage.fan(state, 2);
+  assert.equal(storage.summary(state).honey, 0);
 });
 
 test("true full and partial arrivals free workers; capacity reopens through existing expansion", () => {
@@ -63,7 +70,7 @@ test("true full and partial arrivals free workers; capacity reopens through exis
   assert.equal(state.delivered, 36);
   assert.ok(state.bees.every(({ phase, cargo }) => phase === "rest" && cargo === 0));
   colony.advance(state, 28);
-  assert.ok(state.bees.every(({ phase }) => phase === "rest"));
+  assert.ok(state.bees.every(({ phase }) => phase === "rest" || phase === "fan"));
   colony.advance(state, 1);
   assert.equal(state.cells.length, 2);
   assert.equal(storage.summary(state).total, 18);
@@ -137,7 +144,8 @@ test("rain deposits only flower cargo in rooms; offline uses the same maturity, 
   const replay = saves.catchUp(saved, 1000 + 951 * colony.settings.stepMs);
   assert.equal(replay.ticks, 951);
   assert.deepEqual(state, saved.state);
-  assert.ok(state.cells.length > 2);
+  assert.ok(storage.summary(state).total <= state.delivered);
+  assert.ok(state.cells.length >= 2);
 });
 
 test("v6 rejects overlapping brood, excess and duplicate or expired maturity batches", () => {

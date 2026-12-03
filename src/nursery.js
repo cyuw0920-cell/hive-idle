@@ -45,10 +45,10 @@
     const available = (index) => !state.stores[index] && !brood.some((young) => young.cell === index);
     const price = cost(state);
     const canLay = tick >= queen.layAt && state.cells.length > 1 && brood.length < limit(state.cells.length)
-      && state.bees.length + brood.length < capacity(state) && (queen.credit || stock.summary(state).total >= price);
+      && state.bees.length + brood.length < capacity(state) && (queen.credit || stock.summary(state).honey >= price);
     if (canLay && available(queen.cell)) {
       if (queen.credit) queen.credit = false;
-      else stock.spend(state, price);
+      else if (!stock.spend(state, price)) return;
       brood.push({ cell: queen.cell, bornAt: tick });
       queen.layAt = tick + times.lay;
       queen.stayUntil = tick + times.pause;

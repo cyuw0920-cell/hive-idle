@@ -98,9 +98,12 @@
     const room = state.stores[selectedCell];
     const young = state.brood.find(({ cell }) => cell === selectedCell);
     const stages = { egg: "卵", larva: "幼蟲", capped: "育幼封蓋" };
+    const fanners = state.bees.filter((bee) => bee.phase === "fan" && bee.cell === selectedCell);
     const details = room
-      ? "新鮮花蜜 " + (HiveStorage.amount(room) - room.honey) + " · 成熟蜂蜜 " + room.honey
+      ? "未成熟花蜜 " + (HiveStorage.amount(room) - room.honey) + " · 成熟蜂蜜 " + room.honey
         + " · 已用 " + HiveStorage.amount(room) + "／" + HiveStorage.cellCapacity
+        + (HiveStorage.processable(room) ? " · 可搧蜜" : room.honey < HiveStorage.amount(room) ? " · 未滿格" : "")
+        + (fanners.length ? " · 搧蜜工蜂 " + fanners.map((bee) => bee.id).join("、") : "")
       : young ? stages[Nursery.stage(young, state.tick)] : "空格";
     if (cellDetails.textContent !== details) cellDetails.textContent = details;
   }
@@ -154,8 +157,12 @@
     if (gameTime.textContent !== label) gameTime.textContent = label;
     if (Number(timeSpeed.value) !== state.speed) timeSpeed.value = state.speed;
     const stock = HiveStorage.summary(state);
+    const layCost = Nursery.cost(state);
+    const buildCost = state.cells.length < Colony.maxCells ? Colony.expansionCost(state) : 0;
     ui.nectar.textContent = stock.total + "／" + stock.capacity;
-    ui.stock.textContent = "花蜜 " + stock.fresh + " · 蜂蜜 " + stock.honey
+    ui.stock.textContent = "花蜜 " + stock.fresh + " · 可支用蜂蜜 " + stock.honey
+      + (buildCost ? " · 擴建需 " + buildCost + (stock.honey >= buildCost ? "" : "（蜂蜜不足）") : "")
+      + " · 產卵需 " + layCost + (stock.honey >= layCost ? "" : "（蜂蜜不足）")
       + (state.legacyReserve ? " · 舊檔待搬 " + state.legacyReserve.toLocaleString("zh-TW") : "");
     showCell();
     ui.cells.textContent = state.cells.length;
@@ -167,11 +174,11 @@
     const waterText = "水量 " + state.water + "／" + Colony.waterCapacity(workers)
       + (state.water <= Colony.lowWater(workers) ? " · 偏低" : " · 充足");
     if (ui.water.textContent !== waterText) ui.water.textContent = waterText;
-    const counts = { rest: 0, outbound: 0, gather: 0, inbound: 0, shelter: 0,
+    const counts = { rest: 0, fan: 0, outbound: 0, gather: 0, inbound: 0, shelter: 0,
       waterOutbound: 0, waterGather: 0, waterInbound: 0 };
     const waterPhase = { outbound: "waterOutbound", gather: "waterGather", inbound: "waterInbound" };
     for (const bee of state.bees) counts[(Colony.isWaterTarget(bee.target) && waterPhase[bee.phase]) || bee.phase]++;
-    const descriptions = { rest: "在巢內", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢",
+    const descriptions = { rest: "在巢內", fan: "搧蜜", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢",
       shelter: "返巢避雨", waterOutbound: "飛往河岸", waterGather: "在河岸取水", waterInbound: "帶水返巢" };
     ui.activity.textContent = workers === 0 ? "目前沒有工蜂。" : Object.entries(counts).filter(([, count]) => count > 0)
       .map(([phase, count]) => count + " 隻" + descriptions[phase]).join("，") + "。";

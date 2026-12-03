@@ -9,6 +9,9 @@
     return count - Math.max(state.brood.length, count === 1 ? 0 : nursery.limit(count));
   };
   const amount = (room) => room.fresh.reduce((sum, batch) => sum + batch.amount, room.honey);
+  // A partial room waits. Fanning starts only when the cell is at capacity and still holds nectar.
+  const processable = (room) => !!room && amount(room) === cellCapacity &&
+    room.fresh.some((batch) => batch.amount > 0 && batch.fan < ripenTicks);
 
   function summary(state) {
     let honey = 0, fresh = 0, occupied = 0;
@@ -29,10 +32,10 @@
       if (!added) return;
       if (mature) room.honey += added;
       else {
-        const readyAt = state.tick + ripenTicks;
+        // A batch keeps only the fan ticks it actually receives. Fresh nectar never joins a started batch.
         const previous = room.fresh.at(-1);
-        if (previous?.readyAt === readyAt) previous.amount += added;
-        else room.fresh.push({ amount: added, readyAt });
+        if (previous?.fan === 0) previous.amount += added;
+        else room.fresh.push({ amount: added, fan: 0 });
       }
       left -= added;
     }
@@ -59,32 +62,32 @@
     return incoming - left;
   }
 
-  function ripen(state) {
-    for (const room of state.stores) {
-      if (!room) continue;
-      while (room.fresh.length && room.fresh[0].readyAt <= state.tick) room.honey += room.fresh.shift().amount;
+  // One arrived bee adds one fan tick to every nectar batch already in this full cell.
+  // Wall-clock time never ripens nectar. Batches that reach the threshold become honey immediately.
+  function fan(state, index) {
+    const room = state.stores[index];
+    if (!processable(room)) return 0;
+    let matured = 0;
+    const pending = [];
+    for (const batch of room.fresh) {
+      batch.fan++;
+      if (batch.fan >= ripenTicks) {
+        room.honey += batch.amount;
+        matured += batch.amount;
+      } else pending.push(batch);
     }
+    room.fresh = pending;
+    if (!room.honey && !room.fresh.length) state.stores[index] = null;
+    return matured;
   }
 
   function spend(state, price) {
-    if (summary(state).total < price) return false;
+    if (summary(state).honey < price) return false;
     for (const room of state.stores) {
-      if (!room) continue;
+      if (!room || !price) continue;
       const used = Math.min(price, room.honey);
       room.honey -= used;
       price -= used;
-      if (!price) break;
-    }
-    for (const room of state.stores) {
-      if (!price) break;
-      if (!room) continue;
-      while (price && room.fresh.length) {
-        const batch = room.fresh.at(-1);
-        const used = Math.min(price, batch.amount);
-        batch.amount -= used;
-        price -= used;
-        if (!batch.amount) room.fresh.pop();
-      }
     }
     for (let i = 0; i < state.stores.length; i++) {
       const room = state.stores[i];
@@ -97,7 +100,9 @@
     if (state.legacyReserve) state.legacyReserve -= deposit(state, state.legacyReserve, true);
   }
 
-  const storage = Object.freeze({ cellCapacity, ripenTicks, usableSlots, amount, summary, deposit, ripen, spend, restore });
+  const storage = Object.freeze({
+    cellCapacity, ripenTicks, usableSlots, amount, processable, summary, deposit, fan, spend, restore,
+  });
   if (typeof module === "object") module.exports = storage;
   else globalThis.HiveStorage = storage;
 })();

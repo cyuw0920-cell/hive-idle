@@ -16,40 +16,59 @@
     return found;
   }
 
-  // Resting workers are the house pool. Their stroll is derived from id, seed and tick.
+  function anchorIndex(state, id) {
+    const count = state.hive3d.cells.length;
+    return Math.floor(colony.lifeDraw(state.hive3d.seed, id, 0x24c1ab) * count) % count;
+  }
+
+  // Resting workers stroll. Fanners move from that same anchor to the cell they are actually fanning.
   function actors(state, layer, frame = 0, cap = renderCap) {
     const cells = state.hive3d.cells;
     if (!cells.length) return [];
     const keys = new Map(cells.map((cell, index) => [cell.q + "," + cell.r + "," + cell.layer, index]));
-    const visible = [];
+    const fanning = [];
+    const resting = [];
     for (const bee of state.bees) {
-      if (bee.phase !== "rest") continue;
-      const anchor = Math.floor(colony.lifeDraw(state.hive3d.seed, bee.id, 0x24c1ab) * cells.length) % cells.length;
-      const home = cells[anchor];
-      if (home.layer !== layer) continue;
-      const neighbors = neighborIndexes(home, cells, keys);
-      const clock = state.tick + frame;
-      const trip = Math.floor(clock / (hopTicks * 2));
-      const destIndex = neighbors.length
-        ? neighbors[Math.floor(colony.lifeDraw(state.hive3d.seed, bee.id, trip + 1) * neighbors.length) % neighbors.length]
-        : anchor;
-      const local = (clock % (hopTicks * 2)) / hopTicks;
-      const mix = local <= 1 ? local : 2 - local;
-      const there = cells[destIndex];
-      const from = colony.cellCenter(home);
-      const to = colony.cellCenter(there);
-      const shift = ((bee.id % 5) - 2) * 3.5;
-      visible.push({
-        id: bee.id,
-        layer: home.layer,
-        from: anchor,
-        to: destIndex,
-        x: from.x + (to.x - from.x) * mix + shift,
-        y: from.y + (to.y - from.y) * mix,
-      });
+      if (bee.phase === "fan") {
+        const goal = cells[bee.cell];
+        if (!goal || goal.layer !== layer) continue;
+        const origin = anchorIndex(state, bee.id);
+        const home = cells[origin];
+        const travel = colony.interiorTravel(state, bee.id, bee.cell);
+        const mix = travel <= 0 ? 1 : Math.min(1, (bee.elapsed + frame) / travel);
+        const from = colony.cellCenter(home);
+        const to = colony.cellCenter(goal);
+        fanning.push({
+          id: bee.id, layer, cell: bee.cell, fanning: mix >= 1, from: origin, to: bee.cell,
+          x: from.x + (to.x - from.x) * mix,
+          y: from.y + (to.y - from.y) * mix,
+        });
+      } else if (bee.phase === "rest") {
+        const anchor = anchorIndex(state, bee.id);
+        const home = cells[anchor];
+        if (home.layer !== layer) continue;
+        const neighbors = neighborIndexes(home, cells, keys);
+        const clock = state.tick + frame;
+        const trip = Math.floor(clock / (hopTicks * 2));
+        const destIndex = neighbors.length
+          ? neighbors[Math.floor(colony.lifeDraw(state.hive3d.seed, bee.id, trip + 1) * neighbors.length) % neighbors.length]
+          : anchor;
+        const local = (clock % (hopTicks * 2)) / hopTicks;
+        const mix = local <= 1 ? local : 2 - local;
+        const there = cells[destIndex];
+        const from = colony.cellCenter(home);
+        const to = colony.cellCenter(there);
+        const shift = ((bee.id % 5) - 2) * 3.5;
+        resting.push({
+          id: bee.id, layer: home.layer, cell: anchor, fanning: false, from: anchor, to: destIndex,
+          x: from.x + (to.x - from.x) * mix + shift,
+          y: from.y + (to.y - from.y) * mix,
+        });
+      }
     }
-    visible.sort((a, b) => a.id - b.id);
-    return visible.slice(0, cap);
+    fanning.sort((a, b) => a.id - b.id);
+    resting.sort((a, b) => a.id - b.id);
+    return [...fanning, ...resting].slice(0, cap);
   }
 
   function draw(ctx, state, layer, frame = 0) {
@@ -60,6 +79,16 @@
       ctx.save();
       ctx.translate(mark.x, mark.y);
       ctx.scale(12, 12);
+      if (mark.fanning) {
+        ctx.strokeStyle = "#fff6c2cc";
+        ctx.lineWidth = 0.08;
+        ctx.beginPath();
+        ctx.arc(-0.15, -0.35, 0.42, Math.PI * 1.05, Math.PI * 1.75);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0.2, -0.35, 0.42, Math.PI * 1.25, Math.PI * 1.95);
+        ctx.stroke();
+      }
       sprite(ctx, false);
       ctx.restore();
     }
