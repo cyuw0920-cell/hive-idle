@@ -15,6 +15,7 @@ test("water use and flower regrowth are visible to workers departing on the same
   s.flowers.forEach(flower => { flower.nectar = 0; });
   s.flowers[3].regen = colony.settings.regenTicks - 1;
   s.bees = [finishingPhase("rest", null), finishingPhase("rest", null)];
+  colony.seedWorkerHistory(s);
 
   colony.advance(s, 1);
 
@@ -33,6 +34,8 @@ test("a partial harvest frees reserved space only for workers later in the same 
     const harvesting = finishingPhase("gather", 0);
     const waiting = finishingPhase("rest", null);
     s.bees = harvestFirst ? [harvesting, waiting] : [waiting, harvesting];
+    Object.assign(harvesting, colony.newWorker(s), finishingPhase("gather", 0));
+    Object.assign(waiting, colony.newWorker(s), finishingPhase("rest", null));
 
     colony.advance(s, 1);
 
@@ -54,6 +57,7 @@ test("arriving nectar pays for expansion before the queen can spend it on an egg
   s.tick = 149;
   s.buildAt = 150;
   s.bees = [finishingPhase("inbound", 0, cargo)];
+  colony.seedWorkerHistory(s);
 
   colony.advance(s, 1);
 

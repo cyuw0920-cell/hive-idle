@@ -1,3 +1,4 @@
+const { withoutLife } = require("./helpers/worker-life.cjs");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
@@ -55,6 +56,7 @@ test("true full and partial arrivals free workers; capacity reopens through exis
   const state = hive(1);
   loadStock(state, 34, true);
   state.bees = [incoming(0, 6), incoming(1, 6)];
+  colony.seedWorkerHistory(state);
   state.buildAt = 30;
   colony.advance(state, 1);
   assert.equal(storage.summary(state).total, 36);
@@ -101,7 +103,7 @@ test("oversized v5 savings and ongoing jobs survive migration; reserves drain in
   assert.equal(upgrade.kind, "ready");
   const s = upgrade.save.state;
   const { nectar, ...core } = original.state;
-  const { stores, legacyReserve, ...migrated } = s;
+  const { stores, legacyReserve, ...migrated } = withoutLife(s);
   assert.deepEqual(migrated, core);
   assert.equal(total(s), nectar);
   assert.ok(legacyReserve > storage.summary(s).capacity);
@@ -124,6 +126,7 @@ test("rain deposits only flower cargo in rooms; offline uses the same maturity, 
   state.water = 0;
   state.queen.layAt = 9000;
   state.bees = [incoming(0, 6), incoming(colony.flowerSites.length, 4)];
+  colony.seedWorkerHistory(state);
   state.buildAt = state.tick + 360;
   const saved = saves.read(saves.write(state, 1000)).save;
   colony.advance(state, 1);

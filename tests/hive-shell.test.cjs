@@ -1,3 +1,4 @@
+const { withoutLife } = require("./helpers/worker-life.cjs");
 const stock = require("../src/hive-storage.js");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -57,7 +58,7 @@ test("v3 nursery fields survive migration and deriving both geometry views", () 
   shell.create(parsed.save.state.hive3d.cells);
   world.create(parsed.save.state.hive3d.cells);
   const { nectar, ...oldState } = saved.state;
-  const { stores, legacyReserve, water, weatherStart, ...restored } = parsed.save.state;
+  const { stores, legacyReserve, water, weatherStart, ...restored } = withoutLife(parsed.save.state);
   assert.deepEqual(restored, oldState);
   assert.equal(water, Colony.initialWater(saved.state.bees.length));
   assert.equal(weatherStart, saved.state.tick);

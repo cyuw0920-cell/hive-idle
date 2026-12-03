@@ -78,7 +78,7 @@ test("save restores mid-flight progress and replays elapsed time using the same 
   const raw = saves.write(state, 10_000);
   const result = saves.read(raw);
   assert.equal(result.kind, "ready");
-  assert.equal(result.save.saveVersion, 6);
+  assert.equal(result.save.saveVersion, 7);
   assert.equal(result.save.savedAt, 10_000);
   assert.deepEqual(result.save.state, state);
   const offline = saves.catchUp(result.save, 75_000);
@@ -98,7 +98,7 @@ test("offline replay caps elapsed time and tolerates clock rollback", () => {
 test("empty, malformed or future saves never enter the simulation", () => {
   assert.equal(saves.read(null).kind, "empty");
   assert.equal(saves.read("{").kind, "invalid");
-  assert.equal(saves.read('{"saveVersion":7}').kind, "future");
+  assert.equal(saves.read('{"saveVersion":8}').kind, "future");
   const state = colony.initialState();
   state.cells[0].q = 2;
   assert.equal(saves.read(saves.write(state)).kind, "invalid");

@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const { settings, initialState, advance } = Colony;
+  const { settings, initialState, advanceElapsed, ticksPerDay } = Colony;
   const saves = HiveSaves;
   const byId = (id) => document.getElementById(id);
   const ui = {
@@ -11,6 +11,8 @@
     exportSave: byId("export-save"), importFile: byId("import-file"),
     importStatus: byId("import-status"), applyImport: byId("apply-import"),
   };
+  const gameTime = byId("game-time");
+  const timeSpeed = byId("time-speed");
   const worldCanvas = byId("meadow");
   const worldContext = worldCanvas.getContext("2d");
   const camera = WorldCamera.attach(worldCanvas, byId("reset-2d"), inspectPoint);
@@ -138,6 +140,11 @@
 
   function refreshPanel() {
     refreshLevels();
+    const minute = Math.floor(state.tick % ticksPerDay * 1440 / ticksPerDay);
+    const time = [Math.floor(minute / 60), minute % 60].map((n) => String(n).padStart(2, "0")).join(":");
+    const label = "第 " + (Math.floor(state.tick / ticksPerDay) + 1) + " 日 " + time;
+    if (gameTime.textContent !== label) gameTime.textContent = label;
+    if (Number(timeSpeed.value) !== state.speed) timeSpeed.value = state.speed;
     const stock = HiveStorage.summary(state);
     ui.nectar.textContent = stock.total + "／" + stock.capacity;
     ui.stock.textContent = "花蜜 " + stock.fresh + " · 蜂蜜 " + stock.honey
@@ -158,7 +165,7 @@
     for (const bee of state.bees) counts[(Colony.isWaterTarget(bee.target) && waterPhase[bee.phase]) || bee.phase]++;
     const descriptions = { rest: "在巢內休息", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢",
       shelter: "返巢避雨", waterOutbound: "飛往河岸", waterGather: "在河岸取水", waterInbound: "帶水返巢" };
-    ui.activity.textContent = Object.entries(counts).filter(([, count]) => count > 0)
+    ui.activity.textContent = workers === 0 ? "目前沒有工蜂。" : Object.entries(counts).filter(([, count]) => count > 0)
       .map(([phase, count]) => count + " 隻" + descriptions[phase]).join("，") + "。";
 
     const queenLayer = state.hive3d.cells[state.queen.cell].layer;
@@ -169,7 +176,7 @@
     for (const young of state.brood) brood[Nursery.stage(young, state.tick)]++;
     ui.brood.textContent = "卵 " + brood.egg + " · 幼蟲 " + brood.larva + " · 封蓋 " + brood.capped;
     ui.emergence.textContent = state.brood.length
-      ? "下次羽化約 " + Math.ceil((state.brood[0].bornAt + Nursery.lifetime - state.tick) / 10) + " 秒"
+      ? "下次羽化約 " + Math.ceil((state.brood[0].bornAt + Nursery.lifetime - state.tick) * settings.stepMs / (1000 * state.speed)) + " 秒"
       : "";
 
     if (state.events[0] === lastEvent) return;
@@ -191,17 +198,11 @@
   }
 
   let lastFrame = performance.now();
-  let pending = 0;
 
   function update(now) {
-    pending += Math.min(Math.max(0, now - lastFrame), saves.offlineLimitMs);
-    lastFrame = now;
-    const ticks = Math.floor(pending / settings.stepMs);
-    if (ticks) {
-      pending -= ticks * settings.stepMs;
-      advance(state, ticks);
-      refreshPanel();
-    }
+    const elapsed = Math.min(Math.max(0, now - lastFrame), saves.offlineLimitMs);
+    lastFrame = Math.max(lastFrame, now);
+    if (advanceElapsed(state, elapsed)) refreshPanel();
   }
 
   function saveNow() {
@@ -272,7 +273,6 @@
     offlineNote = "";
     lastEvent = undefined;
     lastFrame = performance.now();
-    pending = 0;
     stagedSave = null;
     ui.importFile.value = "";
     ui.applyImport.hidden = true;
@@ -290,7 +290,7 @@
     }
     if (view === "hive") {
       hiveView ??= HiveView.create(byId("hive-view"), byId("hive-growth"), byId("fit-view"), byId("close-view"));
-      hiveView.draw(state, pending / settings.stepMs, performance.now());
+      hiveView.draw(state, state.pendingMs / settings.stepMs, performance.now());
     } else {
       hiveView?.hide();
     }
@@ -298,7 +298,7 @@
 
   function frame(now) {
     update(now);
-    const fraction = pending / settings.stepMs;
+    const fraction = state.pendingMs / settings.stepMs;
     if (view === "hive") hiveView.draw(state, fraction, now);
     else {
       const { zoom, x, y } = camera.transform();
@@ -330,6 +330,14 @@
     setCell(state.queen.cell);
     const point = Colony.cellCenter(cell);
     camera.focus(point.x, point.y);
+  });
+  timeSpeed.addEventListener("change", () => {
+    const speed = Number(timeSpeed.value);
+    if (!Colony.speeds.includes(speed)) return;
+    update(performance.now());
+    state.speed = speed;
+    refreshPanel();
+    persist();
   });
   ui.save.addEventListener("click", saveNow);
   ui.exportSave.addEventListener("click", exportSave);

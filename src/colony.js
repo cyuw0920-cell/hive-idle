@@ -53,6 +53,62 @@
     inbound: flightTicks[target],
   })[phase];
   const worker = () => ({ phase: "rest", elapsed: 0, target: null, cargo: 0 });
+  const ticksPerDay = 120_000 / settings.stepMs;
+  const minLifeTicks = 30 * ticksPerDay;
+  const maxLifeTicks = 60 * ticksPerDay;
+  const speeds = Object.freeze([1, 2, 4]);
+
+  function lifeDraw(seed, id, salt) {
+    let value = seed ^ (id >>> 0) ^ Math.imul(Math.floor(id / 0x100000000), 0x9e3779b9) ^ salt;
+    value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
+    value = Math.imul(value ^ (value >>> 15), 0x846ca68b);
+    return ((value ^ (value >>> 16)) >>> 0) / 0x100000000;
+  }
+
+  function newWorker(state) {
+    const id = state.nextWorkerId++;
+    const seed = state.hive3d.seed;
+    const draw = (lifeDraw(seed, id, 0x61c88647) + lifeDraw(seed, id, 0xb5297a4d)) / 2;
+    const lifespanTicks = minLifeTicks + Math.round(draw * (maxLifeTicks - minLifeTicks));
+    return { ...worker(), id, bornAt: state.tick, lifespanTicks };
+  }
+
+  function seedWorkerHistory(state) {
+    state.nextWorkerId = 1;
+    state.speed = 1;
+    state.pendingMs = 0;
+    const count = state.bees.length;
+    state.bees = state.bees.map((bee, index) => {
+      const { id, lifespanTicks } = newWorker(state);
+      // Stagger remaining lives across 15–30 days while preserving each trip.
+      const offset = lifeDraw(state.hive3d.seed, id, 0x68e31da4);
+      const remaining = Math.floor((15 + 15 * (index + offset) / count) * ticksPerDay);
+      return { ...bee, id, bornAt: state.tick - (lifespanTicks - remaining), lifespanTicks };
+    });
+  }
+
+  function expireWorkers(state) {
+    const { bees, tick } = state;
+    let survivors = 0;
+    while (survivors < bees.length &&
+        tick - bees[survivors].bornAt < bees[survivors].lifespanTicks) survivors++;
+    if (survivors === bees.length) return;
+    for (let index = survivors + 1; index < bees.length; index++) {
+      const bee = bees[index];
+      if (tick - bee.bornAt < bee.lifespanTicks) bees[survivors++] = bee;
+    }
+    bees.length = survivors;
+    state.water = Math.min(state.water, waterCapacity(survivors));
+  }
+
+  function advanceElapsed(state, elapsedMs) {
+    const total = state.pendingMs + elapsedMs * state.speed;
+    const ticks = Math.floor(total / settings.stepMs);
+    state.pendingMs = total - ticks * settings.stepMs;
+    advance(state, ticks);
+    return ticks;
+  }
+
   function expansionCost(state) {
     const count = state.cells.length;
     if (count < 19) return settings.expansionBaseCost + settings.expansionIncrement * (count - 1);
@@ -67,13 +123,15 @@
   }
 
   function initialState(seed) {
-    return {
+    const state = {
       tick: 0, delivered: 0, stores: [null], legacyReserve: 0, water: initialWater(1), cells: [{ ...sites[0] }],
       hive3d: space.layoutForCount(1, seed),
-      bees: [worker()], flowers: flowerSites.map(() => ({ nectar: settings.flowerCapacity, regen: 0 })),
+      nextWorkerId: 1, speed: 1, pendingMs: 0, bees: [], flowers: flowerSites.map(() => ({ nectar: settings.flowerCapacity, regen: 0 })),
       ...stageTwo(0, 1), nextFlower: 0, weatherStart: 0,
       events: [{ tick: 0, text: "第一隻工蜂在蜂巢安家。" }],
     };
+    state.bees.push(newWorker(state));
+    return state;
   }
 
   function record(state, text) {
@@ -242,6 +300,7 @@
 
   function step(state) {
     state.tick++;
+    expireWorkers(state);
     storage.ripen(state);
     storage.restore(state);
     const stock = storage.summary(state);
@@ -252,7 +311,7 @@
     const raining = updateWeather(state);
     advanceWorkers(state, workers, room, raining);
     expandHive(state);
-    nursery.step(state, worker, record, storage);
+    nursery.step(state, newWorker, record, storage);
   }
 
   function advance(state, ticks) {
@@ -291,6 +350,7 @@
   }
 
   const colony = Object.freeze({
+    ticksPerDay, minLifeTicks, maxLifeTicks, speeds, newWorker, seedWorkerHistory, advanceElapsed,
     settings, flowerSites, home, maxCells, hiveSite: (index) => sites[index], cellCenter, cellKey, radius, phaseTicks,
     capacity: nursery.capacity, expansionCost, buildDelay, stageTwo, initialState, advance, beePosition,
     shelterTicks, flightProgress, waterSites, isWaterTarget, waterLoad, waterCapacity, lowWater, initialWater,

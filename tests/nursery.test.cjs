@@ -1,3 +1,4 @@
+const { withoutLife } = require("./helpers/worker-life.cjs");
 const stock = require("../src/hive-storage.js");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -14,13 +15,13 @@ test("mature upgrade preserves exact workers, positions and nectar, with no retr
   const source = JSON.parse(file);
   const result = saves.read(file);
   assert.equal(result.sourceVersion, 2);
-  assert.equal(result.save.saveVersion, 6);
+  assert.equal(result.save.saveVersion, 7);
   const s = result.save.state;
   assert.equal(s.cells.length, 19);
   assert.equal(s.bees.length, 38);
   assert.equal(stock.summary(s).total + s.legacyReserve, 13000);
   for (const key of ["cells", "hive3d", "bees", "flowers", "tick", "events"]) {
-    assert.deepEqual(s[key], source.state[key]);
+    assert.deepEqual(withoutLife(s)[key], source.state[key]);
   }
   assert.deepEqual(s.queen, mature().state.queen);
   assert.deepEqual(s.brood, []);
@@ -83,7 +84,8 @@ test("growth reaches the tested safety caps with varied layers and connected new
   stock.restore(s);
   colony.advance(s, 6 * 60 * 60 * 10);
   assert.equal(s.cells.length, 96);
-  assert.equal(s.bees.length, nursery.maxWorkers);
+  assert.ok(s.bees.length > 0 && s.bees.length <= nursery.maxWorkers);
+  assert.equal(nursery.capacity(s), nursery.maxWorkers);
   assert.equal(saves.read(saves.write(s)).kind, "ready");
   for (const seed of [424242, 9, 10643, 717738]) {
     const layout = space.layoutForCount(96, seed);

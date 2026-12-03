@@ -1,3 +1,4 @@
+const { withoutLife } = require("./helpers/worker-life.cjs");
 const stock = require("../src/hive-storage.js");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -48,6 +49,7 @@ test("urgent and ordinary water trips reserve supplies without creating workers 
   for (const [water, expected] of [[0, 6], [40, 4], [52, 0]]) {
     const state = colony.initialState(3);
     state.bees = Array.from({ length: 42 }, () => worker("rest", null, colony.settings.restTicks - 1));
+  colony.seedWorkerHistory(state);
     state.water = water;
     colony.advance(state, 1);
     const waterCrew = waterWorkers(state);
@@ -67,6 +69,7 @@ test("rain recalls outgoing and gathering water carriers, deposits existing carg
   state.water = 0;
   state.bees = [worker("outbound", waterTarget, 8), worker("gather", waterTarget + 1, 15),
     worker("inbound", waterTarget + 2, 7, colony.waterLoad), worker("rest", null, 7)];
+  colony.seedWorkerHistory(state);
   const scene = world.create(state.hive3d.cells);
   const prior = state.bees.slice(0, 3).map((bee, index) => coordinates(world.flightPoint(scene, bee, index, 1)));
   colony.advance(state, 1);
@@ -98,7 +101,7 @@ test("v4 rain saves retain weather, shelter records and worker cargo while the c
   assert.equal(upgraded.kind, "ready");
   assert.equal(old.state.nectar, 0);
   const { nectar, ...oldState } = old.state;
-  assert.deepEqual(upgraded.save, { ...old, saveVersion: 6,
+  assert.deepEqual({ ...upgraded.save, state: withoutLife(upgraded.save.state) }, { ...old, saveVersion: 7,
     state: { ...oldState, water: colony.initialWater(old.state.bees.length), stores: [null], legacyReserve: 0 } });
   const v5 = upgraded.save.state;
   assert.ok(v5.bees.some((bee) => bee.phase === "shelter"));

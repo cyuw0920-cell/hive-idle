@@ -27,7 +27,7 @@
     // Preserve the newest emergence briefly so both presenters can show the same event.
     while (brood.length && tick - brood[0].bornAt >= lifetime) {
       const newborn = brood.shift();
-      state.bees.push(makeWorker());
+      state.bees.push(makeWorker(state));
       state.emergence = { cell: newborn.cell, tick };
       record(state, "封蓋打開，新工蜂羽化。蜂群現有 " + state.bees.length + " 隻工蜂。");
     }

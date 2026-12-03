@@ -7,7 +7,7 @@
   const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
   const { settings } = colony;
   const key = "hive-idle.save";
-  const saveVersion = 6;
+  const saveVersion = 7;
   const offlineLimitMs = 20 * 60 * 1000;
   const migrations = Object.freeze({
     1(save) {
@@ -43,6 +43,11 @@
       storage.restore(state);
       return { ...save, saveVersion: 6, state };
     },
+    6(save) {
+      if (!validSnapshot(save, 1)) return null;
+      colony.seedWorkerHistory(save.state);
+      return { ...save, saveVersion: 7 };
+    },
   });
   const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
     Number.isSafeInteger(value) && value >= min && value <= max;
@@ -72,9 +77,9 @@
     return colony.isWaterTarget(bee.target) ? bee.cargo === colony.waterLoad : integer(bee.cargo, 0, settings.load);
   }
 
-  function validCoreState(state, allowShelter = true, allowWater = false) {
+  function validCoreState(state, allowShelter = true, allowWater = false, minWorkers = 1) {
     return object(state) && integer(state.tick, 0, Number.MAX_SAFE_INTEGER - 100_000) && integer(state.delivered, 0) && validCells(state.cells) &&
-      Array.isArray(state.bees) && state.bees.length >= 1 && state.bees.length <= nursery.maxWorkers &&
+      Array.isArray(state.bees) && state.bees.length >= minWorkers && state.bees.length <= nursery.maxWorkers &&
       state.bees.every((bee) => validWorker(bee, allowShelter, allowWater)) &&
       integer(state.nextFlower, 0, colony.flowerSites.length - 1) &&
       Array.isArray(state.flowers) && state.flowers.length === colony.flowerSites.length &&
@@ -134,6 +139,29 @@
     return occupied <= storage.usableSlots(state) && stored <= state.delivered - state.legacyReserve;
   }
 
+  function validSnapshot(save, minWorkers) {
+    return integer(save.savedAt, 0) && validCoreState(save.state, true, true, minWorkers) &&
+      integer(save.state.weatherStart, 0, save.state.tick) &&
+      integer(save.state.water, 0, colony.waterCapacity(save.state.bees.length)) &&
+      space.validLayout(save.state.hive3d, save.state.cells.length) && validNursery(save.state) &&
+      validStores(save.state);
+  }
+
+  function validLife(state) {
+    if (!colony.speeds.includes(state.speed) ||
+        !Number.isFinite(state.pendingMs) || state.pendingMs < 0 || state.pendingMs >= colony.settings.stepMs ||
+        !integer(state.nextWorkerId, 1, Number.MAX_SAFE_INTEGER - 100_000)) return false;
+    const ids = new Set();
+    for (const bee of state.bees) {
+      if (!integer(bee.id, 1, state.nextWorkerId - 1) || ids.has(bee.id) ||
+          !integer(bee.bornAt, -colony.maxLifeTicks, state.tick) ||
+          !integer(bee.lifespanTicks, colony.minLifeTicks, colony.maxLifeTicks) ||
+          state.tick - bee.bornAt >= bee.lifespanTicks) return false;
+      ids.add(bee.id);
+    }
+    return true;
+  }
+
   function read(raw) {
     if (raw === null) return { kind: "empty" };
     try {
@@ -147,11 +175,7 @@
         save = migrations[version](save);
         if (!object(save) || save.saveVersion !== version + 1) return { kind: "invalid" };
       }
-      if (!integer(save.savedAt, 0) || !validCoreState(save.state, true, true) ||
-          !integer(save.state.weatherStart, 0, save.state.tick) ||
-          !integer(save.state.water, 0, colony.waterCapacity(save.state.bees.length)) ||
-          !space.validLayout(save.state.hive3d, save.state.cells.length) || !validNursery(save.state) ||
-          !validStores(save.state)) return { kind: "invalid" };
+      if (!validSnapshot(save, 0) || !validLife(save.state)) return { kind: "invalid" };
       return { kind: "ready", save, sourceVersion };
     } catch {
       return { kind: "invalid" };
@@ -166,9 +190,8 @@
     // Time spent under the old rules cannot create a retrospective v3 nursery or building queue.
     if (sourceVersion < 3) return { ticks: 0, delivered: 0, capped: false };
     const elapsed = Math.max(0, now - save.savedAt);
-    const ticks = Math.floor(Math.min(elapsed, offlineLimitMs) / settings.stepMs);
     const previous = save.state.delivered;
-    colony.advance(save.state, ticks);
+    const ticks = colony.advanceElapsed(save.state, Math.min(elapsed, offlineLimitMs));
     return { ticks, delivered: save.state.delivered - previous, capped: elapsed > offlineLimitMs };
   }
 

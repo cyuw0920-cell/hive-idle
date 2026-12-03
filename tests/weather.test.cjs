@@ -32,6 +32,7 @@ test("rain recalls outgoing and gathering workers continuously and only complete
   const state = colony.initialState(45);
   state.tick = weather.rainAt - 1;
   state.bees = [bee("outbound", 7, 0), bee("gather", 9, 1), bee("inbound", 8, 2, 6), bee("rest", 7, null)];
+  colony.seedWorkerHistory(state);
   const scene = world.create(state.hive3d.cells);
   const before3D = state.bees.slice(0, 3).map((worker, i) => world.flightPoint(scene, worker, i, 1));
   const before2D = state.bees.slice(0, 3).map((worker) => colony.beePosition(worker, 1));
