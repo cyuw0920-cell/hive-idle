@@ -94,7 +94,9 @@ test("stock shares a reserved set of rooms with brood and queen seeks actual emp
   state.queen.layAt = 0;
   const previous = structuredClone(state.brood);
   colony.advance(state, 1);
-  assert.deepEqual(state.brood, previous);
+  assert.equal(state.brood.length, previous.length);
+  assert.equal(state.brood[0].cell, previous[0].cell);
+  assert.equal(state.brood[0].bornAt, previous[0].bornAt);
   colony.advance(state, 480);
   assert.ok(state.brood.length > 1);
   assert.ok(state.brood.every(({ cell }) => state.stores[cell] === null));
@@ -110,7 +112,12 @@ test("oversized v5 savings and ongoing jobs survive migration; reserves drain in
   assert.equal(upgrade.kind, "ready");
   const s = upgrade.save.state;
   const { nectar, ...core } = original.state;
-  const { stores, legacyReserve, ...migrated } = withoutLife(s);
+  const { stores, legacyReserve, ...migrated } = structuredClone(withoutLife(s));
+  delete migrated.queen.wait;
+  for (const young of migrated.brood) {
+    delete young.feeds;
+    delete young.paused;
+  }
   assert.deepEqual(migrated, core);
   assert.equal(total(s), nectar);
   assert.ok(legacyReserve > storage.summary(s).capacity);

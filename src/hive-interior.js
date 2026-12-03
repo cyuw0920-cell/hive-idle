@@ -27,9 +27,27 @@
     if (!cells.length) return [];
     const keys = new Map(cells.map((cell, index) => [cell.q + "," + cell.r + "," + cell.layer, index]));
     const fanning = [];
+    const hauling = [];
     const resting = [];
     for (const bee of state.bees) {
-      if (bee.phase === "fan") {
+      if (bee.phase === "haul") {
+        const goal = cells[bee.cell];
+        if (!goal) continue;
+        const origin = bee.haul.picked ? bee.haul.source : anchorIndex(state, bee.id);
+        const home = cells[origin];
+        const travel = colony.haulTravel(state, bee);
+        const mix = travel <= 0 ? 1 : Math.min(1, (bee.elapsed + frame) / travel);
+        const from = colony.cellCenter(home || goal);
+        const to = colony.cellCenter(goal);
+        if ((mix < 0.5 ? home.layer : goal.layer) !== layer) continue;
+        hauling.push({
+          id: bee.id, layer, cell: bee.cell, fanning: false, carrying: bee.cargo > 0,
+          haul: bee.haul.role, source: bee.haul.source, target: bee.haul.target, picked: bee.haul.picked,
+          from: origin, to: bee.cell,
+          x: from.x + (to.x - from.x) * mix,
+          y: from.y + (to.y - from.y) * mix,
+        });
+      } else if (bee.phase === "fan") {
         const goal = cells[bee.cell];
         if (!goal || goal.layer !== layer) continue;
         const origin = anchorIndex(state, bee.id);
@@ -67,8 +85,9 @@
       }
     }
     fanning.sort((a, b) => a.id - b.id);
+    hauling.sort((a, b) => a.id - b.id);
     resting.sort((a, b) => a.id - b.id);
-    return [...fanning, ...resting].slice(0, cap);
+    return [...fanning, ...hauling, ...resting].slice(0, cap);
   }
 
   function draw(ctx, state, layer, frame = 0) {
@@ -79,6 +98,12 @@
       ctx.save();
       ctx.translate(mark.x, mark.y);
       ctx.scale(12, 12);
+      if (mark.carrying) {
+        ctx.fillStyle = "#f39c12";
+        ctx.beginPath();
+        ctx.arc(0.34, 0.28, 0.16, 0, Math.PI * 2);
+        ctx.fill();
+      }
       if (mark.fanning) {
         ctx.strokeStyle = "#fff6c2cc";
         ctx.lineWidth = 0.08;

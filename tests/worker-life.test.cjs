@@ -47,9 +47,15 @@ test("v6 migration preserves trips and staggers age and natural death deadlines"
   const legacy = JSON.parse(fixture);
   const result = saves.read(fixture);
   assert.equal(result.sourceVersion, 6);
-  assert.equal(result.save.saveVersion, 8);
+  assert.equal(result.save.saveVersion, 9);
   const { state } = result.save;
-  assert.deepEqual(withoutLife(state), legacy.state);
+  const comparable = structuredClone(withoutLife(state));
+  delete comparable.queen.wait;
+  for (const young of comparable.brood) {
+    delete young.feeds;
+    delete young.paused;
+  }
+  assert.deepEqual(comparable, legacy.state);
   assert.deepEqual(saves.read(fixture), result);
   assert.ok(new Set(state.bees.map(b => b.bornAt)).size > state.bees.length / 2);
   const deadlines = state.bees.map(b => b.bornAt + b.lifespanTicks);

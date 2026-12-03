@@ -81,6 +81,11 @@ test("v3 nursery fields survive migration and deriving both geometry views", () 
   world.create(parsed.save.state.hive3d.cells);
   const { nectar, ...oldState } = saved.state;
   const { stores, legacyReserve, water, weatherStart, ...restored } = withoutLife(parsed.save.state);
+  delete restored.queen.wait;
+  for (const young of restored.brood) {
+    delete young.feeds;
+    delete young.paused;
+  }
   assert.deepEqual(restored, oldState);
   assert.equal(water, Colony.initialWater(saved.state.bees.length));
   assert.equal(weatherStart, saved.state.tick);

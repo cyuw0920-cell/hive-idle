@@ -49,13 +49,11 @@ test("first expansion, timed brood, connected cell growth and long-run foraging"
   assert.equal(stock.summary(state).honey, 18);
   assert.equal(stock.summary(state).fresh, 0);
   const expansionSeconds = state.tick / 10;
-  while (!state.brood.length && state.tick < 900) colony.advance(state, 1);
+  while (!state.brood.length && state.tick < 2200) colony.advance(state, 1);
   assert.equal(nursery.stage(state.brood[0], state.tick), "egg");
-  const born = state.brood[0].bornAt;
-  colony.advance(state, born + nursery.lifetime - state.tick - 1);
-  assert.equal(state.bees.length, 1);
-  colony.advance(state, 1);
-  assert.equal(state.bees.length, 2);
+  const bees = state.bees.length;
+  while (state.bees.length === bees && state.tick < 9000) colony.advance(state, 1);
+  assert.equal(state.bees.length, bees + 1);
   context.diagnostic("首擴 " + expansionSeconds + " 秒，第二隻工蜂 " + state.tick / 10 + " 秒");
   colony.advance(state, 6 * 60 * 60 * 10);
   assert.ok(state.cells.length > 19 && state.cells.length <= colony.maxCells);
@@ -79,7 +77,7 @@ test("save restores mid-flight progress and replays elapsed time using the same 
   const raw = saves.write(state, 10_000);
   const result = saves.read(raw);
   assert.equal(result.kind, "ready");
-  assert.equal(result.save.saveVersion, 8);
+  assert.equal(result.save.saveVersion, 9);
   assert.equal(result.save.savedAt, 10_000);
   assert.deepEqual(result.save.state, state);
   const offline = saves.catchUp(result.save, 75_000);
@@ -99,7 +97,7 @@ test("offline replay caps elapsed time and tolerates clock rollback", () => {
 test("empty, malformed or future saves never enter the simulation", () => {
   assert.equal(saves.read(null).kind, "empty");
   assert.equal(saves.read("{").kind, "invalid");
-  assert.equal(saves.read('{"saveVersion":9}').kind, "future");
+  assert.equal(saves.read('{"saveVersion":10}').kind, "future");
   const state = colony.initialState();
   state.cells[0].q = 2;
   assert.equal(saves.read(saves.write(state)).kind, "invalid");

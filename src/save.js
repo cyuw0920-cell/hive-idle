@@ -7,7 +7,7 @@
   const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
   const { settings } = colony;
   const key = "hive-idle.save";
-  const saveVersion = 8;
+  const saveVersion = 9;
   const offlineLimitMs = 20 * 60 * 1000;
   const migrations = Object.freeze({
     1(save) {
@@ -60,6 +60,23 @@
       }
       return { ...save, saveVersion: 8 };
     },
+    8(save) {
+      // v8 already paid for an egg in one lump. Credit larva gates the brood has already passed,
+      // and do not invent honey, eggs, or feedings that have not happened.
+      if (!validSnapshot(save, 0) || !validLife(save.state) || save.state.bees.some((bee) => bee.phase === "haul")) return null;
+      const state = save.state;
+      if (!Object.hasOwn(state.queen, "wait")) state.queen.wait = null;
+      for (const young of state.brood) {
+        const age = state.tick - young.bornAt;
+        const larvaStart = nursery.times.egg;
+        const larvaEnd = larvaStart + nursery.times.larva;
+        if (age >= larvaEnd) young.feeds = nursery.feedCount;
+        else if (age >= larvaStart) young.feeds = Math.min(nursery.feedCount, Math.floor((age - larvaStart) / nursery.feedGap));
+        else young.feeds = 0;
+        young.paused = 0;
+      }
+      return { ...save, saveVersion: 9 };
+    },
   });
   const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
     Number.isSafeInteger(value) && value >= min && value <= max;
@@ -83,10 +100,18 @@
         integer(bee.elapsed, 0, colony.shelterTicks(bee) - 1) && bee.cargo === 0;
     }
     if (bee.phase === "fan") {
-      if (Object.hasOwn(bee, "recall") || bee.target !== null || bee.cargo !== 0 || Object.hasOwn(bee, "travel")) return false;
+      if (Object.hasOwn(bee, "recall") || Object.hasOwn(bee, "haul") || bee.target !== null || bee.cargo !== 0 || Object.hasOwn(bee, "travel")) return false;
       return integer(bee.cell, 0) && integer(bee.elapsed, 0);
     }
-    if (Object.hasOwn(bee, "cell") || Object.hasOwn(bee, "recall") ||
+    if (bee.phase === "haul") {
+      const haul = bee.haul;
+      if (!object(haul) || !["queen", "larva"].includes(haul.role) || bee.target !== null || Object.hasOwn(bee, "recall")) return false;
+      if (typeof haul.picked !== "boolean" || !integer(haul.take, 1, settings.load)) return false;
+      if (!integer(haul.source, 0) || !integer(haul.target, 0) || !integer(bee.cell, 0) || !integer(bee.elapsed, 0)) return false;
+      if (haul.picked) return bee.cell === haul.target && bee.cargo === haul.take;
+      return bee.cell === haul.source && bee.cargo === 0;
+    }
+    if (Object.hasOwn(bee, "cell") || Object.hasOwn(bee, "haul") || Object.hasOwn(bee, "recall") ||
         !["rest", "outbound", "gather", "inbound"].includes(bee.phase)) return false;
     if (bee.phase === "rest" ? bee.target !== null : !validTarget) return false;
     if (!integer(bee.elapsed, 0, colony.phaseTicks(bee.phase, bee.target) - 1)) return false;
@@ -98,7 +123,8 @@
     return object(state) && integer(state.tick, 0, Number.MAX_SAFE_INTEGER - 100_000) && integer(state.delivered, 0) && validCells(state.cells) &&
       Array.isArray(state.bees) && state.bees.length >= minWorkers && state.bees.length <= nursery.maxWorkers &&
       state.bees.every((bee) => validWorker(bee, allowShelter, allowWater) &&
-        (bee.phase !== "fan" || bee.cell < state.cells.length)) &&
+        (bee.phase !== "fan" && bee.phase !== "haul" || bee.cell < state.cells.length) &&
+        (bee.phase !== "haul" || bee.haul.source < state.cells.length && bee.haul.target < state.cells.length)) &&
       integer(state.nextFlower, 0, colony.flowerSites.length - 1) &&
       Array.isArray(state.flowers) && state.flowers.length === colony.flowerSites.length &&
       state.flowers.every((flower) => object(flower) && integer(flower.nectar, 0, settings.flowerCapacity) &&
@@ -116,18 +142,30 @@
       integer(state.brood, 1, 120));
   }
 
-  function validNursery(state) {
+  function validNursery(state, withFeeding = false) {
     const { queen, brood, emergence, tick } = state;
     const validIndex = (index) => integer(index, 0, state.cells.length - 1);
     if (!object(queen) || !validIndex(queen.cell) || !integer(queen.moveAt, 0) ||
         !integer(queen.layAt, 0) || !integer(queen.stayUntil, 0) || typeof queen.credit !== "boolean" ||
         !integer(state.buildAt, 0) || !Array.isArray(brood) || brood.length > nursery.limit(state.cells.length) ||
         brood.length + state.bees.length > nursery.maxWorkers) return false;
+    if (withFeeding) {
+      if (!Object.hasOwn(queen, "wait")) return false;
+      if (queen.wait !== null && (!object(queen.wait) || !integer(queen.wait.need, 1) ||
+          !integer(queen.wait.got, 0, queen.wait.need - 1))) return false;
+    } else if (queen.wait) return false;
     const used = new Set();
     let last = -1;
     for (const young of brood) {
-      if (!object(young) || !validIndex(young.cell) || used.has(young.cell) ||
-          !integer(young.bornAt, Math.max(0, tick - nursery.lifetime + 1), tick) || young.bornAt <= last) return false;
+      const bornAt = withFeeding ? integer(young.bornAt, 0, tick) : integer(young.bornAt, Math.max(0, tick - nursery.lifetime + 1), tick);
+      if (!object(young) || !validIndex(young.cell) || used.has(young.cell) || !bornAt || young.bornAt <= last) return false;
+      if (withFeeding) {
+        if (!integer(young.feeds, 0, nursery.feedCount) || !integer(young.paused, 0)) return false;
+        const age = nursery.ageOf(young, tick);
+        if (age < 0 || age >= nursery.lifetime) return false;
+        if (Object.hasOwn(young, "meal") && (!integer(young.meal, 1, nursery.feedAmount - 1) ||
+            !nursery.feedingDue(young, tick))) return false;
+      } else if (Object.hasOwn(young, "feeds") || Object.hasOwn(young, "paused")) return false;
       used.add(young.cell);
       last = young.bornAt;
     }
@@ -172,12 +210,32 @@
       integer(batch.amount, 1, storage.cellCapacity) && integer(batch.fan, 0, storage.ripenTicks - 1));
   }
 
-  function validSnapshot(save, minWorkers, stores = validFanStores) {
+  function validSnapshot(save, minWorkers, stores = validFanStores, withFeeding = false) {
     return integer(save.savedAt, 0) && validCoreState(save.state, true, true, minWorkers) &&
       integer(save.state.weatherStart, 0, save.state.tick) &&
       integer(save.state.water, 0, colony.waterCapacity(save.state.bees.length)) &&
-      space.validLayout(save.state.hive3d, save.state.cells.length) && validNursery(save.state) &&
+      space.validLayout(save.state.hive3d, save.state.cells.length) && validNursery(save.state, withFeeding) &&
       stores(save.state);
+  }
+
+  function validFeedingTrips(state) {
+    const larvaTargets = new Set();
+    let queenTotal = state.queen.wait?.got ?? 0;
+    for (const bee of state.bees) {
+      if (bee.phase !== "haul") continue;
+      const { role, target, take } = bee.haul;
+      if (role === "queen") {
+        if (!state.queen.wait || state.queen.cell !== target) return false;
+        queenTotal += take;
+        if (queenTotal > state.queen.wait.need) return false;
+      } else {
+        const young = state.brood.find((item) => item.cell === target);
+        if (larvaTargets.has(target) || !nursery.feedingDue(young, state.tick) ||
+            take > nursery.feedAmount - (young.meal || 0)) return false;
+        larvaTargets.add(target);
+      }
+    }
+    return true;
   }
 
   function validLife(state) {
@@ -208,7 +266,7 @@
         save = migrations[version](save);
         if (!object(save) || save.saveVersion !== version + 1) return { kind: "invalid" };
       }
-      if (!validSnapshot(save, 0) || !validLife(save.state)) return { kind: "invalid" };
+      if (!validSnapshot(save, 0, validFanStores, true) || !validLife(save.state) || !validFeedingTrips(save.state)) return { kind: "invalid" };
       return { kind: "ready", save, sourceVersion };
     } catch {
       return { kind: "invalid" };

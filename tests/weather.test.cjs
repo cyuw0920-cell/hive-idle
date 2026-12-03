@@ -82,14 +82,24 @@ test("rain still restores flowers, lays eggs, matures brood, and advances the qu
   assert.equal(state.bees.length, count + 1);
   assert.equal(state.emergence.tick, state.tick);
   assert.equal(state.flowers[0].nectar, 1);
+  assert.equal(state.brood.length, 0);
+  assert.equal(state.queen.cell, 0);
+  assert.ok(state.queen.wait);
+  let guard = 0;
+  while (!state.brood.length && guard < 800) {
+    colony.advance(state, 1);
+    guard++;
+  }
+  assert.equal(state.queen.cell, 0);
   assert.equal(nursery.stage(state.brood[0], state.tick), "egg");
-  colony.advance(state, nursery.times.move + nursery.times.pause);
+  colony.advance(state, nursery.times.pause + nursery.times.move);
   assert.notEqual(state.queen.cell, 0);
-  assert.ok(state.bees.every((worker) => worker.phase === "rest"));
+  assert.ok(state.bees.every((worker) => ["rest", "haul", "fan", "shelter"].includes(worker.phase)));
 });
 
 test("offline time crosses a rain window and delivers less than the same dry span", () => {
-  const state = colony.advance(colony.initialState(19), weather.rainAt - 10);
+  const state = colony.advance(colony.initialState(19), 1300);
+  state.weatherStart = state.tick - (weather.rainAt - 10);
   const dry = structuredClone(state);
   dry.weatherStart = dry.tick;
   const time = weather.clearAt - weather.rainAt + 45;

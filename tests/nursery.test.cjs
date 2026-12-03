@@ -15,7 +15,7 @@ test("mature upgrade preserves exact workers, positions and nectar, with no retr
   const source = JSON.parse(file);
   const result = saves.read(file);
   assert.equal(result.sourceVersion, 2);
-  assert.equal(result.save.saveVersion, 8);
+  assert.equal(result.save.saveVersion, 9);
   const s = result.save.state;
   assert.equal(s.cells.length, 19);
   assert.equal(s.bees.length, 38);
@@ -34,22 +34,38 @@ test("mature upgrade preserves exact workers, positions and nectar, with no retr
 
 test("the 39th worker hatches only after an egg, larva and capped interval in the same cell", () => {
   const s = mature().state;
-  colony.advance(s, 149);
-  assert.equal(s.brood.length, 0);
-  colony.advance(s, 1);
+  let guard = 0;
+  while (!s.brood.length && guard < 500) {
+    colony.advance(s, 1);
+    guard++;
+  }
   const baby = s.brood[0];
+  assert.ok(baby, "egg delivered");
   assert.equal(baby.cell, s.queen.cell);
   assert.equal(nursery.stage(baby, s.tick), "egg");
   assert.equal(s.bees.length, 38);
   colony.advance(s, nursery.times.egg);
   assert.equal(nursery.stage(baby, s.tick), "larva");
-  colony.advance(s, nursery.times.larva);
+  assert.equal(baby.feeds, 0);
+  guard = 0;
+  while (baby.feeds < nursery.feedCount && guard < 2000) {
+    colony.advance(s, 1);
+    guard++;
+  }
+  assert.equal(baby.feeds, nursery.feedCount);
+  guard = 0;
+  while (nursery.stage(baby, s.tick) !== "capped" && guard < 2000) {
+    colony.advance(s, 1);
+    guard++;
+  }
   assert.equal(nursery.stage(baby, s.tick), "capped");
   assert.ok(s.brood.some((other) => other !== baby && nursery.stage(other, s.tick) !== "capped"));
-  colony.advance(s, nursery.times.capped - 1);
-  assert.equal(s.bees.length, 38);
+  const beforeHatch = s.bees.length;
+  const remain = nursery.times.egg + nursery.times.larva + nursery.times.capped - nursery.ageOf(baby, s.tick);
+  colony.advance(s, remain - 1);
+  assert.equal(s.bees.length, beforeHatch);
   colony.advance(s, 1);
-  assert.equal(s.bees.length, 39);
+  assert.equal(s.bees.length, beforeHatch + 1);
   assert.deepEqual(s.emergence, { cell: baby.cell, tick: s.tick });
   assert.ok(!s.brood.includes(baby));
   assert.ok(!("target" in s.queen) && !("cargo" in s.queen));

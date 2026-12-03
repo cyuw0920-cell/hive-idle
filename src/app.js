@@ -99,12 +99,22 @@
     const young = state.brood.find(({ cell }) => cell === selectedCell);
     const stages = { egg: "卵", larva: "幼蟲", capped: "育幼封蓋" };
     const fanners = state.bees.filter((bee) => bee.phase === "fan" && bee.cell === selectedCell);
-    const details = room
+    const porters = state.bees.filter((bee) => bee.phase === "haul" && (bee.cell === selectedCell || bee.haul.target === selectedCell || bee.haul.source === selectedCell));
+    const youngText = young
+      ? stages[Nursery.stage(young, state.tick)]
+        + (Nursery.stage(young, state.tick) === "larva"
+          ? " · 餵食 " + (young.feeds || 0) + "／" + Nursery.feedCount + (Nursery.feedingDue(young, state.tick) ? " · 等待餵食 " + (young.meal || 0) + "／" + Nursery.feedAmount + " 滴" : "")
+          : "")
+      : "";
+    const queenText = state.queen.cell === selectedCell && state.queen.wait
+      ? " · 女王等待蜂蜜 " + state.queen.wait.got + "／" + state.queen.wait.need : "";
+    const details = (room
       ? "未成熟花蜜 " + (HiveStorage.amount(room) - room.honey) + " · 成熟蜂蜜 " + room.honey
         + " · 已用 " + HiveStorage.amount(room) + "／" + HiveStorage.cellCapacity
         + (HiveStorage.processable(room) ? " · 可搧蜜" : room.honey < HiveStorage.amount(room) ? " · 未滿格" : "")
         + (fanners.length ? " · 搧蜜工蜂 " + fanners.map((bee) => bee.id).join("、") : "")
-      : young ? stages[Nursery.stage(young, state.tick)] : "空格";
+      : youngText || "空格") + queenText
+      + (porters.length ? " · 搬蜜工蜂 " + porters.map((bee) => bee.id).join("、") : "");
     if (cellDetails.textContent !== details) cellDetails.textContent = details;
   }
 
@@ -174,24 +184,33 @@
     const waterText = "水量 " + state.water + "／" + Colony.waterCapacity(workers)
       + (state.water <= Colony.lowWater(workers) ? " · 偏低" : " · 充足");
     if (ui.water.textContent !== waterText) ui.water.textContent = waterText;
-    const counts = { rest: 0, fan: 0, outbound: 0, gather: 0, inbound: 0, shelter: 0,
+    const counts = { rest: 0, fan: 0, haul: 0, outbound: 0, gather: 0, inbound: 0, shelter: 0,
       waterOutbound: 0, waterGather: 0, waterInbound: 0 };
     const waterPhase = { outbound: "waterOutbound", gather: "waterGather", inbound: "waterInbound" };
     for (const bee of state.bees) counts[(Colony.isWaterTarget(bee.target) && waterPhase[bee.phase]) || bee.phase]++;
-    const descriptions = { rest: "在巢內", fan: "搧蜜", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢",
+    const descriptions = { rest: "在巢內", fan: "搧蜜", haul: "搬蜜", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢",
       shelter: "返巢避雨", waterOutbound: "飛往河岸", waterGather: "在河岸取水", waterInbound: "帶水返巢" };
     ui.activity.textContent = workers === 0 ? "目前沒有工蜂。" : Object.entries(counts).filter(([, count]) => count > 0)
       .map(([phase, count]) => count + " 隻" + descriptions[phase]).join("，") + "。";
 
     const queenLayer = state.hive3d.cells[state.queen.cell].layer;
     const height = levels.find((entry) => entry.sourceLayer === queenLayer)?.level ?? 1;
-    const queenAction = state.tick < state.queen.stayUntil ? "剛產卵" : "在巢內巡移";
+    const queenWait = state.queen.wait;
+    const queenAction = state.tick < state.queen.stayUntil ? "剛產卵"
+      : queenWait ? "等待蜂蜜 " + queenWait.got + "／" + queenWait.need : "在巢內巡移";
     ui.queen.textContent = "女王" + queenAction + " · 第 " + height + " 層";
     const brood = { egg: 0, larva: 0, capped: 0 };
-    for (const young of state.brood) brood[Nursery.stage(young, state.tick)]++;
-    ui.brood.textContent = "卵 " + brood.egg + " · 幼蟲 " + brood.larva + " · 封蓋 " + brood.capped;
+    let hungry = 0;
+    let soonest = Infinity;
+    for (const young of state.brood) {
+      brood[Nursery.stage(young, state.tick)]++;
+      if (Nursery.feedingDue(young, state.tick)) hungry++;
+      soonest = Math.min(soonest, Nursery.lifetime - Nursery.ageOf(young, state.tick));
+    }
+    ui.brood.textContent = "卵 " + brood.egg + " · 幼蟲 " + brood.larva + " · 封蓋 " + brood.capped
+      + (hungry ? " · " + hungry + " 等待餵食" : "");
     ui.emergence.textContent = state.brood.length
-      ? "下次羽化約 " + Math.ceil((state.brood[0].bornAt + Nursery.lifetime - state.tick) * settings.stepMs / (1000 * state.speed)) + " 秒"
+      ? "下次羽化約 " + Math.ceil(soonest * settings.stepMs / (1000 * state.speed)) + " 秒"
       : "";
 
     if (state.events[0] === lastEvent) return;

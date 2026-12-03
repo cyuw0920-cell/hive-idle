@@ -4,6 +4,10 @@
   const space = typeof module === "object" ? require("./hive-space.js") : HiveGrowth;
   const times = Object.freeze({ egg: 350, larva: 650, capped: 800, lay: 620, move: 60, pause: 30 });
   const lifetime = times.egg + times.larva + times.capped;
+  // Four meals, one field-load each, spread across the larva stage. Not a biological model.
+  const feedCount = 4;
+  const feedGap = 120;
+  const feedAmount = 6;
   const legacyCells = 96;
   const legacyWorkers = 120;
   const limit = (count) => Math.min(6, 1 + Math.floor(count / 7));
@@ -19,45 +23,107 @@
     return Math.min(maxWorkers, legacyWorkers + grown - scaled(legacyCells));
   };
   const cost = (state) => 12 + Math.floor(state.bees.length * 1.5);
+  const ageOf = (brood, tick) => tick - brood.bornAt - (brood.paused || 0);
   const stage = (brood, tick) => {
-    const age = tick - brood.bornAt;
+    const age = ageOf(brood, tick);
     return age < times.egg ? "egg" : age < times.egg + times.larva ? "larva" : "capped";
+  };
+  const cellFree = (state, index) => !state.stores[index] && !state.brood.some((young) => young.cell === index);
+  const feedingDue = (young, tick) => {
+    if (!young || (young.feeds || 0) >= feedCount) return false;
+    const age = ageOf(young, tick);
+    const gate = times.egg + (young.feeds || 0) * feedGap;
+    return age >= gate && age < times.egg + times.larva;
   };
 
   function initial(tick, credit = false) {
     return {
-      queen: { cell: 0, moveAt: tick + times.move, layAt: tick + 150, stayUntil: tick, credit },
+      queen: { cell: 0, moveAt: tick + times.move, layAt: tick + 150, stayUntil: tick, credit, wait: null },
       brood: [], emergence: null,
     };
   }
 
-  function step(state, makeWorker, record, stock) {
+  function blankYoung(cell, tick) {
+    return { cell, bornAt: tick, feeds: 0, paused: 0 };
+  }
+
+  // Growth sits on the current meal until a real delivery increments feeds. Finished meals stay finished.
+  function holdHungry(young, tick) {
+    if (!Number.isInteger(young.feeds)) young.feeds = 0;
+    if (!Number.isInteger(young.paused)) young.paused = 0;
+    if (young.feeds >= feedCount) return;
+    const gate = times.egg + young.feeds * feedGap;
+    const age = ageOf(young, tick);
+    if (age > gate && age < times.egg + times.larva) young.paused += age - gate;
+  }
+
+  function deliverFeed(young, tick, cargo) {
+    if (!feedingDue(young, tick)) return false;
+    const meal = (young.meal || 0) + cargo;
+    if (meal < feedAmount) {
+      young.meal = meal;
+      return false;
+    }
+    delete young.meal;
+    young.feeds = (young.feeds || 0) + 1;
+    if (!Number.isInteger(young.paused)) young.paused = 0;
+    return true;
+  }
+
+  function lay(state, record) {
     const { tick, queen, brood } = state;
-    // Preserve the newest emergence briefly so both presenters can show the same event.
-    while (brood.length && tick - brood[0].bornAt >= lifetime) {
-      const newborn = brood.shift();
-      state.bees.push(makeWorker(state));
-      state.emergence = { cell: newborn.cell, tick };
-      record(state, "封蓋打開，新工蜂羽化。蜂群現有 " + state.bees.length + " 隻工蜂。");
-    }
-    if (tick < queen.stayUntil) return;
+    brood.push(blankYoung(queen.cell, tick));
+    queen.layAt = tick + times.lay;
+    queen.stayUntil = tick + times.pause;
+    queen.moveAt = queen.stayUntil + times.move;
+    queen.wait = null;
+    record(state, "女王在蜂巢第 " + (queen.cell + 1) + " 格產下一顆卵。");
+  }
 
-    const available = (index) => !state.stores[index] && !brood.some((young) => young.cell === index);
-    const price = cost(state);
-    const canLay = tick >= queen.layAt && state.cells.length > 1 && brood.length < limit(state.cells.length)
-      && state.bees.length + brood.length < capacity(state) && (queen.credit || stock.summary(state).honey >= price);
-    if (canLay && available(queen.cell)) {
-      if (queen.credit) queen.credit = false;
-      else if (!stock.spend(state, price)) return;
-      brood.push({ cell: queen.cell, bornAt: tick });
-      queen.layAt = tick + times.lay;
-      queen.stayUntil = tick + times.pause;
-      queen.moveAt = queen.stayUntil + times.move;
-      record(state, "女王在蜂巢第 " + (queen.cell + 1) + " 格產下一顆卵。");
-      return;
+  function step(state, makeWorker, record) {
+    const { tick, queen, brood } = state;
+    for (const young of brood) {
+      if (!Number.isInteger(young.feeds)) young.feeds = 0;
+      if (!Number.isInteger(young.paused)) young.paused = 0;
+    }
+    // A hungry larva no longer ages in lockstep, so a younger capped bee can emerge first.
+    const ready = brood.filter((young) => ageOf(young, tick) >= lifetime);
+    if (ready.length) {
+      ready.sort((a, b) => a.bornAt - b.bornAt || a.cell - b.cell);
+      const hatching = new Set(ready);
+      state.brood = state.brood.filter((young) => !hatching.has(young));
+      for (const newborn of ready) {
+        state.bees.push(makeWorker(state));
+        state.emergence = { cell: newborn.cell, tick };
+        record(state, "封蓋打開，新工蜂羽化。蜂群現有 " + state.bees.length + " 隻工蜂。");
+      }
+    }
+    const settle = () => { for (const young of state.brood) holdHungry(young, tick); };
+    if (tick < queen.stayUntil) return settle();
+
+    if (queen.wait) {
+      const carrying = state.bees.some((bee) => bee.phase === "haul" && bee.haul?.role === "queen" && bee.haul.picked);
+      // A store or brood landing on the chosen cell cancels the wait. Honey already picked up is resolved by that hauler.
+      if (!cellFree(state, queen.cell) && !carrying) {
+        queen.wait = null;
+        queen.moveAt = Math.min(queen.moveAt, tick);
+      } else if (queen.wait) return settle();
     }
 
-    if (tick < queen.moveAt) return;
+    const eligible = tick >= queen.layAt && state.cells.length > 1 && state.brood.length < limit(state.cells.length)
+      && state.bees.length + state.brood.length < capacity(state);
+    if (eligible && cellFree(state, queen.cell)) {
+      if (queen.credit) {
+        queen.credit = false;
+        lay(state, record);
+      } else {
+        // Lock this cell. Do not spend honey and do not roll a new cell while the meal is outstanding.
+        queen.wait = { need: cost(state), got: 0 };
+      }
+      return settle();
+    }
+
+    if (tick < queen.moveAt) return settle();
     queen.moveAt = tick + times.move;
     const cells = state.hive3d.cells;
     const neighborKeys = new Set(space.adjacent(cells[queen.cell]).map(space.key));
@@ -65,13 +131,14 @@
     cells.forEach((cell, index) => {
       if (neighborKeys.has(space.key(cell))) neighbors.push(index);
     });
-    const vacant = canLay ? neighbors.filter(available) : [];
+    const vacant = eligible ? neighbors.filter((index) => cellFree(state, index)) : [];
     const choices = vacant.length ? vacant : neighbors;
     if (choices.length) {
       const offset = Math.floor(tick / times.move) + (state.hive3d.seed % 97) + queen.cell;
       const ordered = [...choices.slice(offset % choices.length), ...choices.slice(0, offset % choices.length)];
-      queen.cell = canLay && !vacant.length ? nextVacant(cells, queen.cell, ordered, available) ?? ordered[0] : ordered[0];
+      queen.cell = eligible && !vacant.length ? nextVacant(cells, queen.cell, ordered, (index) => cellFree(state, index)) ?? ordered[0] : ordered[0];
     }
+    settle();
   }
 
   function nextVacant(cells, current, neighbors, available) {
@@ -90,7 +157,10 @@
     return null;
   }
 
-  const nursery = Object.freeze({ initial, step, stage, times, lifetime, capacity, cost, limit, maxWorkers });
+  const nursery = Object.freeze({
+    initial, step, lay, stage, ageOf, cellFree, feedingDue, deliverFeed, holdHungry,
+    times, lifetime, capacity, cost, limit, maxWorkers, feedCount, feedGap, feedAmount,
+  });
   if (typeof module === "object") module.exports = nursery;
   else globalThis.Nursery = nursery;
 })();

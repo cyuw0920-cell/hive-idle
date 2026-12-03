@@ -101,8 +101,8 @@ test("v4 rain saves retain weather, shelter records and worker cargo while the c
   assert.equal(upgraded.kind, "ready");
   assert.equal(old.state.nectar, 0);
   const { nectar, ...oldState } = old.state;
-  assert.deepEqual({ ...upgraded.save, state: withoutLife(upgraded.save.state) }, { ...old, saveVersion: 8,
-    state: { ...oldState, water: colony.initialWater(old.state.bees.length), stores: [null], legacyReserve: 0 } });
+  assert.deepEqual({ ...upgraded.save, state: withoutLife(upgraded.save.state) }, { ...old, saveVersion: 9,
+    state: { ...oldState, queen: { ...oldState.queen, wait: null }, water: colony.initialWater(old.state.bees.length), stores: [null], legacyReserve: 0 } });
   const v5 = upgraded.save.state;
   assert.ok(v5.bees.some((bee) => bee.phase === "shelter"));
   const live = colony.advance(structuredClone(v5), 1400);

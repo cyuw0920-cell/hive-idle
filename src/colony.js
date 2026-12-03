@@ -57,14 +57,23 @@
     const cells = state.hive3d.cells;
     if (!cells.length || !Number.isInteger(cellIndex) || cellIndex < 0 || cellIndex >= cells.length) return 0;
     const anchor = Math.floor(lifeDraw(state.hive3d.seed, id, 0x24c1ab) * cells.length) % cells.length;
-    const homeCell = cells[anchor];
-    const goal = cells[cellIndex];
+    return Math.max(0, interiorDistance(cells[anchor], cells[cellIndex]) - 1);
+  }
+
+  function interiorDistance(homeCell, goal) {
     const hex = Math.max(
       Math.abs(homeCell.q - goal.q),
       Math.abs(homeCell.r - goal.r),
       Math.abs(homeCell.q + homeCell.r - goal.q - goal.r),
     );
-    return Math.max(0, hex + Math.abs(homeCell.layer - goal.layer) * 2 - 1);
+    return hex + Math.abs(homeCell.layer - goal.layer) * 2;
+  }
+
+  function haulTravel(state, bee) {
+    const { source, target, picked } = bee.haul;
+    if (!picked) return interiorTravel(state, bee.id, source);
+    const cells = state.hive3d.cells;
+    return Math.max(1, interiorDistance(cells[source], cells[target]));
   }
   const worker = () => ({ phase: "rest", elapsed: 0, target: null, cargo: 0 });
   const ticksPerDay = 120_000 / settings.stepMs;
@@ -234,37 +243,72 @@
     }
     const field = [];
     const fan = [];
+    const queen = [];
+    const larva = [];
     for (const bee of state.bees) {
       const preference = foragePreference(state.tick - bee.bornAt);
       const fieldRoll = Math.max(1e-9, lifeDraw(state.hive3d.seed, bee.id, salt));
       const fanRoll = Math.max(1e-9, lifeDraw(state.hive3d.seed, bee.id, salt ^ 0x6d2b79f5));
+      const queenRoll = Math.max(1e-9, lifeDraw(state.hive3d.seed, bee.id, salt ^ 0x9e3779b9));
+      const larvaRoll = Math.max(1e-9, lifeDraw(state.hive3d.seed, bee.id, salt ^ 0x85ebca6b));
+      const indoors = 0.12 + (1 - preference);
       // Larger keys are chosen first. A roll can still seat the less preferred age.
       field.push({ id: bee.id, key: Math.pow(fieldRoll, 1 / (0.12 + preference)) });
-      fan.push({ id: bee.id, key: Math.pow(fanRoll, 1 / (0.12 + (1 - preference))) });
+      fan.push({ id: bee.id, key: Math.pow(fanRoll, 1 / indoors) });
+      queen.push({ id: bee.id, key: Math.pow(queenRoll, 1 / indoors) });
+      larva.push({ id: bee.id, key: Math.pow(larvaRoll, 1 / indoors) });
     }
     field.sort(byKey);
     fan.sort(byKey);
+    queen.sort(byKey);
+    larva.sort(byKey);
     const ranks = {
       salt, count: state.bees.length, nextId: state.nextWorkerId,
       field: field.map((bee) => bee.id), fan: fan.map((bee) => bee.id),
+      queen: queen.map((bee) => bee.id), larva: larva.map((bee) => bee.id),
     };
     rankCache.set(state, ranks);
     return ranks;
   }
 
-  // Seats are split by how many of each job are open. One free bee and a full nectar cell
-  // keeps that bee on fanning, so a new hive can still mature honey. Larger crews give both
-  // jobs a share, then age order fills each share.
-  function dutyQuotas(freeCount, fanNeed, fieldNeed) {
-    if (freeCount <= 0 || (fanNeed <= 0 && fieldNeed <= 0)) return { fan: 0, field: 0 };
-    if (fanNeed <= 0) return { fan: 0, field: Math.min(fieldNeed, freeCount) };
-    if (fieldNeed <= 0) return { fan: Math.min(fanNeed, freeCount), field: 0 };
-    if (fanNeed + fieldNeed <= freeCount) return { fan: fanNeed, field: fieldNeed };
-    let fan = Math.round(freeCount * fanNeed / (fanNeed + fieldNeed));
-    if (freeCount === 1) fan = 1;
-    else fan = Math.min(freeCount - 1, Math.max(1, fan));
-    fan = Math.min(fan, fanNeed);
-    return { fan, field: Math.min(fieldNeed, freeCount - fan) };
+  // Each open job gets one seat in rotating order before anyone gets a second. That keeps
+  // fanning, queen meals, larva meals and field work from permanently starving each other.
+  // A lone bee with only one kind of work still takes that work.
+  function seatQuotas(freeCount, needs, turn) {
+    const quota = Object.fromEntries(needs.map((need) => [need.name, 0]));
+    if (freeCount <= 0) return quota;
+    const active = needs.filter((need) => need.count > 0);
+    if (!active.length) return quota;
+    const demand = active.reduce((sum, need) => sum + need.count, 0);
+    if (demand <= freeCount) {
+      for (const need of active) quota[need.name] = need.count;
+      return quota;
+    }
+    let left = freeCount;
+    const shift = turn % active.length;
+    const ring = active.slice(shift).concat(active.slice(0, shift));
+    for (const need of ring) {
+      if (!left) break;
+      quota[need.name] = 1;
+      left--;
+    }
+    let weight = ring.reduce((sum, need) => sum + need.count - quota[need.name], 0);
+    for (const need of ring) {
+      const open = need.count - quota[need.name];
+      if (!left || open <= 0 || weight <= 0) continue;
+      const give = Math.min(open, left, Math.max(1, Math.round(left * open / weight)));
+      quota[need.name] += give;
+      left -= give;
+      weight -= open;
+    }
+    for (const need of ring) {
+      const open = need.count - quota[need.name];
+      if (!left || open <= 0) continue;
+      const give = Math.min(open, left);
+      quota[need.name] += give;
+      left -= give;
+    }
+    return quota;
   }
 
   function takeIds(order, pool, count, taken) {
@@ -281,6 +325,7 @@
 
   function releaseFan(bee, rush) {
     delete bee.cell;
+    delete bee.haul;
     Object.assign(bee, worker());
     if (rush) bee.elapsed = settings.restTicks - 1;
   }
@@ -291,6 +336,104 @@
     bee.cargo = 0;
     bee.cell = cell;
     bee.elapsed = 0;
+    delete bee.haul;
+  }
+
+  function releaseHaul(state, bee, rush) {
+    if (bee.cargo > 0) storage.deposit(state, bee.cargo, true);
+    bee.cargo = 0;
+    delete bee.cell;
+    delete bee.haul;
+    Object.assign(bee, worker());
+    if (rush) bee.elapsed = settings.restTicks - 1;
+  }
+
+  function startHaul(bee, job) {
+    bee.phase = "haul";
+    bee.target = null;
+    bee.cargo = 0;
+    bee.elapsed = 0;
+    bee.cell = job.source;
+    bee.haul = { role: job.role, target: job.target, source: job.source, take: job.take, picked: false };
+  }
+
+  function claimSource(left, amount) {
+    for (let index = 0; index < left.length; index++) {
+      if (left[index] <= 0) continue;
+      const take = Math.min(amount, left[index], settings.load);
+      if (take <= 0) continue;
+      left[index] -= take;
+      return { source: index, take };
+    }
+    return null;
+  }
+
+  function openHaulJobs(state, assignments, role) {
+    const queen = state.queen;
+    if (role === "queen" ? !queen.wait || !nursery.cellFree(state, queen.cell)
+      : !state.brood.some((young) => nursery.feedingDue(young, state.tick))) return [];
+    const left = state.stores.map((room) => room ? room.honey : 0);
+    for (const job of assignments.values()) {
+      if (!job.picked) left[job.source] -= job.take;
+    }
+    const jobs = [];
+    if (role === "queen") {
+      let pending = queen.wait.got;
+      for (const job of assignments.values()) {
+        if (job.role === "queen" && job.target === queen.cell) pending += job.take;
+      }
+      let remaining = queen.wait.need - pending;
+      while (remaining > 0) {
+        const claim = claimSource(left, remaining);
+        if (!claim) break;
+        jobs.push({ role: "queen", target: queen.cell, ...claim });
+        remaining -= claim.take;
+      }
+      return jobs;
+    }
+    const larvae = state.brood.filter((young) => nursery.feedingDue(young, state.tick))
+      .sort((a, b) => a.bornAt - b.bornAt || a.cell - b.cell);
+    for (const young of larvae) {
+      const covered = [...assignments.values()].some((job) => job.role === "larva" && job.target === young.cell);
+      if (covered) continue;
+      const claim = claimSource(left, nursery.feedAmount - (young.meal || 0));
+      if (!claim) break;
+      jobs.push({ role: "larva", target: young.cell, ...claim });
+    }
+    return jobs;
+  }
+
+  function haulStillOpen(state, bee) {
+    const haul = bee.haul;
+    if (!haul) return false;
+    if (haul.role === "queen") {
+      return !!state.queen.wait && state.queen.cell === haul.target && nursery.cellFree(state, haul.target)
+        && (bee.haul.picked || state.queen.wait.got < state.queen.wait.need);
+    }
+    return state.brood.some((young) => young.cell === haul.target && nursery.feedingDue(young, state.tick));
+  }
+
+  function giveHaul(state, bee) {
+    const haul = bee.haul;
+    const cargo = bee.cargo;
+    bee.cargo = 0;
+    if (haul.role === "queen" && state.queen.wait && state.queen.cell === haul.target && nursery.cellFree(state, haul.target)) {
+      const room = Math.max(0, state.queen.wait.need - state.queen.wait.got);
+      const used = Math.min(cargo, room);
+      state.queen.wait.got += used;
+      if (cargo > used) storage.deposit(state, cargo - used, true);
+      if (state.queen.wait.got >= state.queen.wait.need) nursery.lay(state, record);
+      return;
+    }
+    const young = state.brood.find((item) => item.cell === haul.target);
+    if (haul.role === "larva" && nursery.feedingDue(young, state.tick)) {
+      if (nursery.deliverFeed(young, state.tick, cargo)) {
+        record(state, "內勤蜂餵了第 " + (haul.target + 1) + " 格的幼蟲。");
+      }
+      return;
+    }
+    storage.deposit(state, cargo, true);
+    if (haul.role === "queen" && state.queen.wait && !nursery.cellFree(state, state.queen.cell)) state.queen.wait = null;
   }
 
   function planTrips(state, workers, room, raining) {
@@ -300,7 +443,7 @@
     };
     if (!raining) {
       for (const bee of state.bees) {
-        if (bee.phase === "rest" || bee.phase === "shelter" || bee.phase === "fan") continue;
+        if (bee.phase === "rest" || bee.phase === "shelter" || bee.phase === "fan" || bee.phase === "haul") continue;
         if (isWaterTarget(bee.target)) {
           trips.waterCrew++;
           trips.waterReserved += bee.phase === "inbound" ? bee.cargo : waterLoad;
@@ -372,8 +515,9 @@
   function advanceWorkers(state, workers, room, raining, capacity) {
     const trips = planTrips(state, workers, room, raining);
     const ranks = roleRanks(state);
-    // Every 48 ticks, fanners rejoin the same draw as foragers. Between draws they keep their cell.
+    // Every 48 ticks, indoor workers rejoin the same draw as foragers. Between draws they keep their trip.
     const rebalance = state.tick % 48 === 0;
+    const turn = Math.floor(state.tick / 48);
     const openCells = [];
     for (let index = 0; index < state.stores.length; index++) {
       if (storage.processable(state.stores[index])) openCells.push(index);
@@ -382,24 +526,40 @@
     let committed = 0;
     const resting = new Set();
     const fanning = new Map();
+    const hauling = new Map();
     for (const bee of state.bees) {
       if (bee.phase === "rest") resting.add(bee.id);
       else if (bee.phase === "fan") fanning.set(bee.id, bee.cell);
+      else if (bee.phase === "haul") hauling.set(bee.id, bee);
       else if (bee.phase !== "shelter") committed++;
     }
     const pool = new Set(resting);
     const fieldNeed = raining ? 0 : Math.max(0, fieldBudget(state, trips, workers, capacity) - committed);
     const taken = new Set();
     const fanAssign = new Map();
-    let fieldIds;
+    const haulAssign = new Map();
+    for (const [id, bee] of hauling) {
+      if (!bee.haul.picked && !haulStillOpen(state, bee)) continue;
+      haulAssign.set(id, bee.haul);
+    }
+    const byId = new Map(state.bees.map((bee) => [bee.id, bee]));
     if (rebalance) {
       for (const id of fanning.keys()) pool.add(id);
-      // Field demand can pull a fanner, but a bee who stays on fan keeps the same cell.
-      // Reassigning every window reset travel and far cells never matured.
-      const quotas = dutyQuotas(pool.size, openCells.length, fieldNeed);
-      fieldIds = new Set(takeIds(ranks.field, pool, quotas.field, taken));
-      const byId = new Map(state.bees.map((bee) => [bee.id, bee]));
-      const fanRank = new Map(ranks.fan.map((id, index) => [id, index]));
+    } else {
+      for (const [id, cell] of fanning) if (openSet.has(cell)) fanAssign.set(id, cell);
+    }
+    const fanRank = new Map(ranks.fan.map((id, index) => [id, index]));
+    const assignable = (role) => openHaulJobs(state, haulAssign, role);
+    const fanSeats = rebalance ? openCells.length : openCells.filter((cell) => ![...fanAssign.values()].includes(cell)).length;
+    const quotas = seatQuotas(pool.size, [
+      { name: "fan", count: fanSeats },
+      { name: "queen", count: assignable("queen").length },
+      { name: "larva", count: assignable("larva").length },
+      { name: "field", count: fieldNeed },
+    ], turn);
+    const fieldIds = new Set(takeIds(ranks.field, pool, quotas.field, taken));
+    if (rebalance) {
+      // Field demand can pull an unpicked hauler or a fanner. A bee who stays keeps the same trip.
       const keepers = [...fanning.entries()].filter(([id, cell]) => !fieldIds.has(id) && openSet.has(cell));
       keepers.sort((a, b) => {
         const aArrived = byId.get(a[0]).elapsed >= interiorTravel(state, a[0], a[1]) ? 0 : 1;
@@ -413,18 +573,17 @@
         taken.add(id);
         held.add(cell);
       }
-      const fanCells = openCells.filter((cell) => !held.has(cell));
-      const fanIds = takeIds(ranks.fan, pool, Math.min(fanCells.length, quotas.fan - fanAssign.size), taken);
-      for (let index = 0; index < fanIds.length; index++) fanAssign.set(fanIds[index], fanCells[index]);
-    } else {
-      for (const [id, cell] of fanning) {
-        if (openSet.has(cell)) fanAssign.set(id, cell);
-      }
-      const fanCells = openCells.filter((cell) => !new Set(fanAssign.values()).has(cell));
-      const quotas = dutyQuotas(pool.size, fanCells.length, fieldNeed);
-      const fanIds = takeIds(ranks.fan, pool, Math.min(quotas.fan, fanCells.length), taken);
-      fieldIds = new Set(takeIds(ranks.field, pool, quotas.field, taken));
-      for (let index = 0; index < fanIds.length; index++) fanAssign.set(fanIds[index], fanCells[index]);
+    }
+    const fanCells = openCells.filter((cell) => ![...fanAssign.values()].includes(cell));
+    const fanRoom = rebalance ? Math.max(0, quotas.fan - [...fanAssign.keys()].filter((id) => pool.has(id)).length) : quotas.fan;
+    const fanIds = takeIds(ranks.fan, pool, Math.min(fanCells.length, fanRoom), taken);
+    for (let index = 0; index < fanIds.length; index++) fanAssign.set(fanIds[index], fanCells[index]);
+    const mealOrder = turn % 2 === 0 ? ["queen", "larva"] : ["larva", "queen"];
+    for (const role of mealOrder) {
+      if (!quotas[role]) continue;
+      const jobs = assignable(role).slice(0, quotas[role]);
+      const ids = takeIds(ranks[role], pool, jobs.length, taken);
+      for (let index = 0; index < ids.length; index++) haulAssign.set(ids[index], jobs[index]);
     }
     const fanned = new Set();
     // Later workers in this tick see the reservations and deliveries of earlier workers.
@@ -433,6 +592,47 @@
         bee.recall = { phase: bee.phase, elapsed: bee.elapsed + 1 };
         bee.phase = "shelter";
         bee.elapsed = 0;
+        continue;
+      }
+      if (bee.phase === "fan" && haulAssign.has(bee.id)) {
+        startHaul(bee, haulAssign.get(bee.id));
+        continue;
+      }
+      if (bee.phase === "haul") {
+        const job = haulAssign.get(bee.id);
+        if (!bee.haul.picked && !job) {
+          releaseHaul(state, bee, fieldIds.has(bee.id));
+          continue;
+        }
+        if (!bee.haul.picked && (job.source !== bee.haul.source || job.target !== bee.haul.target || job.role !== bee.haul.role)) {
+          startHaul(bee, job);
+          continue;
+        }
+        if (!bee.haul.picked) {
+          const travel = haulTravel(state, bee);
+          if (bee.elapsed >= travel) {
+            const got = storage.takeHoney(state, bee.haul.source, bee.haul.take);
+            if (!got) {
+              releaseHaul(state, bee, false);
+              continue;
+            }
+            bee.cargo = got;
+            bee.haul.picked = true;
+            bee.haul.take = got;
+            bee.cell = bee.haul.target;
+            bee.elapsed = 0;
+            continue;
+          }
+          bee.elapsed++;
+          continue;
+        }
+        const travel = haulTravel(state, bee);
+        if (bee.elapsed >= travel) {
+          giveHaul(state, bee);
+          releaseHaul(state, bee, false);
+          continue;
+        }
+        bee.elapsed++;
         continue;
       }
       if (bee.phase === "fan") {
@@ -459,7 +659,8 @@
       bee.elapsed = 0;
       switch (bee.phase) {
         case "rest":
-          if (fanAssign.has(bee.id)) startFan(bee, fanAssign.get(bee.id));
+          if (haulAssign.has(bee.id)) startHaul(bee, haulAssign.get(bee.id));
+          else if (fanAssign.has(bee.id)) startFan(bee, fanAssign.get(bee.id));
           else if (fieldIds.has(bee.id)) dispatchWorker(state, bee, trips, workers);
           break;
         case "outbound":
@@ -546,7 +747,7 @@
     settings, flowerSites, home, maxCells, hiveSite: (index) => sites[index], cellCenter, cellKey, radius, phaseTicks,
     capacity: nursery.capacity, expansionCost, buildDelay, stageTwo, initialState, advance, beePosition,
     shelterTicks, flightProgress, waterSites, isWaterTarget, waterLoad, waterCapacity, lowWater, initialWater,
-    lifeDraw, foragePreference, fieldBudget, interiorTravel,
+    lifeDraw, foragePreference, fieldBudget, interiorTravel, haulTravel, seatQuotas,
   });
   if (typeof module === "object") module.exports = colony;
   else globalThis.Colony = colony;

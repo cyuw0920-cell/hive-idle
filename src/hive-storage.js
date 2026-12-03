@@ -53,7 +53,7 @@
     for (let i = 0; left && slots > 0 && i <= state.stores.length; i++) {
       // Prefer an empty room away from the queen. The one-room starting hive can still store food.
       const cell = i === state.stores.length ? queen : i;
-      if ((i < state.stores.length && cell === queen) || state.stores[cell] || brood.has(cell)) continue;
+      if ((cell === queen && (i < state.stores.length || state.queen.wait)) || state.stores[cell] || brood.has(cell)) continue;
       const room = { honey: 0, fresh: [] };
       state.stores[cell] = room;
       fill(room);
@@ -81,6 +81,15 @@
     return matured;
   }
 
+  function takeHoney(state, index, amount) {
+    const room = state.stores[index];
+    if (!room || amount <= 0 || room.honey <= 0) return 0;
+    const used = Math.min(amount, room.honey);
+    room.honey -= used;
+    if (!room.honey && !room.fresh.length) state.stores[index] = null;
+    return used;
+  }
+
   function spend(state, price) {
     if (summary(state).honey < price) return false;
     for (const room of state.stores) {
@@ -101,7 +110,7 @@
   }
 
   const storage = Object.freeze({
-    cellCapacity, ripenTicks, usableSlots, amount, processable, summary, deposit, fan, spend, restore,
+    cellCapacity, ripenTicks, usableSlots, amount, processable, summary, deposit, fan, spend, takeHoney, restore,
   });
   if (typeof module === "object") module.exports = storage;
   else globalThis.HiveStorage = storage;
