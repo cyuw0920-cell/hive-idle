@@ -33,7 +33,8 @@
         hex(ctx, x + radius * .02, y + radius * .075, radius * .975, "#7e582526");
         hex(ctx, x, y, radius * .986, "#ffcf69", "#98602b", radius * .025);
         hex(ctx, x, y, radius * .785, "#efb050", "#ffe8a2", radius * .033);
-        hex(ctx, x, y + radius * .028, radius * .65, "#d88e37");
+        // Same dark wax cavity as the unfilled interior in hive-contents drawStock.
+        hex(ctx, x, y + radius * .028, radius * .65, "#7a471c");
         drawContents(ctx, cell, { x, y, radius: radius * .65 }, state);
         if (cell === selected) hex(ctx, x, y, radius * .955, "#0000", "#294754", radius * .062);
       }
