@@ -41,17 +41,19 @@
     }
     ctx.closePath();
     ctx.clip();
-    ctx.fillStyle = "#86522a";
+    ctx.fillStyle = "#7a471c";
     ctx.fillRect(-1, -1, 2, 2);
     const total = HiveStorage.amount(room);
     const liquid = .91 - 1.82 * total / HiveStorage.cellCapacity;
     const mature = .91 - 1.82 * room.honey / HiveStorage.cellCapacity;
-    ctx.fillStyle = "#ffe492";
+    ctx.fillStyle = "#ffe699";
     ctx.fillRect(-1, liquid, 2, mature - liquid);
-    ctx.fillStyle = "#d88a23";
+    ctx.fillStyle = "#f39c12";
     ctx.fillRect(-1, mature, 2, .91 - mature);
-    ctx.fillStyle = "#fff4c0";
-    ctx.fillRect(-1, liquid, 2, .047);
+    ctx.fillStyle = "#fffce6";
+    ctx.fillRect(-1, liquid, 2, .052);
+    ctx.fillStyle = "#ffffff30";
+    ctx.fillRect(-1, mature, 2, 0.08);
     ctx.restore();
   }
 
