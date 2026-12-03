@@ -25,6 +25,13 @@
     return { radius: settings.hexRadius, positions: cells.map((cell) => ({ cell, ...cellCenter(cell) })) };
   }
 
+  function move(entries, id, direction) {
+    const index = entries.findIndex((entry) => entry.id === id);
+    const current = index < 0 ? 0 : index;
+    const next = Math.min(entries.length - 1, Math.max(0, current + direction));
+    return entries[next];
+  }
+
   function pick(cells, point) {
     const { radius, positions } = project(cells);
     return positions.find(({ x, y }) => {
@@ -33,7 +40,7 @@
     })?.cell;
   }
 
-  const levels = Object.freeze({ surface, list, project, pick });
+  const levels = Object.freeze({ surface, list, project, pick, move });
   if (typeof module === "object") module.exports = levels;
   else globalThis.WorldLevels = levels;
 })();

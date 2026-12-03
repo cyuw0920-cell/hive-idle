@@ -28,7 +28,7 @@ test("exterior removes contact faces while top and side faces keep one recessed 
 test("96-cell shells are deterministic and leave a safe approach through the single door", () => {
   for (const seed of [424242, 9, 10643, 717738, 344, 917, 2648575, 105943]) {
     const hive = space.create(seed);
-    for (const n of [20, 24, 25, 40, 96]) {
+      for (const n of [20, 24, 25, 40, 96]) {
       while (hive.cells.length < n) hive.grow();
       const before = JSON.stringify(hive.cells);
       const mesh = shell.create(hive.cells, n - 1);
@@ -45,6 +45,28 @@ test("96-cell shells are deterministic and leave a safe approach through the sin
         }
       }
     }
+  }
+});
+
+test("192-cell shells still have one door even when some flight lanes have no curve", () => {
+  for (const seed of [424242, 9, 10643, 717738]) {
+    const cells = space.layoutForCount(192, seed).cells;
+    const before = JSON.stringify(cells);
+    const mesh = shell.create(cells, 191);
+    const scene = world.create(cells);
+    assert.equal(mesh.openings, 1);
+    assert.equal(JSON.stringify(cells), before);
+    assert.ok(scene.entrance);
+    let routed = 0;
+    for (const { bloom } of scene.flowers) for (let lane = 0; lane < 7; lane++) {
+      for (const returning of [false, true]) {
+        const route = flight.plan(scene, [bloom[0], bloom[1] + .25, bloom[2]], lane, returning);
+        if (!route) continue;
+        routed++;
+        assert.deepEqual(flight.at(route, 0), scene.entrance);
+      }
+    }
+    assert.ok(routed > 0, "seed " + seed);
   }
 });
 

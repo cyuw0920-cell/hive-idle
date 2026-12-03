@@ -106,6 +106,8 @@ time { font-variant-numeric: tabular-nums; color: #566248; margin-inline-end: 7p
   padding: .43rem 1.75rem .43rem .65rem; min-width: 7.6rem; min-height: 2.4rem; font: inherit;
 }
 .layer-bar select:focus-visible { outline: 3px solid #596d41; outline-offset: 2px; }
+.layer-steps { display: flex; align-items: center; gap: .35rem; }
+.layer-steps button { min-width: 2.75rem; min-height: 2.75rem; padding: .35rem .55rem; }
 #layer-summary { margin-inline-start: auto; }
 #meadow { cursor: grab; touch-action: none; }
 #meadow:active { cursor: grabbing; }

@@ -83,9 +83,12 @@ test("growth reaches the tested safety caps with varied layers and connected new
   s.legacyReserve = s.delivered = 1_000_000;
   stock.restore(s);
   colony.advance(s, 6 * 60 * 60 * 10);
-  assert.equal(s.cells.length, 96);
-  assert.ok(s.bees.length > 0 && s.bees.length <= nursery.maxWorkers);
-  assert.equal(nursery.capacity(s), nursery.maxWorkers);
+  assert.ok(s.cells.length > 96 && s.cells.length <= colony.maxCells);
+  assert.equal(s.cells.length, s.hive3d.cells.length);
+  assert.equal(s.stores.length, s.cells.length);
+  assert.ok(nursery.capacity(s) > 120);
+  assert.ok(s.bees.length > 0 && s.bees.length <= nursery.capacity(s));
+  assert.ok(nursery.capacity(s) <= nursery.maxWorkers);
   assert.equal(saves.read(saves.write(s)).kind, "ready");
   for (const seed of [424242, 9, 10643, 717738]) {
     const layout = space.layoutForCount(96, seed);

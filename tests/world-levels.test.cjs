@@ -22,6 +22,13 @@ test("world height maps signed hive layers from the lowest floor and can also de
   assert.deepEqual(entries[2].cells, [cells[0], cells[2]]);
   assert.equal(entries[4].cells[0], cells[3]);
   assert.deepEqual(levels.list([]), [levels.surface]);
+  assert.equal(levels.move(entries, entries[0].id, -1).id, entries[0].id);
+  assert.equal(levels.move(entries, "surface", 1).id, entries[entries.findIndex((entry) => entry.id === "surface") + 1].id);
+  assert.equal(levels.move(entries, "surface", -1).id, entries[0].id);
+  const top = entries.at(-1);
+  assert.equal(levels.move(entries, top.id, 1).id, top.id);
+  assert.equal(levels.move(entries, top.id, -1).id, entries.at(-2).id);
+  assert.equal(levels.move(entries, "missing", 1).id, entries[1].id);
   assert.deepEqual(levels.project([], 900, 500), { radius: colony.settings.hexRadius, positions: [] });
 });
 

@@ -5,9 +5,9 @@
   const nursery = typeof module === "object" ? require("./nursery.js") : Nursery;
   const weather = typeof module === "object" ? require("./weather.js") : HiveWeather;
   const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
-  const maxCells = 96;
+  const maxCells = 192;
   const settings = Object.freeze({
-    stepMs: 100, width: 900, height: 500, hexRadius: 32, hiveRadius: 6,
+    stepMs: 100, width: 900, height: 500, hexRadius: 32, hiveRadius: 8,
     flowerCapacity: 18, regenTicks: 50,
     load: 6, gatheringTicks: 10, restTicks: 8, flightSpeed: 105,
     expansionBaseCost: 18, expansionIncrement: 8,
@@ -113,7 +113,12 @@
     const count = state.cells.length;
     if (count < 19) return settings.expansionBaseCost + settings.expansionIncrement * (count - 1);
     const extra = count - 19;
-    return 240 + extra * 14 + Math.floor(extra * extra / 4);
+    const curved = 240 + extra * 14 + Math.floor(extra * extra / 4);
+    // Costs before 96 cells are unchanged. Beyond that, the quadratic outgrows a full
+    // hive, so cap it at the honey those rooms can hold and keep new cells payable.
+    if (count < 96) return curved;
+    const payable = (count - nursery.limit(count)) * storage.cellCapacity;
+    return Math.min(curved, payable);
   }
 
   const buildDelay = (count) => count < 19 ? 120 : 750 + Math.floor((count - 19) / 8) * 100;

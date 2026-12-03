@@ -4,11 +4,20 @@
   const space = typeof module === "object" ? require("./hive-space.js") : HiveGrowth;
   const times = Object.freeze({ egg: 350, larva: 650, capped: 800, lay: 620, move: 60, pause: 30 });
   const lifetime = times.egg + times.larva + times.capped;
-  const maxWorkers = 120;
+  const legacyCells = 96;
+  const legacyWorkers = 120;
   const limit = (count) => Math.min(6, 1 + Math.floor(count / 7));
-  const capacity = (state) => Math.min(maxWorkers, state.cells.length < 19
-    ? Math.max(2, Math.floor(state.cells.length * 1.8 + 2))
-    : 40 + Math.floor((state.cells.length - 19) * 1.25));
+  const scaled = (count) => count < 19
+    ? Math.max(2, Math.floor(count * 1.8 + 2))
+    : 40 + Math.floor((count - 19) * 1.25);
+  // Keep the old 120 ceiling through 96 cells, then continue the same post-19 slope.
+  const maxWorkers = legacyWorkers + scaled(192) - scaled(legacyCells);
+  const capacity = (state) => {
+    const count = state.cells.length;
+    const grown = scaled(count);
+    if (count <= legacyCells) return Math.min(legacyWorkers, grown);
+    return Math.min(maxWorkers, legacyWorkers + grown - scaled(legacyCells));
+  };
   const cost = (state) => 12 + Math.floor(state.bees.length * 1.5);
   const stage = (brood, tick) => {
     const age = tick - brood.bornAt;

@@ -19,6 +19,8 @@
   const renderMeadow = Meadow.create(worldCanvas);
   const renderSlice = HiveSlice.create(worldCanvas, HiveContents.draw);
   const levelSelect = byId("world-level");
+  const layerDown = byId("layer-down");
+  const layerUp = byId("layer-up");
   const levelSummary = byId("layer-summary");
   const cellTools = byId("cell-tools");
   const cellSelect = byId("cell-select");
@@ -115,6 +117,9 @@
   function selectLevel(id) {
     selectedLevel = levels.find((entry) => entry.id === id) ?? WorldLevels.surface;
     levelSelect.value = selectedLevel.id;
+    const levelIndex = levels.findIndex((entry) => entry.id === selectedLevel.id);
+    layerDown.disabled = levelIndex <= 0;
+    layerUp.disabled = levelIndex < 0 || levelIndex >= levels.length - 1;
     const layerView = layerViews[selectedLevel.kind];
     levelSummary.textContent = layerView?.describe(selectedLevel) ?? "此層目前無可用視圖";
     const inHive = selectedLevel.kind === "hive";
@@ -323,6 +328,8 @@
   }
   cellSelect.addEventListener("change", () => setCell(Number(cellSelect.value)));
   levelSelect.addEventListener("change", () => selectLevel(levelSelect.value));
+  layerDown.addEventListener("click", () => selectLevel(WorldLevels.move(levels, selectedLevel.id, -1).id));
+  layerUp.addEventListener("click", () => selectLevel(WorldLevels.move(levels, selectedLevel.id, 1).id));
   byId("find-queen").addEventListener("click", () => {
     selectView("meadow");
     const cell = state.hive3d.cells[state.queen.cell];

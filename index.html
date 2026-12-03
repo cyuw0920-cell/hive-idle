@@ -67,7 +67,11 @@
       <section class="field" id="field-2d" aria-label="世界分層視圖">
         <div class="layer-bar">
           <label for="world-level">世界高度</label>
-          <select id="world-level"><option value="surface">0 地表</option></select>
+          <div class="layer-steps" role="group" aria-label="切換樓層">
+            <button id="layer-down" type="button" title="下一層" aria-label="下一層">▼</button>
+            <select id="world-level"><option value="surface">0 地表</option></select>
+            <button id="layer-up" type="button" title="上一層" aria-label="上一層">▲</button>
+          </div>
           <button id="reset-2d" type="button">回到全景</button>
           <span id="layer-summary" role="status">花田與外勤工蜂</span>
         </div>
