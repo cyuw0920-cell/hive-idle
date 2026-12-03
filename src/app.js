@@ -29,7 +29,10 @@
   const layerViews = {
     surface: { describe: () => "花田與外勤工蜂" },
     hive: { describe: (entry) => "蜂巢剖面 · " + entry.cells.length + " 格",
-      draw: (entry) => renderSlice(entry.cells, state, state.hive3d.cells[selectedCell]) },
+      draw: (entry) => {
+        renderSlice(entry.cells, state, state.hive3d.cells[selectedCell]);
+        HiveInterior.draw(worldContext, state, entry.sourceLayer, state.pendingMs / settings.stepMs);
+      } },
   };
   let levels = [WorldLevels.surface];
   let selectedLevel = WorldLevels.surface;
@@ -168,7 +171,7 @@
       waterOutbound: 0, waterGather: 0, waterInbound: 0 };
     const waterPhase = { outbound: "waterOutbound", gather: "waterGather", inbound: "waterInbound" };
     for (const bee of state.bees) counts[(Colony.isWaterTarget(bee.target) && waterPhase[bee.phase]) || bee.phase]++;
-    const descriptions = { rest: "在巢內休息", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢",
+    const descriptions = { rest: "在巢內", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢",
       shelter: "返巢避雨", waterOutbound: "飛往河岸", waterGather: "在河岸取水", waterInbound: "帶水返巢" };
     ui.activity.textContent = workers === 0 ? "目前沒有工蜂。" : Object.entries(counts).filter(([, count]) => count > 0)
       .map(([phase, count]) => count + " 隻" + descriptions[phase]).join("，") + "。";

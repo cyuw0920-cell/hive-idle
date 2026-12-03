@@ -181,6 +181,74 @@
     return raining;
   }
 
+  // Age shifts preference only. Day 12 is the midpoint; the curve is smooth in both directions.
+  const preferenceByDay = Array.from({ length: 61 }, (_, day) => {
+    const x = (day - 12) / 4.5;
+    return x > 16 ? 1 : x < -16 ? 0 : 1 / (1 + Math.exp(-x));
+  });
+
+  function foragePreference(ageTicks) {
+    const day = ageTicks / ticksPerDay;
+    if (day <= 0) return preferenceByDay[0];
+    if (day >= 60) return preferenceByDay[60];
+    const lo = day | 0;
+    const mix = day - lo;
+    return preferenceByDay[lo] * (1 - mix) + preferenceByDay[lo + 1] * mix;
+  }
+
+  // Flower regrowth, not the worker count, limits nectar. Water keeps its existing crew cap.
+  // Empty stores call more foragers; a full hive calls fewer. Age never vetoes a short crew.
+  function fieldBudget(state, trips, workers, capacity) {
+    if (workers <= 0) return 0;
+    const waterOpen = (state.water <= lowWater(workers) || trips.waterCrew > 0) &&
+        state.water + trips.waterReserved < trips.desiredWater
+      ? trips.maxWaterCrew : 0;
+    const free = capacity > 0 ? Math.min(1, Math.max(0, trips.room) / capacity) : 1;
+    const nectarCrew = Math.max(1, Math.round((3 + workers / 24) * (0.55 + 0.9 * free)));
+    return Math.min(workers, waterOpen + nectarCrew);
+  }
+
+  // Rank is derived from age, so it can be reused for a short, replayable window.
+  const rankCache = new WeakMap();
+
+  function rankedIds(state) {
+    const salt = (state.tick / 48) | 0;
+    const cached = rankCache.get(state);
+    if (cached && cached.salt === salt && cached.count === state.bees.length && cached.nextId === state.nextWorkerId) {
+      return cached.ids;
+    }
+    const scored = state.bees.map((bee) => {
+      const weight = 0.12 + foragePreference(state.tick - bee.bornAt);
+      const roll = Math.max(1e-9, lifeDraw(state.hive3d.seed, bee.id, salt));
+      // Larger keys are chosen first. Older bees carry more weight, but a roll can still seat a younger one.
+      return { id: bee.id, key: Math.pow(roll, 1 / weight) };
+    });
+    scored.sort((a, b) => b.key - a.key || a.id - b.id);
+    const ids = scored.map((bee) => bee.id);
+    rankCache.set(state, { salt, count: state.bees.length, nextId: state.nextWorkerId, ids });
+    return ids;
+  }
+
+  function departingIds(state, trips, workers, capacity) {
+    const budget = fieldBudget(state, trips, workers, capacity);
+    let committed = 0;
+    const resting = new Set();
+    for (const bee of state.bees) {
+      if (bee.phase === "rest") resting.add(bee.id);
+      else if (bee.phase !== "shelter") committed++;
+    }
+    const open = Math.max(0, budget - committed);
+    const allowed = new Set();
+    if (open <= 0 || resting.size === 0) return allowed;
+    if (resting.size <= open) return resting;
+    for (const id of rankedIds(state)) {
+      if (!resting.has(id)) continue;
+      allowed.add(id);
+      if (allowed.size === open) break;
+    }
+    return allowed;
+  }
+
   function planTrips(state, workers, room, raining) {
     const trips = {
       room, claims: flowerSites.map(() => 0), waterCrew: 0, waterReserved: 0,
@@ -256,8 +324,10 @@
     Object.assign(bee, worker());
   }
 
-  function advanceWorkers(state, workers, room, raining) {
+  function advanceWorkers(state, workers, room, raining, capacity) {
     const trips = planTrips(state, workers, room, raining);
+    // Older bees fill the budget first. Younger bees take the seats those bees do not fill.
+    const departing = raining ? null : departingIds(state, trips, workers, capacity);
     // Later workers in this tick see the reservations and deliveries of earlier workers.
     for (const bee of state.bees) {
       if (raining && (bee.phase === "outbound" || bee.phase === "gather")) {
@@ -272,7 +342,7 @@
       bee.elapsed = 0;
       switch (bee.phase) {
         case "rest":
-          if (!raining) dispatchWorker(state, bee, trips, workers);
+          if (departing && departing.has(bee.id)) dispatchWorker(state, bee, trips, workers);
           break;
         case "outbound":
           bee.phase = "gather";
@@ -314,7 +384,7 @@
     consumeWater(state, workers);
     regrowFlowers(state);
     const raining = updateWeather(state);
-    advanceWorkers(state, workers, room, raining);
+    advanceWorkers(state, workers, room, raining, stock.capacity);
     expandHive(state);
     nursery.step(state, newWorker, record, storage);
   }
@@ -359,6 +429,7 @@
     settings, flowerSites, home, maxCells, hiveSite: (index) => sites[index], cellCenter, cellKey, radius, phaseTicks,
     capacity: nursery.capacity, expansionCost, buildDelay, stageTwo, initialState, advance, beePosition,
     shelterTicks, flightProgress, waterSites, isWaterTarget, waterLoad, waterCapacity, lowWater, initialWater,
+    lifeDraw, foragePreference, fieldBudget,
   });
   if (typeof module === "object") module.exports = colony;
   else globalThis.Colony = colony;

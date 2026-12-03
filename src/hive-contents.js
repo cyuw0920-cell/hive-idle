@@ -109,5 +109,5 @@
     ctx.restore();
   }
 
-  globalThis.HiveContents = Object.freeze({ draw });
+  globalThis.HiveContents = Object.freeze({ draw, bee });
 })();
