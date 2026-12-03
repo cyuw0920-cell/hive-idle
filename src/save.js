@@ -4,9 +4,10 @@
   const colony = typeof module === "object" ? require("./colony.js") : globalThis.Colony;
   const space = typeof module === "object" ? require("./hive-space.js") : globalThis.HiveGrowth;
   const nursery = typeof module === "object" ? require("./nursery.js") : Nursery;
+  const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
   const { settings } = colony;
   const key = "hive-idle.save";
-  const saveVersion = 5;
+  const saveVersion = 6;
   const offlineLimitMs = 20 * 60 * 1000;
   const migrations = Object.freeze({
     1(save) {
@@ -25,13 +26,22 @@
     },
     3(save) {
       const state = save.state;
-      if (!validCoreState(state, false)) return null;
+      if (!validCoreState(state, false) || !validOldStock(state)) return null;
       return { ...save, saveVersion: 4, state: { ...state, weatherStart: state.tick } };
     },
     4(save) {
       const state = save.state;
-      if (!validCoreState(state, true, false)) return null;
+      if (!validCoreState(state, true, false) || !validOldStock(state)) return null;
       return { ...save, saveVersion: 5, state: { ...state, water: colony.initialWater(state.bees.length) } };
+    },
+    5(save) {
+      const source = save.state;
+      if (!validCoreState(source, true, true) || !validOldStock(source) || !validNursery(source)) return null;
+      const { nectar, ...state } = source;
+      state.stores = state.cells.map(() => null);
+      state.legacyReserve = nectar;
+      storage.restore(state);
+      return { ...save, saveVersion: 6, state };
     },
   });
   const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
@@ -63,8 +73,7 @@
   }
 
   function validCoreState(state, allowShelter = true, allowWater = false) {
-    return object(state) && integer(state.tick, 0, Number.MAX_SAFE_INTEGER - 100_000) && integer(state.nectar, 0) &&
-      integer(state.delivered, state.nectar) && validCells(state.cells) &&
+    return object(state) && integer(state.tick, 0, Number.MAX_SAFE_INTEGER - 100_000) && integer(state.delivered, 0) && validCells(state.cells) &&
       Array.isArray(state.bees) && state.bees.length >= 1 && state.bees.length <= nursery.maxWorkers &&
       state.bees.every((bee) => validWorker(bee, allowShelter, allowWater)) &&
       integer(state.nextFlower, 0, colony.flowerSites.length - 1) &&
@@ -76,8 +85,10 @@
         typeof event.text === "string" && event.text.length <= 160);
   }
 
+  const validOldStock = (state) => integer(state.nectar, 0, state.delivered);
+
   function validLegacy(state) {
-    if (!validCoreState(state, false) || state.cells.length > 19 || state.bees.length > 2 * state.cells.length) return false;
+    if (!validCoreState(state, false) || !validOldStock(state) || state.cells.length > 19 || state.bees.length > 2 * state.cells.length) return false;
     return state.brood === null || (state.cells.length > 1 && state.bees.length < 2 * state.cells.length &&
       integer(state.brood, 1, 120));
   }
@@ -100,6 +111,29 @@
     return emergence === null || (object(emergence) && validIndex(emergence.cell) && integer(emergence.tick, 0, tick));
   }
 
+  function validStores(state) {
+    if (Object.hasOwn(state, "nectar") || !Array.isArray(state.stores) || state.stores.length !== state.cells.length ||
+        !integer(state.legacyReserve, 0, state.delivered)) return false;
+    const brood = new Set(state.brood.map(({ cell }) => cell));
+    let occupied = 0, stored = 0;
+    for (const [index, room] of state.stores.entries()) {
+      if (room === null) continue;
+      if (!object(room) || brood.has(index) || !integer(room.honey, 0, storage.cellCapacity) ||
+          !Array.isArray(room.fresh) || room.fresh.length > storage.cellCapacity) return false;
+      let total = room.honey, previous = state.tick;
+      for (const batch of room.fresh) {
+        if (!object(batch) || !integer(batch.amount, 1, storage.cellCapacity) ||
+            !integer(batch.readyAt, previous + 1, state.tick + storage.ripenTicks)) return false;
+        previous = batch.readyAt;
+        total += batch.amount;
+      }
+      if (!integer(total, 1, storage.cellCapacity)) return false;
+      stored += total;
+      occupied++;
+    }
+    return occupied <= storage.usableSlots(state) && stored <= state.delivered - state.legacyReserve;
+  }
+
   function read(raw) {
     if (raw === null) return { kind: "empty" };
     try {
@@ -116,7 +150,8 @@
       if (!integer(save.savedAt, 0) || !validCoreState(save.state, true, true) ||
           !integer(save.state.weatherStart, 0, save.state.tick) ||
           !integer(save.state.water, 0, colony.waterCapacity(save.state.bees.length)) ||
-          !space.validLayout(save.state.hive3d, save.state.cells.length) || !validNursery(save.state)) return { kind: "invalid" };
+          !space.validLayout(save.state.hive3d, save.state.cells.length) || !validNursery(save.state) ||
+          !validStores(save.state)) return { kind: "invalid" };
       return { kind: "ready", save, sourceVersion };
     } catch {
       return { kind: "invalid" };

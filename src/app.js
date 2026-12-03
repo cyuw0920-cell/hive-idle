@@ -5,7 +5,7 @@
   const saves = HiveSaves;
   const byId = (id) => document.getElementById(id);
   const ui = {
-    status: byId("save-status"), save: byId("save-now"), nectar: byId("nectar"), bees: byId("bees"),
+    status: byId("save-status"), save: byId("save-now"), nectar: byId("nectar"), stock: byId("storage-summary"), bees: byId("bees"),
     cells: byId("cells"), activity: byId("activity"), brood: byId("brood"),
     queen: byId("queen-status"), weather: byId("weather-status"), water: byId("water-status"), emergence: byId("next-emergence"), log: byId("log"),
     exportSave: byId("export-save"), importFile: byId("import-file"),
@@ -13,15 +13,19 @@
   };
   const worldCanvas = byId("meadow");
   const worldContext = worldCanvas.getContext("2d");
-  const camera = WorldCamera.attach(worldCanvas, byId("reset-2d"));
+  const camera = WorldCamera.attach(worldCanvas, byId("reset-2d"), inspectPoint);
   const renderMeadow = Meadow.create(worldCanvas);
   const renderSlice = HiveSlice.create(worldCanvas, HiveContents.draw);
   const levelSelect = byId("world-level");
   const levelSummary = byId("layer-summary");
+  const cellTools = byId("cell-tools");
+  const cellSelect = byId("cell-select");
+  const cellDetails = byId("cell-details");
+  let selectedCell = -1;
   const layerViews = {
     surface: { describe: () => "花田與外勤工蜂" },
     hive: { describe: (entry) => "蜂巢剖面 · " + entry.cells.length + " 格",
-      draw: (entry) => renderSlice(entry.cells, state) },
+      draw: (entry) => renderSlice(entry.cells, state, state.hive3d.cells[selectedCell]) },
   };
   let levels = [WorldLevels.surface];
   let selectedLevel = WorldLevels.surface;
@@ -82,11 +86,44 @@
     }
   }
 
+  function showCell() {
+    if (selectedCell < 0) return;
+    const room = state.stores[selectedCell];
+    const young = state.brood.find(({ cell }) => cell === selectedCell);
+    const stages = { egg: "卵", larva: "幼蟲", capped: "育幼封蓋" };
+    const details = room
+      ? "新鮮花蜜 " + (HiveStorage.amount(room) - room.honey) + " · 成熟蜂蜜 " + room.honey
+        + " · 已用 " + HiveStorage.amount(room) + "／" + HiveStorage.cellCapacity
+      : young ? stages[Nursery.stage(young, state.tick)] : "空格";
+    if (cellDetails.textContent !== details) cellDetails.textContent = details;
+  }
+
+  function setCell(index) {
+    selectedCell = index;
+    cellSelect.value = index;
+    showCell();
+  }
+
+  function inspectPoint(point) {
+    if (selectedLevel.kind !== "hive") return;
+    const cell = WorldLevels.pick(selectedLevel.cells, point);
+    if (cell) setCell(state.hive3d.cells.indexOf(cell));
+  }
+
   function selectLevel(id) {
     selectedLevel = levels.find((entry) => entry.id === id) ?? WorldLevels.surface;
     levelSelect.value = selectedLevel.id;
     const layerView = layerViews[selectedLevel.kind];
     levelSummary.textContent = layerView?.describe(selectedLevel) ?? "此層目前無可用視圖";
+    const inHive = selectedLevel.kind === "hive";
+    cellTools.hidden = !inHive;
+    if (!inHive) {
+      selectedCell = -1;
+      return;
+    }
+    const indices = selectedLevel.cells.map((cell) => state.hive3d.cells.indexOf(cell));
+    cellSelect.replaceChildren(...indices.map((index) => new Option("第 " + (index + 1) + " 格", index)));
+    setCell(indices.includes(selectedCell) ? selectedCell : indices[0]);
   }
 
   function refreshLevels() {
@@ -101,7 +138,11 @@
 
   function refreshPanel() {
     refreshLevels();
-    ui.nectar.textContent = state.nectar;
+    const stock = HiveStorage.summary(state);
+    ui.nectar.textContent = stock.total + "／" + stock.capacity;
+    ui.stock.textContent = "花蜜 " + stock.fresh + " · 蜂蜜 " + stock.honey
+      + (state.legacyReserve ? " · 舊檔待搬 " + state.legacyReserve.toLocaleString("zh-TW") : "");
+    showCell();
     ui.cells.textContent = state.cells.length;
     ui.bees.textContent = state.bees.length;
     const phase = HiveWeather.phase(HiveWeather.position(state.tick, state.weatherStart));
@@ -207,11 +248,13 @@
         return;
       }
       stagedSave = result.save;
-      const { cells, bees, nectar, water } = stagedSave.state;
+      const { cells, bees, legacyReserve, water } = stagedSave.state;
+      const stock = HiveStorage.summary(stagedSave.state);
       const version = result.sourceVersion === stagedSave.saveVersion
         ? "v" + stagedSave.saveVersion : "v" + result.sourceVersion + " 可升級至 v" + stagedSave.saveVersion;
       ui.importStatus.textContent = "存檔 " + version + " · 蜂巢 " + cells.length +
-        " 格、工蜂 " + bees.length + " 隻、花蜜 " + nectar + " 滴、水 " + water + " 滴。確認後將替換目前進度。";
+        " 格、工蜂 " + bees.length + " 隻、巢房存量 " + stock.total + " 滴、水 " + water + " 滴"
+        + (legacyReserve ? "、舊檔待搬 " + legacyReserve + " 滴" : "") + "。確認後將替換目前進度。";
       ui.applyImport.hidden = false;
     } catch {
       if (selection === importSelection && writable) ui.importStatus.textContent = "無法讀取所選檔案。";
@@ -278,11 +321,13 @@
   for (const [name, button] of Object.entries(viewButtons)) {
     button.addEventListener("click", () => selectView(name));
   }
+  cellSelect.addEventListener("change", () => setCell(Number(cellSelect.value)));
   levelSelect.addEventListener("change", () => selectLevel(levelSelect.value));
   byId("find-queen").addEventListener("click", () => {
     selectView("meadow");
     const cell = state.hive3d.cells[state.queen.cell];
     selectLevel("hive:" + cell.layer);
+    setCell(state.queen.cell);
     const point = Colony.cellCenter(cell);
     camera.focus(point.x, point.y);
   });

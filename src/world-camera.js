@@ -35,9 +35,12 @@
     return { transform, moveAnchor, reset, focus };
   }
 
-  function attach(canvas, resetButton) {
+  function attach(canvas, resetButton, onTap) {
     const camera = create(canvas.width, canvas.height);
     const pointers = new Map();
+    let tap = null;
+    const nearStart = (event) => tap?.id === event.pointerId &&
+      Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= 7;
     const center = { x: canvas.width / 2, y: canvas.height / 2 };
     const position = (event) => {
       const rect = canvas.getBoundingClientRect();
@@ -52,18 +55,32 @@
 
     canvas.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || pointers.size >= 2) return;
+      tap = pointers.size ? null : { id: event.pointerId, x: event.clientX, y: event.clientY };
       canvas.setPointerCapture(event.pointerId);
       pointers.set(event.pointerId, position(event));
     });
     canvas.addEventListener("pointermove", (event) => {
       if (!pointers.has(event.pointerId)) return;
+      if (!nearStart(event)) tap = null;
       const previous = gesture();
       pointers.set(event.pointerId, position(event));
       const next = gesture();
       camera.moveAnchor(previous.center, next.center, next.span / previous.span);
     });
-    for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
-      canvas.addEventListener(name, ({ pointerId }) => pointers.delete(pointerId));
+    canvas.addEventListener("pointerup", (event) => {
+      if (nearStart(event)) {
+        const point = position(event);
+        const { zoom, x, y } = camera.transform();
+        onTap?.({ x: (point.x - x) / zoom, y: (point.y - y) / zoom });
+      }
+      pointers.delete(event.pointerId);
+      tap = null;
+    });
+    for (const name of ["pointercancel", "lostpointercapture"]) {
+      canvas.addEventListener(name, ({ pointerId }) => {
+        pointers.delete(pointerId);
+        if (tap?.id === pointerId) tap = null;
+      });
     }
 
     canvas.addEventListener("wheel", (event) => {

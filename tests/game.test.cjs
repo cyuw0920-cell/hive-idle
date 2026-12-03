@@ -1,3 +1,4 @@
+const stock = require("../src/hive-storage.js");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const colony = require("../src/colony.js");
@@ -22,10 +23,10 @@ test("a worker flies both ways, collects from a flower, deposits, and departs ag
   assert.equal(bee.phase, "inbound");
   assert.equal(state.flowers[target].nectar, 12);
   assert.equal(bee.cargo, 6);
-  assert.equal(state.nectar, 0);
+  assert.equal(stock.summary(state).total, 0);
   colony.advance(state, flight);
   assert.equal(bee.phase, "rest");
-  assert.equal(state.nectar, 6);
+  assert.equal(stock.summary(state).total, 6);
   colony.advance(state, colony.settings.restTicks);
   assert.equal(bee.phase, "outbound");
 });
@@ -45,7 +46,7 @@ test("first expansion, timed brood, connected cell growth and long-run foraging"
   while (state.cells.length === 1 && state.tick < 600) colony.advance(state, 1);
   assert.equal(state.cells.length, 2);
   assert.equal(state.delivered, 18);
-  assert.equal(state.nectar, 0);
+  assert.equal(stock.summary(state).total, 0);
   const expansionSeconds = state.tick / 10;
   while (!state.brood.length && state.tick < 900) colony.advance(state, 1);
   assert.equal(nursery.stage(state.brood[0], state.tick), "egg");
@@ -77,7 +78,7 @@ test("save restores mid-flight progress and replays elapsed time using the same 
   const raw = saves.write(state, 10_000);
   const result = saves.read(raw);
   assert.equal(result.kind, "ready");
-  assert.equal(result.save.saveVersion, 5);
+  assert.equal(result.save.saveVersion, 6);
   assert.equal(result.save.savedAt, 10_000);
   assert.deepEqual(result.save.state, state);
   const offline = saves.catchUp(result.save, 75_000);
@@ -97,7 +98,7 @@ test("offline replay caps elapsed time and tolerates clock rollback", () => {
 test("empty, malformed or future saves never enter the simulation", () => {
   assert.equal(saves.read(null).kind, "empty");
   assert.equal(saves.read("{").kind, "invalid");
-  assert.equal(saves.read('{"saveVersion":6}').kind, "future");
+  assert.equal(saves.read('{"saveVersion":7}').kind, "future");
   const state = colony.initialState();
   state.cells[0].q = 2;
   assert.equal(saves.read(saves.write(state)).kind, "invalid");

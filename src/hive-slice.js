@@ -23,7 +23,7 @@
     let previousCells;
     let projection;
 
-    return (cells, state) => {
+    return (cells, state, selected) => {
       if (cells !== previousCells) {
         projection = WorldLevels.project(cells);
         previousCells = cells;
@@ -35,6 +35,7 @@
         hex(ctx, x, y, radius * .785, "#efb050", "#ffe8a2", radius * .033);
         hex(ctx, x, y + radius * .028, radius * .65, "#d88e37");
         drawContents(ctx, cell, { x, y, radius: radius * .65 }, state);
+        if (cell === selected) hex(ctx, x, y, radius * .955, "#0000", "#294754", radius * .062);
       }
     };
   }

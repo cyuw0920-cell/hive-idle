@@ -25,7 +25,15 @@
     return { radius: settings.hexRadius, positions: cells.map((cell) => ({ cell, ...cellCenter(cell) })) };
   }
 
-  const levels = Object.freeze({ surface, list, project });
+  function pick(cells, point) {
+    const { radius, positions } = project(cells);
+    return positions.find(({ x, y }) => {
+      const dx = Math.abs(point.x - x), dy = Math.abs(point.y - y);
+      return dx <= radius * Math.sqrt(3) / 2 && dy <= radius - dx / Math.sqrt(3);
+    })?.cell;
+  }
+
+  const levels = Object.freeze({ surface, list, project, pick });
   if (typeof module === "object") module.exports = levels;
   else globalThis.WorldLevels = levels;
 })();

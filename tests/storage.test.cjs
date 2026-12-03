@@ -1,0 +1,160 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const colony = require("../src/colony");
+const nursery = require("../src/nursery");
+const saves = require("../src/save");
+const storage = require("../src/hive-storage");
+const space = require("../src/hive-space");
+const weather = require("../src/weather");
+const levels = require("../src/world-levels");
+
+function hive(count) {
+  const state = colony.initialState(425);
+  state.cells = Array.from({ length: count }, (_, i) => ({ ...colony.hiveSite(i) }));
+  state.hive3d = space.layoutForCount(count, 425);
+  state.stores = Array(count).fill(null);
+  return state;
+}
+
+function loadStock(state, amount, mature) {
+  const stored = storage.deposit(state, amount, mature);
+  state.delivered += stored;
+  return stored;
+}
+
+const total = (state) => storage.summary(state).total + state.legacyReserve;
+const incoming = (target, cargo) => ({ phase: "inbound", elapsed: colony.phaseTicks("inbound", target) - 1, target, cargo });
+
+test("per-batch maturation is exact, partially filled rooms are reused and expenses debit real stock", () => {
+  const state = hive(4);
+  assert.equal(loadStock(state, 35), 35);
+  state.tick = 100;
+  assert.equal(loadStock(state, 5), 5);
+  assert.deepEqual(state.stores.map(room => room && storage.amount(room)), [null, 36, 4, null]);
+  state.tick = 299;
+  storage.ripen(state);
+  assert.equal(storage.summary(state).honey, 0);
+  state.tick = 300;
+  storage.ripen(state);
+  assert.equal(storage.summary(state).honey, 35);
+  const before = structuredClone(state);
+  assert.equal(storage.spend(state, 41), false);
+  assert.deepEqual(state, before);
+  assert.equal(storage.spend(state, 36), true);
+  assert.equal(storage.summary(state).honey, 0);
+  assert.equal(storage.summary(state).fresh, 4);
+  assert.equal(state.stores[1], null);
+  state.tick = 400;
+  storage.ripen(state);
+  assert.equal(storage.summary(state).honey, 4);
+});
+
+test("true full and partial arrivals free workers; capacity reopens through existing expansion", () => {
+  const state = hive(1);
+  loadStock(state, 34, true);
+  state.bees = [incoming(0, 6), incoming(1, 6)];
+  state.buildAt = 30;
+  colony.advance(state, 1);
+  assert.equal(storage.summary(state).total, 36);
+  assert.equal(state.delivered, 36);
+  assert.ok(state.bees.every(({ phase, cargo }) => phase === "rest" && cargo === 0));
+  colony.advance(state, 28);
+  assert.ok(state.bees.every(({ phase }) => phase === "rest"));
+  colony.advance(state, 1);
+  assert.equal(state.cells.length, 2);
+  assert.equal(storage.summary(state).total, 18);
+  colony.advance(state, 40);
+  assert.ok(state.bees.some(({ phase }) => phase !== "rest"));
+  for (let count = 1; count < colony.maxCells; count++) {
+    const s = hive(count);
+    assert.ok(storage.summary(s).capacity >= colony.expansionCost(s), "capacity at " + count);
+  }
+});
+
+test("stock shares a reserved set of rooms with brood and queen seeks actual empty adjacent rooms", () => {
+  const state = hive(20);
+  state.brood = [{ cell: 2, bornAt: 0 }];
+  state.queen.cell = 0;
+  const capacity = storage.summary(state).capacity;
+  assert.equal(loadStock(state, capacity + 50, true), capacity);
+  assert.equal(state.stores[2], null);
+  assert.equal(state.stores[0], null);
+  state.queen.cell = 1;
+  state.queen.layAt = 0;
+  const previous = structuredClone(state.brood);
+  colony.advance(state, 1);
+  assert.deepEqual(state.brood, previous);
+  colony.advance(state, 480);
+  assert.ok(state.brood.length > 1);
+  assert.ok(state.brood.every(({ cell }) => state.stores[cell] === null));
+  assert.ok(storage.summary(state).occupied + nursery.limit(state.cells.length) <= state.cells.length);
+  assert.equal(saves.read(saves.write(state)).kind, "ready");
+});
+
+test("oversized v5 savings and ongoing jobs survive migration; reserves drain into actual rooms only", () => {
+  const raw = readFileSync(join(__dirname, "fixtures", "game-012-stock-save-v5.json"), "utf8");
+  const original = JSON.parse(raw);
+  const upgrade = saves.read(raw);
+  assert.equal(upgrade.sourceVersion, 5);
+  assert.equal(upgrade.kind, "ready");
+  const s = upgrade.save.state;
+  const { nectar, ...core } = original.state;
+  const { stores, legacyReserve, ...migrated } = s;
+  assert.deepEqual(migrated, core);
+  assert.equal(total(s), nectar);
+  assert.ok(legacyReserve > storage.summary(s).capacity);
+  assert.ok(s.brood.length > 0 && s.brood.every(({ cell }) => stores[cell] === null));
+  assert.deepEqual(saves.read(raw).save.state, s);
+  assert.deepEqual(saves.read(saves.write(s, 42)).save.state, s);
+  const cash = storage.summary(s).total;
+  assert.equal(storage.spend(s, cash + 1), false);
+  s.buildAt = s.tick + 1;
+  colony.advance(s, 1);
+  assert.equal(s.cells.length, original.state.cells.length + 1);
+  colony.advance(s, 1);
+  assert.ok(s.legacyReserve < legacyReserve);
+  assert.ok(total(s) < nectar);
+});
+
+test("rain deposits only flower cargo in rooms; offline uses the same maturity, storage and costs", () => {
+  const state = hive(2);
+  state.tick = weather.rainAt - 1;
+  state.water = 0;
+  state.queen.layAt = 9000;
+  state.bees = [incoming(0, 6), incoming(colony.flowerSites.length, 4)];
+  state.buildAt = state.tick + 360;
+  const saved = saves.read(saves.write(state, 1000)).save;
+  colony.advance(state, 1);
+  assert.equal(state.water, 4);
+  assert.equal(storage.summary(state).fresh, 6);
+  assert.equal(state.delivered, 6);
+  colony.advance(state, 950);
+  const replay = saves.catchUp(saved, 1000 + 951 * colony.settings.stepMs);
+  assert.equal(replay.ticks, 951);
+  assert.deepEqual(state, saved.state);
+  assert.ok(state.cells.length > 2);
+});
+
+test("v6 rejects overlapping brood, excess and duplicate or expired maturity batches", () => {
+  for (const mutate of [
+    (s) => { s.brood = [{ cell: 1, bornAt: 0 }]; },
+    (s) => { s.stores[1].honey = 37; },
+    (s) => { s.stores[1].fresh.push({ amount: 1, readyAt: storage.ripenTicks }); },
+    (s) => { s.stores[1].fresh[0].readyAt = 0; },
+    (s) => { s.stores.pop(); },
+    (s) => { s.nectar = 8; },
+  ]) {
+    const state = hive(3);
+    loadStock(state, 8);
+    mutate(state);
+    assert.equal(saves.read(saves.write(state)).kind, "invalid");
+  }
+});
+
+test("cell inspection uses the matching pointy hex boundary only", () => {
+  const [{ cell, x, y }] = levels.project(space.layoutForCount(1, 425).cells).positions;
+  assert.equal(levels.pick([cell], { x, y }), cell);
+  assert.equal(levels.pick([cell], { x: x + 26, y: y + 27 }), undefined);
+});

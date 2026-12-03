@@ -30,6 +30,11 @@ button:focus-visible { outline: 3px solid #596d41; outline-offset: 3px; }
   gap: clamp(6px, 2vw, 15px); padding: clamp(9px, 2vw, 16px);
   border: 1px solid #d9d9bd; border-radius: 15px; background: #fffdf1; font-size: .875rem;
 }
+.stat small { display: block; line-height: 1.25; overflow-wrap: anywhere; }
+#cell-tools[hidden] { display: none; }
+#cell-tools:not([hidden]) { border-top: 1px solid #e3dfc8; }
+#nectar { font-size: clamp(1.05rem, 2.8vw, 1.8rem); overflow-wrap: anywhere; }
+#cell-details { overflow-wrap: anywhere; }
 .stat strong { display: block; font-size: clamp(1.35rem, 3vw, 2rem); line-height: 1.15; font-variant-numeric: tabular-nums; }
 .symbol { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 12px; font-size: 1.35rem; flex: none; }
 .nectar .symbol { background: #f9e7ac; color: #825415; }

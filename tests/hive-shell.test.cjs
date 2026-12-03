@@ -1,3 +1,4 @@
+const stock = require("../src/hive-storage.js");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
@@ -55,5 +56,10 @@ test("v3 nursery fields survive migration and deriving both geometry views", () 
   assert.ok(saved.state.brood.length >= 2);
   shell.create(parsed.save.state.hive3d.cells);
   world.create(parsed.save.state.hive3d.cells);
-  assert.deepEqual(parsed.save, { ...saved, saveVersion: 5, state: { ...saved.state, weatherStart: saved.state.tick, water: Colony.initialWater(saved.state.bees.length) } });
+  const { nectar, ...oldState } = saved.state;
+  const { stores, legacyReserve, water, weatherStart, ...restored } = parsed.save.state;
+  assert.deepEqual(restored, oldState);
+  assert.equal(water, Colony.initialWater(saved.state.bees.length));
+  assert.equal(weatherStart, saved.state.tick);
+  assert.equal(stock.summary(parsed.save.state).total + legacyReserve, nectar);
 });

@@ -1,3 +1,4 @@
+const stock = require("../src/hive-storage.js");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
@@ -81,7 +82,7 @@ test("rain recalls outgoing and gathering water carriers, deposits existing carg
     assert.ok(state.bees.every((bee) => ["shelter", "inbound", "rest"].includes(bee.phase)));
   }
   assert.equal(state.water, colony.waterLoad - 1);
-  assert.equal(state.nectar, 0);
+  assert.equal(stock.summary(state).total, 0);
   assert.equal(state.bees.filter((bee) => bee.phase === "rest").length, 4);
   colony.advance(state, 8);
   assert.ok(waterWorkers(state).some((bee) => bee.phase === "outbound"));
@@ -89,14 +90,16 @@ test("rain recalls outgoing and gathering water carriers, deposits existing carg
   assert.deepEqual(beforeOffline.state, state);
 });
 
-test("v4 rain saves retain weather, shelter records and worker cargo while v5 rejects impossible targets or water amounts", () => {
+test("v4 rain saves retain weather, shelter records and worker cargo while the current format rejects impossible targets or water amounts", () => {
   const v4 = readFileSync(join(__dirname, "fixtures", "game-010-rain-save-v4.json"), "utf8");
   const old = JSON.parse(v4);
   const upgraded = saves.read(v4);
   assert.equal(upgraded.sourceVersion, 4);
   assert.equal(upgraded.kind, "ready");
-  assert.deepEqual(upgraded.save, { ...old, saveVersion: 5,
-    state: { ...old.state, water: colony.initialWater(old.state.bees.length) } });
+  assert.equal(old.state.nectar, 0);
+  const { nectar, ...oldState } = old.state;
+  assert.deepEqual(upgraded.save, { ...old, saveVersion: 6,
+    state: { ...oldState, water: colony.initialWater(old.state.bees.length), stores: [null], legacyReserve: 0 } });
   const v5 = upgraded.save.state;
   assert.ok(v5.bees.some((bee) => bee.phase === "shelter"));
   const live = colony.advance(structuredClone(v5), 1400);

@@ -32,15 +32,40 @@
     }
   }
 
+  function drawStock(ctx, room) {
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const angle = i * Math.PI / 3 - Math.PI / 2;
+      ctx.lineTo(.91 * Math.cos(angle), .91 * Math.sin(angle));
+    }
+    ctx.closePath();
+    ctx.clip();
+    ctx.fillStyle = "#86522a";
+    ctx.fillRect(-1, -1, 2, 2);
+    const total = HiveStorage.amount(room);
+    const liquid = .91 - 1.82 * total / HiveStorage.cellCapacity;
+    const mature = .91 - 1.82 * room.honey / HiveStorage.cellCapacity;
+    ctx.fillStyle = "#ffe492";
+    ctx.fillRect(-1, liquid, 2, mature - liquid);
+    ctx.fillStyle = "#d88a23";
+    ctx.fillRect(-1, mature, 2, .91 - mature);
+    ctx.fillStyle = "#fff4c0";
+    ctx.fillRect(-1, liquid, 2, .047);
+    ctx.restore();
+  }
+
   function draw(ctx, cell, geometry, state) {
     const index = state.hive3d.cells.indexOf(cell);
     const young = state.brood.find((brood) => brood.cell === index);
     const queen = index === state.queen.cell;
     const birth = state.emergence?.cell === index && state.tick - state.emergence.tick < 45;
-    if (!young && !queen && !birth) return;
+    const room = state.stores[index];
+    if (!young && !queen && !birth && !room) return;
     ctx.save();
     ctx.translate(geometry.x, geometry.y);
     ctx.scale(geometry.radius, geometry.radius);
+    if (room) drawStock(ctx, room);
     if (young) {
       const stage = Nursery.stage(young, state.tick);
       if (stage === "egg") {
@@ -72,7 +97,7 @@
       ctx.restore();
     }
     if (queen) {
-      if (young || birth) {
+      if (young || birth || room) {
         ctx.translate(.46, .43);
         ctx.scale(.78, .78);
       }

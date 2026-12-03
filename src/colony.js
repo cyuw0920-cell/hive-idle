@@ -4,6 +4,7 @@
   const space = typeof module === "object" ? require("./hive-space.js") : globalThis.HiveGrowth;
   const nursery = typeof module === "object" ? require("./nursery.js") : Nursery;
   const weather = typeof module === "object" ? require("./weather.js") : HiveWeather;
+  const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
   const maxCells = 96;
   const settings = Object.freeze({
     stepMs: 100, width: 900, height: 500, hexRadius: 32, hiveRadius: 6,
@@ -67,7 +68,7 @@
 
   function initialState(seed) {
     return {
-      tick: 0, nectar: 0, delivered: 0, water: initialWater(1), cells: [{ ...sites[0] }],
+      tick: 0, delivered: 0, stores: [null], legacyReserve: 0, water: initialWater(1), cells: [{ ...sites[0] }],
       hive3d: space.layoutForCount(1, seed),
       bees: [worker()], flowers: flowerSites.map(() => ({ nectar: settings.flowerCapacity, regen: 0 })),
       ...stageTwo(0, 1), nextFlower: 0, weatherStart: 0,
@@ -96,6 +97,10 @@
 
   function step(state) {
     state.tick++;
+    storage.ripen(state);
+    storage.restore(state);
+    const stock = storage.summary(state);
+    let room = stock.capacity - stock.total;
     const workers = state.bees.length;
     if (state.tick % waterUseTicks === 0) state.water = Math.max(0, state.water - Math.ceil(workers / 8));
     for (const flower of state.flowers) {
@@ -112,7 +117,7 @@
     if (age === weather.rainAt) record(state, "開始下雨，外勤工蜂返回巢口避雨。");
     if (age === weather.clearAt) record(state, "雨停了，工蜂恢復外勤。");
     const claims = flowerSites.map(() => 0);
-    let waterCrew = 0, reserved = 0;
+    let waterCrew = 0, reserved = 0, nectarReserved = 0;
     let nextWater = state.tick % waterSites.length;
     if (!raining) {
       for (const bee of state.bees) {
@@ -120,7 +125,11 @@
         if (isWaterTarget(bee.target)) {
           waterCrew++;
           reserved += bee.phase === "inbound" ? bee.cargo : waterLoad;
-        } else if (bee.phase !== "inbound") claims[bee.target]++;
+        } else if (bee.phase === "inbound") nectarReserved += bee.cargo;
+        else {
+          claims[bee.target]++;
+          nectarReserved += settings.load;
+        }
       }
     }
     const desiredWater = initialWater(workers);
@@ -147,9 +156,11 @@
             waterCrew++;
             reserved += waterLoad;
           } else {
+            if (room <= nectarReserved) break;
             const target = chooseFlower(state, claims);
             if (target === null) break;
             claims[target]++;
+            nectarReserved += settings.load;
             state.nextFlower = (target + 1) % flowerSites.length;
             bee.target = target;
           }
@@ -166,6 +177,7 @@
             claims[bee.target]--;
             bee.cargo = Math.min(settings.load, flower.nectar);
             flower.nectar -= bee.cargo;
+            nectarReserved -= settings.load - bee.cargo;
           }
           bee.phase = "inbound";
           break;
@@ -184,9 +196,12 @@
             state.water += stored;
             if (stored > 0) record(state, "工蜂帶回 " + stored + " 滴水。");
           } else {
-            state.nectar += bee.cargo;
-            state.delivered += bee.cargo;
-            if (bee.cargo > 0) record(state, "工蜂帶回 " + bee.cargo + " 滴花蜜。");
+            const stored = storage.deposit(state, bee.cargo);
+            nectarReserved -= bee.cargo;
+            room -= stored;
+            state.delivered = Math.min(Number.MAX_SAFE_INTEGER, state.delivered + stored);
+            if (stored) record(state, "工蜂存入 " + stored + " 滴花蜜。");
+            if (stored < bee.cargo) record(state, "巢房已滿，" + (bee.cargo - stored) + " 滴花蜜未能入庫。");
           }
           Object.assign(bee, worker());
           break;
@@ -194,15 +209,15 @@
     }
 
     const cost = expansionCost(state);
-    if (state.cells.length < maxCells && state.tick >= state.buildAt && state.nectar >= cost) {
+    if (state.cells.length < maxCells && state.tick >= state.buildAt && storage.spend(state, cost)) {
       const nextCell = sites[state.cells.length];
       space.appendCell(state.hive3d);
-      state.nectar -= cost;
+      state.stores.push(null);
       state.cells.push({ ...nextCell });
       state.buildAt = state.tick + buildDelay(state.cells.length);
       record(state, "蜂群用 " + cost + " 滴花蜜擴建了第 " + state.cells.length + " 格蜂巢。");
     }
-    nursery.step(state, worker, record);
+    nursery.step(state, worker, record, storage);
   }
 
   function advance(state, ticks) {

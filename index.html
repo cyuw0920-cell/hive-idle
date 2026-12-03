@@ -9,6 +9,7 @@
   <script defer src="src/hive-space.js"></script>
   <script defer src="src/nursery.js"></script>
   <script defer src="src/weather.js"></script>
+  <script defer src="src/hive-storage.js"></script>
   <script defer src="src/colony.js"></script>
   <script defer src="src/save.js"></script>
   <script defer src="src/meadow.js"></script>
@@ -56,7 +57,7 @@
       </div>
     </div>
     <section class="stats" aria-label="蜂群狀態">
-      <div class="stat nectar"><span class="symbol" aria-hidden="true">●</span><div>花蜜<strong id="nectar">0</strong></div></div>
+      <div class="stat nectar"><span class="symbol" aria-hidden="true">●</span><div>巢房存量<strong id="nectar">0</strong><small id="storage-summary">容量 36 滴</small></div></div>
       <div class="stat bees"><span class="symbol" aria-hidden="true">✿</span><div>工蜂<strong id="bees">1</strong></div></div>
       <div class="stat cells"><span class="symbol" aria-hidden="true">⬡</span><div>蜂巢格<strong id="cells">1</strong></div></div>
     </section>
@@ -69,6 +70,11 @@
           <span id="layer-summary" role="status">花田與外勤工蜂</span>
         </div>
         <canvas id="meadow" width="900" height="500" tabindex="0" aria-label="2D 世界切片" aria-describedby="layer-summary world-help">2D 世界需要支援 Canvas 的瀏覽器。</canvas>
+        <div id="cell-tools" class="layer-bar" hidden>
+          <label for="cell-select">查看巢房</label>
+          <select id="cell-select"></select>
+          <span id="cell-details"></span>
+        </div>
         <p class="meadow-caption" id="world-help">拖曳平移，滾輪或雙指縮放。花旁亮點顯示餘蜜，上緣標記通往樹上蜂巢。</p>
       </section>
       <figure class="field hive-field" id="field-3d" hidden>

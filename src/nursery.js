@@ -22,7 +22,7 @@
     };
   }
 
-  function step(state, makeWorker, record) {
+  function step(state, makeWorker, record, stock) {
     const { tick, queen, brood } = state;
     // Preserve the newest emergence briefly so both presenters can show the same event.
     while (brood.length && tick - brood[0].bornAt >= lifetime) {
@@ -33,13 +33,13 @@
     }
     if (tick < queen.stayUntil) return;
 
-    const hasBrood = (index) => brood.some((young) => young.cell === index);
+    const available = (index) => !state.stores[index] && !brood.some((young) => young.cell === index);
     const price = cost(state);
     const canLay = tick >= queen.layAt && state.cells.length > 1 && brood.length < limit(state.cells.length)
-      && state.bees.length + brood.length < capacity(state) && (queen.credit || state.nectar >= price);
-    if (canLay && !hasBrood(queen.cell)) {
+      && state.bees.length + brood.length < capacity(state) && (queen.credit || stock.summary(state).total >= price);
+    if (canLay && available(queen.cell)) {
       if (queen.credit) queen.credit = false;
-      else state.nectar -= price;
+      else stock.spend(state, price);
       brood.push({ cell: queen.cell, bornAt: tick });
       queen.layAt = tick + times.lay;
       queen.stayUntil = tick + times.pause;
@@ -56,12 +56,29 @@
     cells.forEach((cell, index) => {
       if (neighborKeys.has(space.key(cell))) neighbors.push(index);
     });
-    const vacant = canLay ? neighbors.filter((index) => !hasBrood(index)) : [];
+    const vacant = canLay ? neighbors.filter(available) : [];
     const choices = vacant.length ? vacant : neighbors;
     if (choices.length) {
       const offset = Math.floor(tick / times.move) + (state.hive3d.seed % 97) + queen.cell;
-      queen.cell = choices[offset % choices.length];
+      const ordered = [...choices.slice(offset % choices.length), ...choices.slice(0, offset % choices.length)];
+      queen.cell = canLay && !vacant.length ? nextVacant(cells, queen.cell, ordered, available) ?? ordered[0] : ordered[0];
     }
+  }
+
+  function nextVacant(cells, current, neighbors, available) {
+    const indexes = new Map(cells.map((cell, i) => [space.key(cell), i]));
+    const visited = new Set([current, ...neighbors]);
+    const queue = neighbors.map((index) => ({ index, first: index }));
+    for (const { index, first } of queue) {
+      if (available(index)) return first;
+      for (const key of space.adjacent(cells[index]).map(space.key)) {
+        const adjacent = indexes.get(key);
+        if (adjacent === undefined || visited.has(adjacent)) continue;
+        visited.add(adjacent);
+        queue.push({ index: adjacent, first });
+      }
+    }
+    return null;
   }
 
   const nursery = Object.freeze({ initial, step, stage, times, lifetime, capacity, cost, limit, maxWorkers });
