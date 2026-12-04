@@ -344,12 +344,13 @@
       worldContext.setTransform(zoom, 0, 0, zoom, x, y);
       const surface = selectedLevel.kind === "surface";
       renderMeadow(state, fraction, now, surface);
+      layerViews[selectedLevel.kind]?.draw?.(selectedLevel);
       if (surface) {
         const { cover, rainfall } = HiveWeather.sample(state.tick, state.weatherStart, fraction);
+        worldContext.setTransform(1, 0, 0, 1, 0, 0);
         worldContext.fillStyle = "rgba(42, 65, 92, " + (cover * .19 + rainfall * .08) + ")";
         worldContext.fillRect(0, 0, worldCanvas.width, worldCanvas.height);
       }
-      layerViews[selectedLevel.kind]?.draw?.(selectedLevel);
     }
     requestAnimationFrame(frame);
   }
