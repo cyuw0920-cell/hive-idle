@@ -2,9 +2,10 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f2df">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#cfdca5">
   <title>蜂巢放置</title>
+  <link rel="icon" href="assets/ui/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script defer src="src/hive-space.js"></script>
   <script defer src="src/nursery.js"></script>
@@ -26,122 +27,122 @@
   <script defer src="src/hive-scenery.js"></script>
   <script defer src="src/hive-landscape.js"></script>
   <script defer src="src/hive-view.js"></script>
+  <script defer src="src/hud-summary.js"></script>
   <script defer src="src/app.js"></script>
 </head>
 <body>
-  <div class="hud-container">
-    <!-- Top HUD Bar -->
-    <header class="top hud-panel">
-      <div class="brand">
-        <span class="emblem" aria-hidden="true">⬡</span>
-        <h1>蜂巢放置</h1>
+  <main class="game" id="game">
+    <!-- World: fills the whole viewport behind the HUD. -->
+    <div class="world">
+      <section class="field" id="field-2d" aria-label="世界分層視圖" hidden>
+        <canvas id="meadow" width="900" height="500" tabindex="0" aria-label="2D 世界切片" aria-describedby="layer-summary world-help">2D 世界需要支援 Canvas 的瀏覽器。</canvas>
+        <p class="sr-only" id="world-help">拖曳平移，滾輪或雙指縮放，方向鍵平移，加減鍵縮放，Home 回到全景。花旁亮點顯示餘蜜，上緣標記通往樹上蜂巢。</p>
+        <p class="sr-only" id="layer-summary" role="status">花田與外勤工蜂</p>
+      </section>
+      <section class="field hive-field" id="field-3d" aria-label="3D 世界">
+        <canvas id="hive-view" tabindex="0" aria-label="立體蜂巢。方向鍵旋轉，加減鍵縮放，Home 置中。" aria-describedby="hive-help"></canvas>
+        <p class="sr-only" id="hive-help">拖曳旋轉，滾輪或雙指縮放。花旁亮點表示花蜜餘量。</p>
+        <p id="hive-growth" role="status"></p>
+      </section>
+    </div>
+
+    <!-- 2D / 3D / centre -->
+    <nav class="view-dock" role="group" aria-label="觀察視角">
+      <button id="view-2d" class="icon-btn icon-view-2d" type="button" aria-pressed="false" aria-label="2D 分層" title="2D 分層"></button>
+      <button id="view-3d" class="icon-btn icon-view-3d" type="button" aria-pressed="true" aria-label="3D 世界" title="3D 世界"></button>
+      <button id="center-view" class="icon-btn icon-center" type="button" aria-label="置中／回到預設視角" title="置中／回到預設視角"></button>
+    </nav>
+
+    <!-- Top bar -->
+    <header class="hud-bar topbar" id="topbar">
+      <div class="bar-extra bar-activity" id="activity-home"></div>
+      <span id="game-time" class="bar-time">第 1 日 00:00</span>
+      <span id="weather-status" class="bar-extra bar-weather" role="status">天氣：晴天</span>
+      <div class="speed-group" role="group" aria-label="時間倍率">
+        <button class="icon-btn icon-pause" type="button" disabled aria-label="暫停（尚未開放）" title="暫停（尚未開放）"></button>
+        <button class="icon-btn icon-speed-1 speed" type="button" data-speed="1" aria-pressed="true" aria-label="1× 速度" title="1×"></button>
+        <button class="icon-btn icon-speed-2 speed" type="button" data-speed="2" aria-pressed="false" aria-label="2× 速度" title="2×"></button>
+        <button class="icon-btn icon-speed-4 speed" type="button" data-speed="4" aria-pressed="false" aria-label="4× 速度" title="4×"></button>
       </div>
-      <div class="hud-core-stats" aria-label="核心數據摘要">
-        <div class="stat-badge nectar" title="巢房存量">
-          <span class="symbol" aria-hidden="true">●</span>
-          <div><strong id="nectar">0</strong><small id="storage-summary">容量 36 滴</small></div>
-        </div>
-        <div class="stat-badge bees" title="工蜂數">
-          <span class="symbol" aria-hidden="true">✿</span>
-          <div><strong id="bees">1</strong><small>工蜂</small></div>
-        </div>
-        <div class="stat-badge cells" title="蜂巢格數">
-          <span class="symbol" aria-hidden="true">⬡</span>
-          <div><strong id="cells">1</strong><small>巢格</small></div>
-        </div>
-      </div>
-      <div class="game-actions">
-        <div class="view-controls" role="group" aria-label="觀察視角">
-          <button id="view-2d" type="button" aria-pressed="true">2D 分層</button>
-          <button id="view-3d" type="button" aria-pressed="false">3D 世界</button>
-        </div>
-        <div class="environment">
-          <span id="game-time">第 1 日 00:00</span>
-          <label>倍率 <select id="time-speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
-          <span id="weather-status" role="status">天氣：晴天</span>
-          <span id="water-status">水量 8／12 · 充足</span>
-        </div>
-        <div class="save-tools">
-          <span id="save-status" role="status">讀取存檔中</span>
-          <button id="save-now" type="button">立即存檔</button>
-          <details class="backup-tools" id="backup-tools">
-            <summary>存檔備份</summary>
-            <div class="backup-panel">
-              <button id="export-save" type="button">匯出目前進度</button>
-              <label for="import-file">選擇要匯入的 JSON 存檔</label>
-              <input id="import-file" type="file" accept=".json,application/json">
-              <p id="import-status" role="status"></p>
-              <button id="apply-import" type="button" hidden>以此存檔替換目前進度</button>
-            </div>
-          </details>
+      <div class="bar-extra bar-system" id="system-home">
+        <div class="system" id="system">
+          <button id="system-toggle" class="icon-btn icon-gear system-toggle" type="button" aria-expanded="false" aria-controls="system-menu" aria-label="系統：存檔、匯入、匯出" title="系統"></button>
+          <div class="system-menu" id="system-menu" role="group" aria-label="存檔與備份">
+            <button id="save-now" class="icon-btn icon-save" type="button" aria-label="立即存檔" title="立即存檔"></button>
+            <button id="import-open" class="icon-btn icon-import" type="button" aria-expanded="false" aria-controls="import-panel" aria-label="匯入存檔" title="匯入存檔"></button>
+            <button id="export-save" class="icon-btn icon-export" type="button" aria-label="匯出目前進度" title="匯出目前進度"></button>
+          </div>
         </div>
       </div>
+      <span id="save-status" class="save-status" role="status">讀取存檔中</span>
+      <button id="topbar-toggle" class="icon-btn icon-chevron-up bar-toggle" type="button" aria-expanded="true" aria-controls="topbar" aria-label="收合頂欄" title="收合頂欄"></button>
     </header>
 
-    <!-- Main Observation & Floating HUD Panels -->
-    <div class="observation">
-      <!-- Left Panel / Floor & Cell Navigation -->
-      <aside class="hud-panel hud-left" aria-label="樓層導航與檢視">
-        <details class="hud-fold" open>
-          <summary><h2>樓層導航</h2></summary>
-          <div class="layer-bar">
-            <label for="world-level">世界高度</label>
-            <div class="layer-steps" role="group" aria-label="切換樓層">
-              <button id="layer-down" type="button" title="下一層" aria-label="下一層">▼</button>
-              <select id="world-level"><option value="surface">0 地表</option></select>
-              <button id="layer-up" type="button" title="上一層" aria-label="上一層">▲</button>
-            </div>
-            <button id="reset-2d" type="button">回到全景</button>
-            <span id="layer-summary" role="status">花田與外勤工蜂</span>
-          </div>
-          <div id="cell-tools" class="layer-bar" hidden>
-            <label for="cell-select">查看巢房</label>
-            <select id="cell-select"></select>
-            <span id="cell-details"></span>
-          </div>
-        </details>
-      </aside>
-
-      <!-- Center World Views -->
-      <div class="world-viewport-container">
-        <section class="field" id="field-2d" aria-label="世界分層視圖">
-          <canvas id="meadow" width="900" height="500" tabindex="0" aria-label="2D 世界切片" aria-describedby="layer-summary world-help">2D 世界需要支援 Canvas 的瀏覽器。</canvas>
-          <p class="meadow-caption" id="world-help">拖曳平移，滾輪或雙指縮放。花旁亮點顯示餘蜜，上緣標記通往樹上蜂巢。</p>
-        </section>
-        <figure class="field hive-field" id="field-3d" hidden>
-          <div class="hive-viewport">
-            <canvas id="hive-view" tabindex="0" aria-label="立體蜂巢。方向鍵旋轉，加減鍵縮放，Home 置中。" aria-describedby="hive-help"></canvas>
-            <p id="hive-growth" role="status"></p>
-          </div>
-          <figcaption>
-            <span id="hive-help">拖曳旋轉，滾輪或雙指縮放。花旁亮點表示花蜜餘量。</span>
-            <div class="view-controls" role="group" aria-label="3D 取景">
-              <button id="fit-view" type="button" aria-pressed="true">置中全景</button>
-              <button id="close-view" type="button" aria-pressed="false">蜂巢近觀</button>
-            </div>
-          </figcaption>
-        </figure>
+    <!-- Import: choose file → preview → confirm → write. -->
+    <section class="hud-panel import-panel" id="import-panel" aria-label="匯入存檔" hidden>
+      <label for="import-file">選擇要匯入的 JSON 存檔</label>
+      <input id="import-file" type="file" accept=".json,application/json">
+      <p id="import-status" role="status"></p>
+      <div class="import-actions">
+        <button id="apply-import" type="button" hidden>以此存檔替換目前進度</button>
+        <button id="import-close" type="button">關閉</button>
       </div>
+    </section>
 
-      <!-- Right Panel / Bee Dynamics & Log -->
-      <aside class="hud-panel hud-right" aria-label="蜂群動態與日誌">
-        <details class="hud-fold" open>
-          <summary><h2>蜂群動態</h2></summary>
-          <p id="activity">工蜂正在巢內準備。</p>
-          <div class="nursery">
-            <h3>育蜂室</h3>
-            <p id="queen-status">女王在巢內巡移</p>
-            <p id="brood">卵 0 · 幼蟲 0 · 封蓋 0</p>
-            <p id="next-emergence"></p>
-            <button id="find-queen" type="button">尋找女王</button>
-          </div>
-          <h3>觀察日誌</h3>
-          <div class="log-container">
-            <ol id="log"></ol>
-          </div>
-        </details>
-      </aside>
+    <!-- Left: hive info, cell info, floor navigator -->
+    <aside class="hud-panel side side-left" id="left-panel" aria-label="樓層導航與巢房資訊">
+      <button id="left-toggle" class="icon-btn icon-chevron-left side-toggle" type="button" aria-expanded="true" aria-controls="left-panel" aria-label="收合樓層導航" title="收合樓層導航"></button>
+      <div class="side-body">
+        <div id="hive-info-home"></div>
+        <div id="cell-info-home"></div>
+        <ol class="floor-list" id="floor-list" aria-label="樓層"></ol>
+      </div>
+    </aside>
+    <button id="left-reopen" class="icon-btn icon-floors reopen reopen-left" type="button" aria-controls="left-panel" aria-label="展開樓層導航" title="展開樓層導航" hidden></button>
+
+    <!-- Right: observation log -->
+    <aside class="side side-right" id="right-panel" aria-label="觀察日誌">
+      <button id="right-toggle" class="icon-btn icon-chevron-right side-toggle" type="button" aria-expanded="true" aria-controls="right-panel" aria-label="收合觀察日誌" title="收合觀察日誌"></button>
+      <h2 class="sr-only">觀察日誌</h2>
+      <ol id="log" class="log"></ol>
+    </aside>
+    <button id="right-reopen" class="icon-btn icon-log reopen reopen-right" type="button" aria-controls="right-panel" aria-label="展開觀察日誌" title="展開觀察日誌" hidden></button>
+
+    <!-- Narrow screens: three information tabs (always shown there). -->
+    <section class="hud-panel info-tabs" id="info-tabs" aria-label="資訊">
+      <div class="tab-head">
+        <div class="tab-list" role="tablist" aria-label="資訊分頁">
+          <button id="tab-hive" role="tab" type="button" aria-selected="false" aria-controls="pane-hive" tabindex="-1">蜂巢資訊</button>
+          <button id="tab-cell" role="tab" type="button" aria-selected="false" aria-controls="pane-cell" tabindex="-1">巢房資訊</button>
+          <button id="tab-activity" role="tab" type="button" aria-selected="true" aria-controls="pane-activity">蜂群動態</button>
+        </div>
+        <div id="system-tabs-home"></div>
+      </div>
+      <div class="tab-pane" id="pane-hive" role="tabpanel" aria-labelledby="tab-hive" hidden></div>
+      <div class="tab-pane" id="pane-cell" role="tabpanel" aria-labelledby="tab-cell" hidden></div>
+      <div class="tab-pane" id="pane-activity" role="tabpanel" aria-labelledby="tab-activity"></div>
+    </section>
+
+    <!-- Shared components. app.js places each one in the desktop or narrow-screen slot. -->
+    <div class="component-store" hidden>
+      <section class="hive-info" id="hive-info" aria-label="蜂巢資訊">
+        <p class="hive-line">
+          <span>巢房 <strong id="nectar">0</strong></span>
+          <span>工蜂 <strong id="bees">1</strong></span>
+          <span>巢格 <strong id="cells">1</strong></span>
+        </p>
+        <p class="hive-detail" id="storage-summary">容量 36 滴</p>
+      </section>
+      <section class="cell-info" id="cell-info" aria-label="巢房資訊">
+        <div class="cell-pick">
+          <label for="cell-select">查看巢房</label>
+          <select id="cell-select" disabled></select>
+        </div>
+        <p class="cell-title" id="cell-title"></p>
+        <p class="cell-details" id="cell-details"></p>
+      </section>
+      <ul class="activity" id="activity" aria-label="蜂群動態"></ul>
     </div>
-  </div>
+  </main>
 </body>
 </html>

@@ -3,14 +3,16 @@
 
   const { flowerCapacity } = Colony.settings;
 
-  function create(canvas, message, fitButton, closeButton) {
+  // GAME-030: the close-up framing was removed from the UI; the scene always uses the overview.
+  // onAvailability(false) lets the HUD disable its centre control while WebGL is unavailable.
+  function create(canvas, message, onAvailability = () => {}) {
     let renderer;
     let layout;
     let scene;
     let nectarSignature;
     let shownCount = 0;
     let startedAt = -Infinity;
-    let overview = true;
+    const overview = true;
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const duration = reducedMotion ? 0 : 850;
     const butterflies = HiveScenery.butterflies();
@@ -18,25 +20,17 @@
       minPitch: -.48, initial: { yaw: -.71, pitch: .61, zoom: 1 },
     });
 
-    function frameScene(wide) {
-      overview = wide;
-      fitButton.setAttribute("aria-pressed", wide);
-      closeButton.setAttribute("aria-pressed", !wide);
-      orbit.reset();
-    }
-    fitButton.addEventListener("click", () => frameScene(true));
-    closeButton.addEventListener("click", () => frameScene(false));
 
     function connect() {
       try {
         renderer = HiveRenderer.create(canvas);
         layout = undefined;
         message.textContent = "";
-        fitButton.disabled = closeButton.disabled = false;
+        onAvailability(true);
       } catch {
         renderer = null;
         message.textContent = "無法啟動 WebGL，請切回 2D 繼續觀察。";
-        fitButton.disabled = closeButton.disabled = true;
+        onAvailability(false);
       }
     }
 
@@ -44,7 +38,7 @@
       event.preventDefault();
       renderer = null;
       message.textContent = "3D 畫面暫時中斷，可切回 2D 繼續觀察。";
-      fitButton.disabled = closeButton.disabled = true;
+      onAvailability(false);
     });
     canvas.addEventListener("webglcontextrestored", connect);
     connect();
@@ -87,7 +81,7 @@
       if (message.textContent !== note) message.textContent = note;
     }
 
-    return { draw, hide() { layout = undefined; } };
+    return { draw, hide() { layout = undefined; }, reset: orbit.reset, available: () => Boolean(renderer) };
   }
 
   globalThis.HiveView = Object.freeze({ create });

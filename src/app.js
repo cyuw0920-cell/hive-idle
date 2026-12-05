@@ -6,25 +6,26 @@
   const byId = (id) => document.getElementById(id);
   const ui = {
     status: byId("save-status"), save: byId("save-now"), nectar: byId("nectar"), stock: byId("storage-summary"), bees: byId("bees"),
-    cells: byId("cells"), activity: byId("activity"), brood: byId("brood"),
-    queen: byId("queen-status"), weather: byId("weather-status"), water: byId("water-status"), emergence: byId("next-emergence"), log: byId("log"),
+    cells: byId("cells"), activity: byId("activity"), weather: byId("weather-status"), log: byId("log"),
     exportSave: byId("export-save"), importFile: byId("import-file"),
     importStatus: byId("import-status"), applyImport: byId("apply-import"),
   };
+  const game = byId("game");
   const gameTime = byId("game-time");
-  const timeSpeed = byId("time-speed");
+  const speedButtons = [...document.querySelectorAll(".speed[data-speed]")];
   const worldCanvas = byId("meadow");
   const worldContext = worldCanvas.getContext("2d");
-  const camera = WorldCamera.attach(worldCanvas, byId("reset-2d"), inspectPoint);
+  const worldSize = { width: settings.width, height: settings.height };
+  let viewportMap = { scale: 1, x: 0, y: 0 };
+  const camera = WorldCamera.attach(worldCanvas, inspectPoint, () => viewportMap, worldSize);
   const renderMeadow = Meadow.create(worldCanvas);
   const renderSlice = HiveSlice.create(worldCanvas, HiveContents.draw);
-  const levelSelect = byId("world-level");
-  const layerDown = byId("layer-down");
-  const layerUp = byId("layer-up");
   const levelSummary = byId("layer-summary");
-  const cellTools = byId("cell-tools");
+  const floorList = byId("floor-list");
   const cellSelect = byId("cell-select");
+  const cellTitle = byId("cell-title");
   const cellDetails = byId("cell-details");
+  const centerButton = byId("center-view");
   let selectedCell = -1;
   const layerViews = {
     surface: { describe: () => "花田與外勤工蜂" },
@@ -40,14 +41,17 @@
   let levelCount = -1;
   const viewButtons = { meadow: byId("view-2d"), hive: byId("view-3d") };
   const viewFields = { meadow: byId("field-2d"), hive: byId("field-3d") };
-  let view = "meadow";
+  let view = null;
   let hiveView;
+  let hiveAvailable = true;
   const clock = new Intl.DateTimeFormat("zh-TW", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   let savedRaw = null;
   let writable = true;
   let state = initialState(crypto.getRandomValues(new Uint32Array(1))[0]);
   let offlineNote = "";
   let lastEvent;
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const glideMs = reducedMotion ? 0 : 400;
 
   function lockSave(message) {
     writable = false;
@@ -55,6 +59,8 @@
     ui.importFile.disabled = true;
     ui.applyImport.hidden = true;
     ui.status.textContent = message;
+    // Warnings stay visible in every HUD state (GAME-030 R2.5).
+    ui.status.dataset.warn = "true";
   }
 
   try {
@@ -93,17 +99,28 @@
     }
   }
 
+  // ---- Cell details (all existing fields; capped cells also show their own emergence) ----
+
   function showCell() {
-    if (selectedCell < 0) return;
+    if (selectedCell < 0) {
+      const hint = selectedLevel.kind === "hive" ? "點選巢房查看資訊" : "切換到蜂巢樓層並點選巢房即可查看";
+      if (cellTitle.textContent !== hint) cellTitle.textContent = hint;
+      if (cellDetails.textContent) cellDetails.textContent = "";
+      return;
+    }
     const room = state.stores[selectedCell];
     const young = state.brood.find(({ cell }) => cell === selectedCell);
     const stages = { egg: "卵", larva: "幼蟲", capped: "育幼封蓋" };
     const fanners = state.bees.filter((bee) => bee.phase === "fan" && bee.cell === selectedCell);
     const porters = state.bees.filter((bee) => bee.phase === "haul" && (bee.cell === selectedCell || bee.haul.target === selectedCell || bee.haul.source === selectedCell));
+    const stage = young && Nursery.stage(young, state.tick);
     const youngText = young
-      ? stages[Nursery.stage(young, state.tick)]
-        + (Nursery.stage(young, state.tick) === "larva"
+      ? stages[stage]
+        + (stage === "larva"
           ? " · 餵食 " + (young.feeds || 0) + "／" + Nursery.feedCount + (Nursery.feedingDue(young, state.tick) ? " · 等待餵食 " + (young.meal || 0) + "／" + Nursery.feedAmount + " 滴" : "")
+          : "")
+        + (stage === "capped"
+          ? " · 羽化約 " + Math.ceil((Nursery.lifetime - Nursery.ageOf(young, state.tick)) * settings.stepMs / (1000 * state.speed)) + " 秒"
           : "")
       : "";
     const queenText = state.queen.cell === selectedCell && state.queen.wait
@@ -115,7 +132,11 @@
         + (fanners.length ? " · 搧蜜工蜂 " + fanners.map((bee) => bee.id).join("、") : "")
       : youngText || "空格") + queenText
       + (porters.length ? " · 搬蜜工蜂 " + porters.map((bee) => bee.id).join("、") : "");
-    if (cellDetails.textContent !== details) cellDetails.textContent = details;
+    const [head, ...rest] = details.split(" · ");
+    const title = "第 " + (selectedCell + 1) + " 格 · " + head;
+    const body = rest.join(" · ");
+    if (cellTitle.textContent !== title) cellTitle.textContent = title;
+    if (cellDetails.textContent !== body) cellDetails.textContent = body;
   }
 
   function setCell(index) {
@@ -130,23 +151,78 @@
     if (cell) setCell(state.hive3d.cells.indexOf(cell));
   }
 
+  // ---- Floors ----
+
   function selectLevel(id) {
     selectedLevel = levels.find((entry) => entry.id === id) ?? WorldLevels.surface;
-    levelSelect.value = selectedLevel.id;
-    const levelIndex = levels.findIndex((entry) => entry.id === selectedLevel.id);
-    layerDown.disabled = levelIndex <= 0;
-    layerUp.disabled = levelIndex < 0 || levelIndex >= levels.length - 1;
     const layerView = layerViews[selectedLevel.kind];
     levelSummary.textContent = layerView?.describe(selectedLevel) ?? "此層目前無可用視圖";
+    for (const row of floorList.children) row.classList.toggle("current", row.dataset.level === selectedLevel.id);
     const inHive = selectedLevel.kind === "hive";
-    cellTools.hidden = !inHive;
+    cellSelect.disabled = !inHive;
     if (!inHive) {
       selectedCell = -1;
+      cellSelect.replaceChildren();
+      showCell();
       return;
     }
     const indices = selectedLevel.cells.map((cell) => state.hive3d.cells.indexOf(cell));
     cellSelect.replaceChildren(...indices.map((index) => new Option("第 " + (index + 1) + " 格", index)));
     setCell(indices.includes(selectedCell) ? selectedCell : indices[0]);
+  }
+
+  // Floor navigation: switch to 2D (keeping its zoom), show the floor and glide to its centre.
+  function goToFloor(id) {
+    selectView("meadow");
+    selectLevel(id);
+    const target = HudSummary.floorCenter(selectedLevel);
+    camera.glideTo(target.x, target.y, glideMs);
+  }
+
+  // The existing one-time queen locate (previously the「尋找女王」button).
+  function findQueen() {
+    selectView("meadow");
+    const cell = state.hive3d.cells[state.queen.cell];
+    selectLevel("hive:" + cell.layer);
+    setCell(state.queen.cell);
+    const point = Colony.cellCenter(cell);
+    camera.focus(point.x, point.y);
+  }
+
+  function floorRow(entry) {
+    const row = document.createElement("li");
+    row.dataset.level = entry.id;
+    const number = document.createElement("button");
+    number.type = "button";
+    number.className = "floor-go floor-number";
+    number.textContent = entry.level + (entry.kind === "surface" ? " " + entry.name : "");
+    number.setAttribute("aria-label", "前往第 " + entry.level + " 層" + (entry.kind === "surface" ? "（地表）" : ""));
+    const queen = document.createElement("button");
+    queen.type = "button";
+    queen.className = "floor-queen";
+    queen.textContent = "女王";
+    queen.setAttribute("aria-label", "定位女王");
+    queen.hidden = true;
+    const brood = document.createElement("button");
+    brood.type = "button";
+    brood.className = "floor-go floor-brood";
+    brood.tabIndex = -1;
+    brood.hidden = true;
+    row.append(number, queen, brood);
+    return row;
+  }
+
+  function refreshFloors() {
+    const rows = new Map([...floorList.children].map((row) => [row.dataset.level, row]));
+    for (const { entry, queen, ...brood } of HudSummary.floors(state, levels)) {
+      const row = rows.get(entry.id);
+      if (!row) continue;
+      const [, queenButton, broodButton] = row.children;
+      if (queenButton.hidden === queen) queenButton.hidden = !queen;
+      const text = HudSummary.broodText(brood);
+      if (broodButton.textContent !== text) broodButton.textContent = text;
+      if (broodButton.hidden === Boolean(text)) broodButton.hidden = !text;
+    }
   }
 
   function refreshLevels() {
@@ -155,9 +231,23 @@
     levelCells = cells;
     levelCount = cells.length;
     levels = WorldLevels.list(cells);
-    levelSelect.replaceChildren(...levels.map((entry) => new Option(entry.level + " " + entry.name, entry.id)));
+    floorList.replaceChildren(...[...levels].reverse().map(floorRow));
     selectLevel(selectedLevel.id);
   }
+
+  // ---- Activity (8 fixed slots) ----
+
+  const activityCells = new Map();
+  ui.activity.replaceChildren(...HudSummary.activitySlots.map(([key, label]) => {
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    const count = document.createElement("strong");
+    name.textContent = label;
+    count.textContent = "0";
+    item.append(name, count);
+    activityCells.set(key, count);
+    return item;
+  }));
 
   function refreshPanel() {
     refreshLevels();
@@ -165,7 +255,10 @@
     const time = [Math.floor(minute / 60), minute % 60].map((n) => String(n).padStart(2, "0")).join(":");
     const label = "第 " + (Math.floor(state.tick / ticksPerDay) + 1) + " 日 " + time;
     if (gameTime.textContent !== label) gameTime.textContent = label;
-    if (Number(timeSpeed.value) !== state.speed) timeSpeed.value = state.speed;
+    for (const button of speedButtons) {
+      const pressed = String(Number(button.dataset.speed) === state.speed);
+      if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
+    }
     const stock = HiveStorage.summary(state);
     const layCost = Nursery.cost(state);
     const buildCost = state.cells.length < Colony.maxCells ? Colony.expansionCost(state) : 0;
@@ -180,40 +273,11 @@
     const phase = HiveWeather.phase(HiveWeather.position(state.tick, state.weatherStart));
     const weatherText = "天氣：" + HiveWeather.labels[phase];
     if (ui.weather.textContent !== weatherText) ui.weather.textContent = weatherText;
-    const workers = state.bees.length;
-    const water = Colony.waterStock(state);
-    const holders = state.bees.filter((bee) => bee.heldWater).length;
-    const waterText = "活體存水 " + water + " 滴 · " + holders + " 隻持水"
-      + (water <= Colony.lowWater(workers) ? " · 偏低" : " · 充足");
-    if (ui.water.textContent !== waterText) ui.water.textContent = waterText;
-    const counts = { rest: 0, fan: 0, haul: 0, outbound: 0, gather: 0, inbound: 0, shelter: 0,
-      waterOutbound: 0, waterGather: 0, waterInbound: 0, unload: 0, receive: 0 };
-    const waterPhase = { outbound: "waterOutbound", gather: "waterGather", inbound: "waterInbound" };
-    for (const bee of state.bees) counts[(Colony.isWaterTarget(bee.target) && waterPhase[bee.phase]) || bee.phase]++;
-    const descriptions = { rest: "在巢內", fan: "搧蜜", haul: "搬蜜", outbound: "飛往花叢", gather: "採蜜中", inbound: "返回蜂巢",
-      shelter: "返巢避雨", waterOutbound: "飛往河岸", waterGather: "在河岸取水", waterInbound: "帶水返巢", unload: "在巢口等卸水", receive: "前往巢口接水" };
-    ui.activity.textContent = workers === 0 ? "目前沒有工蜂。" : Object.entries(counts).filter(([, count]) => count > 0)
-      .map(([phase, count]) => count + " 隻" + descriptions[phase]).join("，") + "。";
-
-    const queenLayer = state.hive3d.cells[state.queen.cell].layer;
-    const height = levels.find((entry) => entry.sourceLayer === queenLayer)?.level ?? 1;
-    const queenWait = state.queen.wait;
-    const queenAction = state.tick < state.queen.stayUntil ? "剛產卵"
-      : queenWait ? "等待蜂蜜 " + queenWait.got + "／" + queenWait.need : "在巢內巡移";
-    ui.queen.textContent = "女王" + queenAction + " · 第 " + height + " 層";
-    const brood = { egg: 0, larva: 0, capped: 0 };
-    let hungry = 0;
-    let soonest = Infinity;
-    for (const young of state.brood) {
-      brood[Nursery.stage(young, state.tick)]++;
-      if (Nursery.feedingDue(young, state.tick)) hungry++;
-      soonest = Math.min(soonest, Nursery.lifetime - Nursery.ageOf(young, state.tick));
+    for (const { key, count } of HudSummary.activity(state)) {
+      const cell = activityCells.get(key);
+      if (cell.textContent !== String(count)) cell.textContent = count;
     }
-    ui.brood.textContent = "卵 " + brood.egg + " · 幼蟲 " + brood.larva + " · 封蓋 " + brood.capped
-      + (hungry ? " · " + hungry + " 等待餵食" : "");
-    ui.emergence.textContent = state.brood.length
-      ? "下次羽化約 " + Math.ceil(soonest * settings.stepMs / (1000 * state.speed)) + " 秒"
-      : "";
+    refreshFloors();
 
     if (state.events[0] === lastEvent) return;
     lastEvent = state.events[0];
@@ -316,6 +380,12 @@
     refreshPanel();
   }
 
+  // ---- Views and cameras (session memory only; nothing is saved) ----
+
+  function refreshCenter() {
+    centerButton.disabled = view === "hive" && !hiveAvailable;
+  }
+
   function selectView(next) {
     if (view === next) return;
     view = next;
@@ -324,12 +394,32 @@
       panel.hidden = !active;
       viewButtons[name].setAttribute("aria-pressed", active);
     }
+    game.dataset.view = view;
     if (view === "hive") {
-      hiveView ??= HiveView.create(byId("hive-view"), byId("hive-growth"), byId("fit-view"), byId("close-view"));
+      hiveView ??= HiveView.create(byId("hive-view"), byId("hive-growth"), (available) => {
+        hiveAvailable = available;
+        refreshCenter();
+      });
       hiveView.draw(state, state.pendingMs / settings.stepMs, performance.now());
     } else {
       hiveView?.hide();
+      sizeWorldCanvas();
     }
+    refreshCenter();
+  }
+
+  // The 2D canvas covers the viewport. The 900×500 world frame is scaled to fit and centred.
+  function sizeWorldCanvas() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const width = Math.max(1, Math.round(worldCanvas.clientWidth * dpr));
+    const height = Math.max(1, Math.round(worldCanvas.clientHeight * dpr));
+    if (worldCanvas.width !== width || worldCanvas.height !== height) {
+      worldCanvas.width = width;
+      worldCanvas.height = height;
+    }
+    const portrait = height > width;
+    const scale = portrait ? width / (worldSize.width * 5 / 9) : Math.min(width / worldSize.width, height / worldSize.height);
+    viewportMap = { scale, x: (width - worldSize.width * scale) / 2, y: (height - worldSize.height * scale) / 2 };
   }
 
   function frame(now) {
@@ -337,11 +427,13 @@
     const fraction = state.pendingMs / settings.stepMs;
     if (view === "hive") hiveView.draw(state, fraction, now);
     else {
-      const { zoom, x, y } = camera.transform();
+      sizeWorldCanvas();
+      const { zoom, x, y } = camera.transform(now);
+      const { scale, x: offsetX, y: offsetY } = viewportMap;
       worldContext.setTransform(1, 0, 0, 1, 0, 0);
       worldContext.fillStyle = "#edf0d8";
       worldContext.fillRect(0, 0, worldCanvas.width, worldCanvas.height);
-      worldContext.setTransform(zoom, 0, 0, zoom, x, y);
+      worldContext.setTransform(zoom * scale, 0, 0, zoom * scale, offsetX + x * scale, offsetY + y * scale);
       const surface = selectedLevel.kind === "surface";
       renderMeadow(state, fraction, now, surface);
       layerViews[selectedLevel.kind]?.draw?.(selectedLevel);
@@ -355,29 +447,129 @@
     requestAnimationFrame(frame);
   }
 
+  // ---- HUD layout: panels, tabs and component placement (UI state is never saved) ----
+
+  const compactQuery = matchMedia("(max-width: 760px), (max-height: 560px)");
+  const components = { hive: byId("hive-info"), cell: byId("cell-info"), activity: ui.activity, system: byId("system") };
+
+  function placeComponents() {
+    const compact = compactQuery.matches;
+    game.dataset.layout = compact ? "compact" : "wide";
+    if (compact) {
+      byId("pane-hive").append(components.hive);
+      byId("pane-cell").append(components.cell);
+      byId("pane-activity").append(components.activity);
+      byId("system-tabs-home").append(components.system);
+    } else {
+      byId("hive-info-home").append(components.hive);
+      byId("cell-info-home").append(components.cell);
+      byId("activity-home").append(components.activity);
+      byId("system-home").append(components.system);
+      setSystemOpen(false);
+    }
+  }
+
+  function setPanel(name, open) {
+    const panel = byId(name + "-panel");
+    const toggle = byId(name + "-toggle");
+    panel.classList.toggle("collapsed", !open);
+    panel.inert = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    byId(name + "-reopen").hidden = open;
+  }
+
+  function setTopbar(open) {
+    const toggle = byId("topbar-toggle");
+    byId("topbar").classList.toggle("collapsed", !open);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-label", open ? "收合頂欄" : "展開頂欄");
+    toggle.title = toggle.getAttribute("aria-label");
+    toggle.classList.toggle("icon-chevron-up", open);
+    toggle.classList.toggle("icon-chevron-down", !open);
+  }
+
+  function setSystemOpen(open) {
+    byId("system").classList.toggle("open", open);
+    byId("system-toggle").setAttribute("aria-expanded", String(open));
+    game.classList.toggle("system-open", open);
+  }
+
+  function setImportOpen(open) {
+    byId("import-panel").hidden = !open;
+    byId("import-open").setAttribute("aria-expanded", String(open));
+    if (open) ui.importFile.focus();
+  }
+
+  const tabs = ["hive", "cell", "activity"];
+  function selectTab(name, focus = false) {
+    for (const tab of tabs) {
+      const active = tab === name;
+      const button = byId("tab-" + tab);
+      button.setAttribute("aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
+      byId("pane-" + tab).hidden = !active;
+      if (active && focus) button.focus();
+    }
+  }
+
+  // Keep the narrow-screen side panels clear of the information tabs.
+  new ResizeObserver(([entry]) => {
+    game.style.setProperty("--tabs-height", Math.ceil(entry.target.getBoundingClientRect().height) + "px");
+  }).observe(byId("info-tabs"));
+  new ResizeObserver(([entry]) => {
+    game.style.setProperty("--topbar-height", Math.ceil(entry.target.getBoundingClientRect().height) + "px");
+  }).observe(byId("topbar"));
+
+  // ---- Events ----
+
   for (const [name, button] of Object.entries(viewButtons)) {
     button.addEventListener("click", () => selectView(name));
   }
+  centerButton.addEventListener("click", () => {
+    if (view === "hive") hiveView?.reset();
+    else camera.reset();
+  });
+  floorList.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    const row = button?.closest("li");
+    if (!row) return;
+    if (button.classList.contains("floor-queen")) findQueen();
+    else goToFloor(row.dataset.level);
+  });
   cellSelect.addEventListener("change", () => setCell(Number(cellSelect.value)));
-  levelSelect.addEventListener("change", () => selectLevel(levelSelect.value));
-  layerDown.addEventListener("click", () => selectLevel(WorldLevels.move(levels, selectedLevel.id, -1).id));
-  layerUp.addEventListener("click", () => selectLevel(WorldLevels.move(levels, selectedLevel.id, 1).id));
-  byId("find-queen").addEventListener("click", () => {
-    selectView("meadow");
-    const cell = state.hive3d.cells[state.queen.cell];
-    selectLevel("hive:" + cell.layer);
-    setCell(state.queen.cell);
-    const point = Colony.cellCenter(cell);
-    camera.focus(point.x, point.y);
+  for (const button of speedButtons) {
+    button.addEventListener("click", () => {
+      const speed = Number(button.dataset.speed);
+      if (!Colony.speeds.includes(speed) || speed === state.speed) return;
+      update(performance.now());
+      state.speed = speed;
+      refreshPanel();
+      persist();
+    });
+  }
+  for (const name of ["left", "right"]) {
+    byId(name + "-toggle").addEventListener("click", () => setPanel(name, false));
+    byId(name + "-reopen").addEventListener("click", () => {
+      setPanel(name, true);
+      byId(name + "-toggle").focus();
+    });
+  }
+  byId("topbar-toggle").addEventListener("click", () => setTopbar(byId("topbar").classList.contains("collapsed")));
+  byId("system-toggle").addEventListener("click", () => setSystemOpen(!byId("system").classList.contains("open")));
+  byId("import-open").addEventListener("click", () => setImportOpen(byId("import-panel").hidden));
+  byId("import-close").addEventListener("click", () => {
+    setImportOpen(false);
+    byId("import-open").focus();
   });
-  timeSpeed.addEventListener("change", () => {
-    const speed = Number(timeSpeed.value);
-    if (!Colony.speeds.includes(speed)) return;
-    update(performance.now());
-    state.speed = speed;
-    refreshPanel();
-    persist();
+  for (const tab of tabs) byId("tab-" + tab).addEventListener("click", () => selectTab(tab));
+  byId("info-tabs").querySelector(".tab-list").addEventListener("keydown", (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    const current = tabs.findIndex((tab) => byId("tab-" + tab).getAttribute("aria-selected") === "true");
+    selectTab(tabs[(current + step + tabs.length) % tabs.length], true);
+    event.preventDefault();
   });
+  compactQuery.addEventListener("change", placeComponents);
   ui.save.addEventListener("click", saveNow);
   ui.exportSave.addEventListener("click", exportSave);
   ui.importFile.addEventListener("change", previewImport);
@@ -391,7 +583,12 @@
       lockSave("另一分頁更新了存檔，請重新整理");
     }
   });
+
+  placeComponents();
+  selectTab("activity");
   refreshPanel();
+  // GAME-030 R7.1: every load starts in 3D with its default camera; 2D keeps its own camera for the session.
+  selectView("hive");
   persist();
   setInterval(saveNow, 5000);
   requestAnimationFrame(frame);
