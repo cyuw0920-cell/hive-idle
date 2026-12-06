@@ -17,6 +17,15 @@
   --icon-chevron-right: url("assets/ui/chevron-right.svg");
   --icon-chevron-up: url("assets/ui/chevron-up.svg");
   --icon-chevron-down: url("assets/ui/chevron-down.svg");
+  --icon-reload: url("assets/ui/reload.svg");
+  --icon-weather-sunny: url("assets/ui/weather-sunny.svg");
+  --icon-weather-cloudy: url("assets/ui/weather-cloudy.svg");
+  --icon-weather-rainy: url("assets/ui/weather-rainy.svg");
+  --icon-mark-queen: url("assets/ui/mark-queen.svg");
+  --icon-mark-egg: url("assets/ui/mark-egg.svg");
+  --icon-mark-larva: url("assets/ui/mark-larva.svg");
+  --icon-mark-capped: url("assets/ui/mark-capped.svg");
+  --icon-mark-surface: url("assets/ui/mark-surface.svg");
 }
 
 /* ---- HUD tokens ---- */
@@ -44,7 +53,9 @@ body { margin: 0; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { :root { --motion: 0s; } }
 
 /* ---- World: fills the viewport behind the HUD (R1.1) ---- */
-.game { position: fixed; inset: 0; overflow: hidden; }
+/* GAME-031 R1: `clip` makes .game a non-scroll container, so focus() into a panel that is still off-screen
+   cannot scroll the world and HUD sideways. `hidden` stays as the fallback for browsers without clip. */
+.game { position: fixed; inset: 0; overflow: hidden; overflow: clip; }
 .world, .field { position: absolute; inset: 0; margin: 0; }
 .world canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 #meadow { background: #edf0d8; cursor: grab; }
@@ -92,6 +103,25 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .icon-chevron-right { --icon: var(--icon-chevron-right); }
 .icon-chevron-up { --icon: var(--icon-chevron-up); }
 .icon-chevron-down { --icon: var(--icon-chevron-down); }
+.icon-reload { --icon: var(--icon-reload); }
+
+/* Small inline icons (GAME-031): weather, floor presence marks, the surface mark. Same mask technique. */
+.mark { display: inline-block; position: relative; width: 1.1em; height: 1.1em; flex: none; vertical-align: -.18em; }
+.mark::before {
+  content: ""; position: absolute; inset: 0; background: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat;
+}
+.mark[hidden] { display: none; }
+.mark-queen { --icon: var(--icon-mark-queen); }
+.mark-egg { --icon: var(--icon-mark-egg); }
+.mark-larva { --icon: var(--icon-mark-larva); }
+.mark-capped { --icon: var(--icon-mark-capped); }
+.mark-surface { --icon: var(--icon-mark-surface); }
+.bar-weather[data-weather="sunny"] { --icon: var(--icon-weather-sunny); }
+.bar-weather[data-weather="cloudy"] { --icon: var(--icon-weather-cloudy); }
+.bar-weather[data-weather="rainy"] { --icon: var(--icon-weather-rainy); }
+.bar-weather { display: inline-flex; align-items: center; }
+.bar-weather .mark { width: 22px; height: 22px; vertical-align: middle; }
 
 /* ---- Shared HUD surfaces (single rounded 20% black, cream text) ---- */
 .hud-bar, .hud-panel { background: var(--hud-bg); color: var(--hud-ink); border-radius: 14px; text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
@@ -107,24 +137,25 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   top: var(--gap); left: calc(var(--gap) + 3 * var(--button) + 12px + var(--gap)); right: var(--gap);
   display: flex; align-items: center; gap: 10px; min-height: calc(var(--button) + 10px);
   padding: 5px 6px 5px 14px; font-size: .9rem; white-space: nowrap;
-  transition: right var(--motion) ease;
 }
-.topbar.collapsed { right: auto; }
-.bar-extra {
-  overflow: hidden; max-width: 1200px; opacity: 1;
-  transition: max-width var(--motion) ease, opacity var(--motion) ease;
-}
-.topbar.collapsed .bar-extra { max-width: 0; opacity: 0; pointer-events: none; }
+.bar-extra { overflow: hidden; }
 .bar-activity { flex: 1 1 auto; min-width: 0; }
 .bar-time { font-variant-numeric: tabular-nums; font-weight: 600; }
 .speed-group { display: flex; gap: 4px; }
 .speed-group .icon-btn { width: 34px; height: 34px; }
-.save-status { font-size: .82rem; opacity: .9; font-variant-numeric: tabular-nums; }
-.topbar.collapsed .save-status:not([data-warn]) { display: none; }
-.save-status[data-warn] {
-  opacity: 1; color: #fff; background: #9b2c1f; padding: 3px 8px; border-radius: 7px; font-weight: 700;
-  white-space: normal;
+/* Save status (GAME-031 R4): 已存檔 line always; 無法存檔 + reload only while saving is locked. Same on every layout. */
+.save-block { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.save-status { font-size: .82rem; opacity: .9; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.save-alert {
+  display: inline-flex; align-items: center; gap: 4px; padding: 0 0 0 8px; border-radius: 8px;
+  background: rgba(255, 248, 232, .95); color: #c0271b; font-size: .95rem; font-weight: 800; text-shadow: none; white-space: nowrap;
 }
+.save-alert[hidden] { display: none; }
+.save-reload { width: 32px; height: 32px; border: 0; background: none; color: #c0271b; }
+.save-reload::before { inset: 16%; }
+.save-reload:hover:not(:disabled) { background: rgba(192, 39, 27, .12); }
+.save-dock:empty { display: none; }
+/* The arrow stays in place but is not available yet, like the pause button (GAME-031 R5). */
 .bar-toggle { width: 30px; height: 30px; margin-left: auto; }
 
 /* System (save / import / export) */
@@ -174,11 +205,6 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .hive-line strong { font-variant-numeric: tabular-nums; }
 .hive-detail, .cell-details { font-size: .8rem; line-height: 1.45; opacity: .92; overflow-wrap: anywhere; }
 .cell-info { display: grid; gap: 4px; padding-top: 6px; border-top: 1px solid rgba(255, 248, 225, .18); }
-.cell-pick { display: flex; align-items: center; gap: 6px; font-size: .8rem; }
-.cell-pick select {
-  flex: 1; min-width: 0; font: inherit; color: #3a3014; background: #fbf5e1; border: 0; border-radius: 6px; padding: 2px 4px;
-}
-.cell-pick select:disabled { opacity: .55; }
 .cell-title { font-weight: 700; font-size: .9rem; }
 
 /* Floor navigator */
@@ -191,8 +217,15 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 }
 .floor-list button:hover { background: rgba(255, 255, 255, .12); }
 .floor-number { min-width: 2.4em; font-weight: 700; font-variant-numeric: tabular-nums; }
-.floor-queen { color: #ffe38a; font-weight: 700; text-decoration: underline dotted; text-underline-offset: 3px; }
-.floor-brood { font-size: .88rem; min-width: 0; text-align: start; }
+.floor-number .mark { margin-left: 4px; }
+/* GAME-031 R6: presence icons only. The queen icon is its own button with a full-size hit area. */
+.floor-list .floor-queen {
+  display: inline-grid; place-items: center; min-width: 32px; min-height: 32px; padding: 0; color: #ffe38a;
+}
+.floor-queen.mark::before { inset: 7px; }
+.floor-brood { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.floor-brood .mark { width: 15px; height: 15px; }
+.floor-list [hidden] { display: none; }
 
 /* Observation log: no card, dark brown text on the scene, newest first, fading bottom (R5) */
 .side-right { display: flex; flex-direction: column; padding-top: 40px; overflow: hidden; pointer-events: none; }
@@ -224,15 +257,16 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   left: auto; right: var(--gap); max-width: calc(100% - 3 * var(--button) - 12px - 3 * var(--gap));
   flex-wrap: wrap; justify-content: flex-end; white-space: normal; gap: 4px 8px; padding: 5px 6px 5px 10px;
 }
-.game[data-layout="compact"] .topbar.collapsed { right: var(--gap); }
 .game[data-layout="compact"] .bar-activity, .game[data-layout="compact"] .bar-system { display: none; }
 .game[data-layout="compact"] .speed-group .icon-btn { width: 38px; height: 38px; }
 .game[data-layout="compact"] .bar-toggle { width: 34px; height: 38px; margin-left: 0; }
-.game[data-layout="compact"] .save-status:not([data-warn]) { display: none; }
-.game[data-layout="compact"].system-open .save-status:not([data-warn]) { display: inline; }
-/* Compact: collapsed extras leave no phantom flex item, and a save warning takes its own last row. */
-.game[data-layout="compact"] .topbar.collapsed .bar-extra { display: none; }
-.game[data-layout="compact"] .save-status[data-warn] { order: 20; flex-basis: 100%; }
+/* Compact: the save status sits under the view buttons (GAME-031 R4.6). */
+.game[data-layout="compact"] .save-dock {
+  position: absolute; z-index: 10; left: var(--gap); top: calc(var(--gap) + var(--button) + 6px);
+  padding: 4px 6px; border-radius: 10px; background: var(--hud-bg); text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+}
+.game[data-layout="compact"] .save-reload { width: 36px; height: 36px; }
+.game[data-layout="compact"] .floor-list .floor-queen { min-width: 36px; min-height: 36px; }
 
 .game[data-layout="compact"] .info-tabs {
   display: flex; flex-direction: column; position: absolute; z-index: 12;
@@ -267,7 +301,9 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   bottom: calc(var(--gap) * 2 + var(--tabs-height, 120px));
 }
 .game[data-layout="compact"] .side-left {
-  width: auto; max-width: calc(56vw - 3 * var(--gap)); top: auto; max-height: calc(100% - var(--tabs-height, 120px) - var(--topbar-height, 50px) - 5 * var(--gap));
+  width: auto; max-width: calc(56vw - 3 * var(--gap)); top: auto;
+  /* Grows upwards; stays below both the top bar and the save status in the top-left corner. */
+  max-height: calc(100% - var(--tabs-height, 120px) - 2 * var(--gap) - max(var(--topbar-height, 50px) + 3 * var(--gap), var(--save-bottom, 0px) + var(--gap)));
   padding: 6px 8px;
 }
 .game[data-layout="compact"] .side-left { padding-top: 44px; }
@@ -287,7 +323,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   .game[data-layout="compact"] .info-tabs { max-height: 44vh; left: auto; width: min(360px, 48vw); }
   .game[data-layout="compact"] .side-right { width: min(260px, 30vw); right: calc(var(--gap) + min(360px, 48vw) + var(--gap)); bottom: var(--gap); }
   /* Tabs sit at the right here, so the floor list can use the full left column height. */
-  .game[data-layout="compact"] .side-left { padding-top: 6px; bottom: var(--gap); max-height: calc(100% - var(--topbar-height, 50px) - 3 * var(--gap)); }
+  .game[data-layout="compact"] .side-left { padding-top: 6px; bottom: var(--gap); max-height: calc(100% - var(--gap) - max(var(--topbar-height, 50px) + 2 * var(--gap), var(--save-bottom, 0px) + var(--gap))); }
   .game[data-layout="compact"] .side-left .side-body { padding-right: 40px; }
 }
 
@@ -295,7 +331,6 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 @media (max-width: 1320px) {
   .game[data-layout="wide"] .topbar { flex-wrap: wrap; row-gap: 4px; }
   .game[data-layout="wide"] .bar-activity { order: 10; flex-basis: 100%; }
-  .game[data-layout="wide"] .topbar.collapsed .bar-activity { flex-basis: 0; }
   .game[data-layout="wide"] .bar-time { margin-left: auto; }
 }
 @media (max-width: 1100px) {

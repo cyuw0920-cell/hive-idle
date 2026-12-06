@@ -12,6 +12,7 @@
   <script defer src="src/weather.js"></script>
   <script defer src="src/hive-storage.js"></script>
   <script defer src="src/colony.js"></script>
+  <script defer src="src/world-time.js"></script>
   <script defer src="src/save.js"></script>
   <script defer src="src/meadow.js"></script>
   <script defer src="src/world-levels.js"></script>
@@ -52,12 +53,14 @@
       <button id="view-3d" class="icon-btn icon-view-3d" type="button" aria-pressed="true" aria-label="3D 世界" title="3D 世界"></button>
       <button id="center-view" class="icon-btn icon-center" type="button" aria-label="置中／回到預設視角" title="置中／回到預設視角"></button>
     </nav>
+    <!-- Narrow screens: the save status sits under the view buttons (GAME-031 R4.6). -->
+    <div class="save-dock" id="save-dock"></div>
 
     <!-- Top bar -->
     <header class="hud-bar topbar" id="topbar">
       <div class="bar-extra bar-activity" id="activity-home"></div>
-      <span id="game-time" class="bar-time">第 1 日 00:00</span>
-      <span id="weather-status" class="bar-extra bar-weather" role="status">天氣：晴天</span>
+      <span id="game-time" class="bar-time">0時</span>
+      <span id="weather-status" class="bar-weather" role="status" data-weather="sunny" title="晴天"><span class="mark mark-weather" aria-hidden="true"></span><span class="sr-only" id="weather-text">天氣：晴天</span></span>
       <div class="speed-group" role="group" aria-label="時間倍率">
         <button class="icon-btn icon-pause" type="button" disabled aria-label="暫停（尚未開放）" title="暫停（尚未開放）"></button>
         <button class="icon-btn icon-speed-1 speed" type="button" data-speed="1" aria-pressed="true" aria-label="1× 速度" title="1×"></button>
@@ -74,8 +77,14 @@
           </div>
         </div>
       </div>
-      <span id="save-status" class="save-status" role="status">讀取存檔中</span>
-      <button id="topbar-toggle" class="icon-btn icon-chevron-up bar-toggle" type="button" aria-expanded="true" aria-controls="topbar" aria-label="收合頂欄" title="收合頂欄"></button>
+      <div id="save-home" class="save-home">
+        <div class="save-block" id="save-block">
+          <span id="save-status" class="save-status" role="status">已存檔 無</span>
+          <span id="save-alert" class="save-alert" role="alert" hidden><span>無法存檔</span><button id="save-reload" class="icon-btn icon-reload save-reload" type="button" aria-label="重新整理頁面" title="重新整理頁面"></button></span>
+        </div>
+      </div>
+      <!-- Kept in place for future secondary information; not available yet (GAME-031 R5). -->
+      <button id="topbar-toggle" class="icon-btn icon-chevron-up bar-toggle" type="button" disabled aria-label="尚未開放" title="尚未開放"></button>
     </header>
 
     <!-- Import: choose file → preview → confirm → write. -->
@@ -134,10 +143,6 @@
         <p class="hive-detail" id="storage-summary">容量 36 滴</p>
       </section>
       <section class="cell-info" id="cell-info" aria-label="巢房資訊">
-        <div class="cell-pick">
-          <label for="cell-select">查看巢房</label>
-          <select id="cell-select" disabled></select>
-        </div>
         <p class="cell-title" id="cell-title"></p>
         <p class="cell-details" id="cell-details"></p>
       </section>

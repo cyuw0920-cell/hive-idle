@@ -118,12 +118,14 @@
         oval(ctx, home.x, 6 + i * 10, 7 - i, 1.7, "#5575449a");
       }
       flowerSites.forEach((site, i) => drawFlower(ctx, site, state.flowers[i].nectar, palette[i]));
-      if (!showWorkers) return;
+      // GAME-031 R9: the water sites are part of the shared environment, drawn on every floor.
       for (const { x, y } of waterSites) {
         oval(ctx, x, y, 21, 9, "#83b1ae", -.16);
         oval(ctx, x - 5, y + 2, 11, 3, "#b5d8cc", -.16);
         oval(ctx, x + 5, y - 2, 5, 3, "#818e76", -.26);
       }
+      // Foraging bees belong to the surface only.
+      if (!showWorkers) return;
       state.bees.forEach((bee, i) => {
         if (["rest", "fan", "haul", "receive"].includes(bee.phase)) return;
         const pos = beePosition(bee, fraction);

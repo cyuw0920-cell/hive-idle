@@ -52,15 +52,42 @@ test("floor summary marks the queen's floor and counts brood per floor by live s
   assert.equal(JSON.stringify(state), before);
 });
 
-test("brood text omits empty stages and floor centres stay inside the 2D world", () => {
-  assert.equal(hud.broodText({ egg: 0, larva: 0, capped: 0 }), "");
-  assert.equal(hud.broodText({ egg: 2, larva: 0, capped: 1 }), "卵(2) 封蓋(1)");
+test("floor marks show presence only, in fixed order, and floor centres stay inside the 2D world", () => {
+  assert.deepEqual(hud.marks({ queen: false, egg: 0, larva: 0, capped: 0 }), []);
+  assert.deepEqual(hud.marks({ queen: false, egg: 2, larva: 0, capped: 1 }), ["egg", "capped"]);
+  assert.deepEqual(hud.marks({ queen: true, egg: 1, larva: 7, capped: 3 }), ["queen", "egg", "larva", "capped"]);
+  assert.deepEqual(Object.values(hud.markLabels), ["女王", "卵", "幼蟲", "封蓋"]);
   const state = loadFixture();
   for (const entry of levels.list(state.hive3d.cells)) {
     const point = hud.floorCenter(entry);
     assert.ok(point.x >= 0 && point.x <= 900 && point.y >= 0 && point.y <= 500, entry.id);
   }
   assert.deepEqual(hud.floorCenter(levels.surface), { ...colony.home });
+});
+
+test("cell info hides zero quantities, keeps 0/N progress, shows 空巢房 and never shows cell index or worker IDs", () => {
+  const base = { tick: 5000, speed: 1, queen: { cell: 9 }, brood: [], bees: [], stores: [] };
+  const info = (state, index) => hud.cellInfo({ ...base, ...state }, index, colony.settings.stepMs);
+  // Owner's example: a full cell of ripe honey shows no 未成熟花蜜 0.
+  assert.deepEqual(info({ stores: [{ honey: 36, fresh: [] }] }, 0), { title: "成熟蜂蜜 36", details: "已用 36／36" });
+  assert.deepEqual(info({ stores: [{ honey: 0, fresh: [] }] }, 0), { title: "空巢房", details: "" });
+  assert.deepEqual(info({}, 3), { title: "空巢房", details: "" });
+  const fanning = info({
+    stores: [{ honey: 0, fresh: [{ amount: 36, at: 0 }] }],
+    bees: [{ id: 12, phase: "fan", cell: 0 }, { id: 15, phase: "fan", cell: 0 }, { id: 31, phase: "haul", cell: 4, haul: { target: 0, source: 4 } }],
+  }, 0);
+  assert.equal(fanning.title, "未成熟花蜜 36");
+  assert.match(fanning.details, /搧蜜工蜂 2 隻/);
+  assert.match(fanning.details, /搬蜜工蜂 1 隻/);
+  assert.doesNotMatch(fanning.title + fanning.details, /12|15|31|第 .* 格|成熟蜂蜜 0/);
+  // A larva that has not been fed yet still shows its 0/N feeding progress.
+  const larvaAge = nursery.times.egg + 1;
+  const larva = info({ brood: [{ cell: 2, bornAt: base.tick - larvaAge, feeds: 0 }] }, 2);
+  assert.equal(larva.title, "幼蟲");
+  assert.match(larva.details, new RegExp("餵食 0／" + nursery.feedCount));
+  // The queen's wait is a progress too: 0 got still shows.
+  const queen = info({ queen: { cell: 9, wait: { got: 0, need: 5 } } }, 9);
+  assert.deepEqual(queen, { title: "女王等待蜂蜜 0／5", details: "" });
 });
 
 test("2D camera glide keeps zoom, eases to the target, re-targets from its current point and can be cancelled", () => {

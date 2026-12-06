@@ -6,6 +6,7 @@
   const node = typeof module === "object";
   const Colony = node ? require("./colony.js") : globalThis.Colony;
   const Nursery = node ? require("./nursery.js") : globalThis.Nursery;
+  const HiveStorage = node ? require("./hive-storage.js") : globalThis.HiveStorage;
 
   // GAME-030 R6.4: eight fixed activity slots in a fixed order.
   const activitySlots = Object.freeze([
@@ -39,9 +40,46 @@
     return levels.map((entry) => ({ entry, ...(byLayer.get(entry.sourceLayer) ?? { queen: false, egg: 0, larva: 0, capped: 0 }) }));
   }
 
-  function broodText({ egg, larva, capped }) {
-    return [["卵", egg], ["幼蟲", larva], ["封蓋", capped]]
-      .filter(([, count]) => count > 0).map(([name, count]) => name + "(" + count + ")").join(" ");
+  // GAME-031 R6: which presence marks a floor shows, in fixed order. Counts stay out of the navigator.
+  const markLabels = Object.freeze({ queen: "女王", egg: "卵", larva: "幼蟲", capped: "封蓋" });
+  function marks(row) {
+    return Object.keys(markLabels).filter((key) => key === "queen" ? row.queen : row[key] > 0);
+  }
+
+  // GAME-031 R8: the player-facing text of one cell. No internal cell index or worker IDs, and
+  // "show only what is there": quantities are hidden at 0, while a progress toward a live requirement
+  // (feeds, the meal being delivered, the queen's wait) shows even at 0/N. A cell with nothing reads 空巢房.
+  function cellInfo(state, index, stepMs) {
+    const parts = [];
+    const quantity = (label, value, suffix = "") => { if (value > 0) parts.push(label + " " + value + suffix); };
+    const room = state.stores[index];
+    const young = state.brood.find(({ cell }) => cell === index);
+    const fanners = state.bees.filter((bee) => bee.phase === "fan" && bee.cell === index).length;
+    const porters = state.bees.filter((bee) => bee.phase === "haul"
+      && (bee.cell === index || bee.haul.target === index || bee.haul.source === index)).length;
+    if (room) {
+      const amount = HiveStorage.amount(room);
+      quantity("未成熟花蜜", amount - room.honey);
+      quantity("成熟蜂蜜", room.honey);
+      if (amount > 0) parts.push("已用 " + amount + "／" + HiveStorage.cellCapacity);
+      if (HiveStorage.processable(room)) parts.push("可搧蜜");
+      else if (room.honey < amount) parts.push("未滿格");
+      quantity("搧蜜工蜂", fanners, " 隻");
+    } else if (young) {
+      const stage = Nursery.stage(young, state.tick);
+      parts.push({ egg: "卵", larva: "幼蟲", capped: "育幼封蓋" }[stage]);
+      if (stage === "larva") {
+        parts.push("餵食 " + (young.feeds || 0) + "／" + Nursery.feedCount);
+        if (Nursery.feedingDue(young, state.tick)) parts.push("等待餵食 " + (young.meal || 0) + "／" + Nursery.feedAmount + " 滴");
+      }
+      if (stage === "capped") {
+        parts.push("羽化約 " + Math.ceil((Nursery.lifetime - Nursery.ageOf(young, state.tick)) * stepMs / (1000 * state.speed)) + " 秒");
+      }
+    }
+    if (state.queen.cell === index && state.queen.wait) parts.push("女王等待蜂蜜 " + state.queen.wait.got + "／" + state.queen.wait.need);
+    quantity("搬蜜工蜂", porters, " 隻");
+    const [title = "空巢房", ...rest] = parts;
+    return { title, details: rest.join(" · ") };
   }
 
   // Centre of a floor in 2D world coordinates. The surface uses the meadow centre.
@@ -57,7 +95,7 @@
     return { x: x / entry.cells.length, y: y / entry.cells.length };
   }
 
-  const summary = Object.freeze({ activitySlots, activity, floors, broodText, floorCenter });
+  const summary = Object.freeze({ activitySlots, activity, floors, markLabels, marks, cellInfo, floorCenter });
   if (node) module.exports = summary;
   else globalThis.HudSummary = summary;
 })();
