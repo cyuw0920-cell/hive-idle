@@ -155,6 +155,11 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .save-reload::before { inset: 16%; }
 .save-reload:hover:not(:disabled) { background: rgba(192, 39, 27, .12); }
 .save-dock:empty { display: none; }
+/* Under the 2D／3D／centre buttons on every layout (GAME-032 R3). */
+.save-dock {
+  position: absolute; z-index: 10; left: var(--gap); top: calc(var(--gap) + var(--button) + 6px);
+  padding: 4px 6px; border-radius: 10px; background: var(--hud-bg); color: var(--hud-ink); text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+}
 /* The arrow stays in place but is not available yet, like the pause button (GAME-031 R5). */
 .bar-toggle { width: 30px; height: 30px; margin-left: auto; }
 
@@ -183,7 +188,12 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   top: calc(var(--gap) * 2 + var(--topbar-height, 50px)); bottom: var(--gap);
   transition: transform var(--motion) ease, opacity var(--motion) ease;
 }
-.side-left { left: var(--gap); width: 272px; display: flex; flex-direction: column; max-height: calc(100% - var(--gap) * 3 - var(--topbar-height, 50px)); bottom: auto; }
+/* The floor panel starts below both the top bar and the save status under the view buttons (GAME-032 R3). */
+.side-left {
+  --left-top: max(calc(var(--gap) * 2 + var(--topbar-height, 50px)), calc(var(--save-bottom, 0px) + var(--gap)));
+  left: var(--gap); top: var(--left-top); width: 272px; display: flex; flex-direction: column;
+  max-height: calc(100% - var(--left-top) - var(--gap)); bottom: auto;
+}
 .side-left.collapsed { transform: translateX(calc(-100% - var(--gap) - 4px)); opacity: 0; }
 .side-right { right: var(--gap); width: 300px; }
 .side-right.collapsed { transform: translateX(calc(100% + var(--gap) + 4px)); opacity: 0; }
@@ -196,7 +206,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 }
 .side-body::-webkit-scrollbar, .tab-pane::-webkit-scrollbar { display: none; }
 .reopen { width: 34px; height: 44px; }
-.reopen-left { left: 0; top: calc(var(--gap) * 2 + var(--topbar-height, 50px)); border-radius: 0 10px 10px 0; }
+.reopen-left { left: 0; top: max(calc(var(--gap) * 2 + var(--topbar-height, 50px)), calc(var(--save-bottom, 0px) + var(--gap))); border-radius: 0 10px 10px 0; }
 .reopen-right { right: 0; top: calc(var(--gap) * 2 + var(--topbar-height, 50px)); border-radius: 10px 0 0 10px; }
 
 /* Hive info, cell info */
@@ -227,13 +237,13 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .floor-brood .mark { width: 15px; height: 15px; }
 .floor-list [hidden] { display: none; }
 
-/* Observation log: no card, dark brown text on the scene, newest first, fading bottom (R5) */
+/* Observation log: no card, dark brown text on the scene, newest first. GAME-032 R4: the newest 10 lines are all
+   fully readable, so the GAME-030 fade over the lower half is gone. */
 .side-right { display: flex; flex-direction: column; padding-top: 40px; overflow: hidden; pointer-events: none; }
 /* The log is a see-through overlay: drags, wheel and pinches over it reach the world; only its toggle is interactive. */
 .side-right .side-toggle { pointer-events: auto; }
 .log {
   list-style: none; margin: 0; padding: 0 4px; overflow: hidden; color: var(--log-ink);
-  -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent);
   text-shadow: 0 0 6px rgba(255, 250, 225, .75), 0 0 2px rgba(255, 250, 225, .9);
 }
 .log li { padding: 4px 0; font-size: .9rem; line-height: 1.4; font-weight: 600; }
@@ -260,11 +270,6 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .game[data-layout="compact"] .bar-activity, .game[data-layout="compact"] .bar-system { display: none; }
 .game[data-layout="compact"] .speed-group .icon-btn { width: 38px; height: 38px; }
 .game[data-layout="compact"] .bar-toggle { width: 34px; height: 38px; margin-left: 0; }
-/* Compact: the save status sits under the view buttons (GAME-031 R4.6). */
-.game[data-layout="compact"] .save-dock {
-  position: absolute; z-index: 10; left: var(--gap); top: calc(var(--gap) + var(--button) + 6px);
-  padding: 4px 6px; border-radius: 10px; background: var(--hud-bg); text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
-}
 .game[data-layout="compact"] .save-reload { width: 36px; height: 36px; }
 .game[data-layout="compact"] .floor-list .floor-queen { min-width: 36px; min-height: 36px; }
 
@@ -306,12 +311,14 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   max-height: calc(100% - var(--tabs-height, 120px) - 2 * var(--gap) - max(var(--topbar-height, 50px) + 3 * var(--gap), var(--save-bottom, 0px) + var(--gap)));
   padding: 6px 8px;
 }
-.game[data-layout="compact"] .side-left { padding-top: 44px; }
+/* GAME-032 R1: the round floor button at the bottom left opens and closes the panel; no arrow inside it. */
+.game[data-layout="compact"] #left-toggle { display: none; }
+.game[data-layout="compact"] .reopen-left[aria-expanded="true"] { background: rgba(0, 0, 0, .5); color: #ffe38a; }
 .game[data-layout="compact"] .side-left .floor-number { min-width: 1.8em; }
 .game[data-layout="compact"] .side-left.collapsed { transform: translate(-30%, 40%) scale(.3); opacity: 0; }
 .game[data-layout="compact"] .side-right { width: 44vw; max-width: 300px; padding-top: 46px; }
 .game[data-layout="compact"] .side-toggle { width: 36px; height: 36px; }
-.game[data-layout="compact"] .log li { font-size: .82rem; }
+.game[data-layout="compact"] .log li { font-size: .82rem; line-height: 1.32; padding: 2px 0; }
 .game[data-layout="compact"] .reopen-left {
   left: var(--gap); top: auto; bottom: max(var(--gap), env(safe-area-inset-bottom));
   width: 56px; height: 56px; border-radius: 50%; background: rgba(0, 0, 0, .3);
@@ -323,7 +330,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   .game[data-layout="compact"] .info-tabs { max-height: 44vh; left: auto; width: min(360px, 48vw); }
   .game[data-layout="compact"] .side-right { width: min(260px, 30vw); right: calc(var(--gap) + min(360px, 48vw) + var(--gap)); bottom: var(--gap); }
   /* Tabs sit at the right here, so the floor list can use the full left column height. */
-  .game[data-layout="compact"] .side-left { padding-top: 6px; bottom: var(--gap); max-height: calc(100% - var(--gap) - max(var(--topbar-height, 50px) + 2 * var(--gap), var(--save-bottom, 0px) + var(--gap))); }
+  .game[data-layout="compact"] .side-left { padding-top: 6px; bottom: calc(var(--gap) * 2 + 56px); max-height: calc(100% - var(--gap) - max(var(--topbar-height, 50px) + 2 * var(--gap), var(--save-bottom, 0px) + var(--gap))); }
   .game[data-layout="compact"] .side-left .side-body { padding-right: 40px; }
 }
 

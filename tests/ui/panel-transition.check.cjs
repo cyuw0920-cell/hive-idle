@@ -96,14 +96,16 @@ module.exports = async function panelTransition({ page, origin, root }) {
       for (const side of ["left", "right"]) {
         for (let round = 1; round <= repeats; round++) {
           const label = `${layout.name} · ${view.name} · ${side === "left" ? "左欄" : "右欄"} · 第 ${round} 次`;
-          const closing = await transition(page, view, "#" + side + "-toggle");
+          // GAME-032 R1: on narrow screens the round floor button stays visible and closes the floor panel too.
+          const persistent = side === "left" && layout.mobile;
+          const closing = await transition(page, view, "#" + side + (persistent ? "-reopen" : "-toggle"));
           const closed = await page.eval(`document.getElementById("${side}-panel").classList.contains("collapsed") && !document.getElementById("${side}-reopen").hidden`);
           if (!closed) closing.push("收合後面板狀態不正確");
           (closing.length ? failed : passed).push(label + " 收合" + (closing.length ? "：" + closing.join("；") : ""));
           // Make the browser recompute the collapsed panel's overflow before reopening (the GAME-030 failure needs it).
           await page.eval(`document.getElementById("game").scrollWidth`);
           const opening = await transition(page, view, "#" + side + "-reopen");
-          const open = await page.eval(`!document.getElementById("${side}-panel").classList.contains("collapsed") && document.getElementById("${side}-reopen").hidden`);
+          const open = await page.eval(`!document.getElementById("${side}-panel").classList.contains("collapsed") && document.getElementById("${side}-reopen").hidden === ${!persistent}`);
           if (!open) opening.push("展開後面板狀態不正確");
           (opening.length ? failed : passed).push(label + " 展開" + (opening.length ? "：" + opening.join("；") : ""));
         }

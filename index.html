@@ -53,8 +53,13 @@
       <button id="view-3d" class="icon-btn icon-view-3d" type="button" aria-pressed="true" aria-label="3D 世界" title="3D 世界"></button>
       <button id="center-view" class="icon-btn icon-center" type="button" aria-label="置中／回到預設視角" title="置中／回到預設視角"></button>
     </nav>
-    <!-- Narrow screens: the save status sits under the view buttons (GAME-031 R4.6). -->
-    <div class="save-dock" id="save-dock"></div>
+    <!-- The save status sits under the view buttons on every layout (GAME-031 R4.6, GAME-032 R3). -->
+    <div class="save-dock" id="save-dock">
+      <div class="save-block" id="save-block">
+        <span id="save-status" class="save-status" role="status">已存檔 無</span>
+        <span id="save-alert" class="save-alert" role="alert" hidden><span>無法存檔</span><button id="save-reload" class="icon-btn icon-reload save-reload" type="button" aria-label="重新整理頁面" title="重新整理頁面"></button></span>
+      </div>
+    </div>
 
     <!-- Top bar -->
     <header class="hud-bar topbar" id="topbar">
@@ -75,12 +80,6 @@
             <button id="import-open" class="icon-btn icon-import" type="button" aria-expanded="false" aria-controls="import-panel" aria-label="匯入存檔" title="匯入存檔"></button>
             <button id="export-save" class="icon-btn icon-export" type="button" aria-label="匯出目前進度" title="匯出目前進度"></button>
           </div>
-        </div>
-      </div>
-      <div id="save-home" class="save-home">
-        <div class="save-block" id="save-block">
-          <span id="save-status" class="save-status" role="status">已存檔 無</span>
-          <span id="save-alert" class="save-alert" role="alert" hidden><span>無法存檔</span><button id="save-reload" class="icon-btn icon-reload save-reload" type="button" aria-label="重新整理頁面" title="重新整理頁面"></button></span>
         </div>
       </div>
       <!-- Kept in place for future secondary information; not available yet (GAME-031 R5). -->

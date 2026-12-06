@@ -65,21 +65,27 @@ test("floor marks show presence only, in fixed order, and floor centres stay ins
   assert.deepEqual(hud.floorCenter(levels.surface), { ...colony.home });
 });
 
-test("cell info hides zero quantities, keeps 0/N progress, shows 空巢房 and never shows cell index or worker IDs", () => {
+test("cell info uses container words (花蜜, 蜂蜜, 空格, 容量), hides zero contents, keeps 0/N progress and never shows cell index or worker IDs", () => {
   const base = { tick: 5000, speed: 1, queen: { cell: 9 }, brood: [], bees: [], stores: [] };
   const info = (state, index) => hud.cellInfo({ ...base, ...state }, index, colony.settings.stepMs);
-  // Owner's example: a full cell of ripe honey shows no 未成熟花蜜 0.
-  assert.deepEqual(info({ stores: [{ honey: 36, fresh: [] }] }, 0), { title: "成熟蜂蜜 36", details: "已用 36／36" });
-  assert.deepEqual(info({ stores: [{ honey: 0, fresh: [] }] }, 0), { title: "空巢房", details: "" });
-  assert.deepEqual(info({}, 3), { title: "空巢房", details: "" });
+  // GAME-032 R2: a full cell of honey shows no 花蜜 0; the capacity line always shows.
+  assert.deepEqual(info({ stores: [{ honey: 36, fresh: [] }] }, 0), { title: "蜂蜜 36", details: "容量 36／36" });
+  // Mixed contents list both, then the capacity (task sheet example).
+  const mixed = info({ stores: [{ honey: 24, fresh: [{ amount: 12, at: 0 }] }] }, 0);
+  assert.equal(mixed.title, "花蜜 12");
+  assert.match(mixed.details, /^蜂蜜 24 · 容量 36／36/);
+  // Nothing inside: 空格 with 容量 0／36, whether or not the cell has a store record.
+  assert.deepEqual(info({ stores: [{ honey: 0, fresh: [] }] }, 0), { title: "空格", details: "容量 0／36" });
+  assert.deepEqual(info({}, 3), { title: "空格", details: "容量 0／36" });
   const fanning = info({
     stores: [{ honey: 0, fresh: [{ amount: 36, at: 0 }] }],
     bees: [{ id: 12, phase: "fan", cell: 0 }, { id: 15, phase: "fan", cell: 0 }, { id: 31, phase: "haul", cell: 4, haul: { target: 0, source: 4 } }],
   }, 0);
-  assert.equal(fanning.title, "未成熟花蜜 36");
+  assert.equal(fanning.title, "花蜜 36");
+  assert.match(fanning.details, /^容量 36／36 · 未滿格/);
   assert.match(fanning.details, /搧蜜工蜂 2 隻/);
   assert.match(fanning.details, /搬蜜工蜂 1 隻/);
-  assert.doesNotMatch(fanning.title + fanning.details, /12|15|31|第 .* 格|成熟蜂蜜 0/);
+  assert.doesNotMatch(fanning.title + fanning.details, /12|15|31|第 .* 格|蜂蜜 0|成熟|已用|空巢房/);
   // A larva that has not been fed yet still shows its 0/N feeding progress.
   const larvaAge = nursery.times.egg + 1;
   const larva = info({ brood: [{ cell: 2, bornAt: base.tick - larvaAge, feeds: 0 }] }, 2);
@@ -87,7 +93,9 @@ test("cell info hides zero quantities, keeps 0/N progress, shows 空巢房 and n
   assert.match(larva.details, new RegExp("餵食 0／" + nursery.feedCount));
   // The queen's wait is a progress too: 0 got still shows.
   const queen = info({ queen: { cell: 9, wait: { got: 0, need: 5 } } }, 9);
-  assert.deepEqual(queen, { title: "女王等待蜂蜜 0／5", details: "" });
+  assert.deepEqual(queen, { title: "空格", details: "容量 0／36 · 女王等待蜂蜜 0／5" });
+  // Brood cells keep their own lines and get no capacity line.
+  assert.doesNotMatch(larva.details, /容量/);
 });
 
 test("2D camera glide keeps zoom, eases to the target, re-targets from its current point and can be cancelled", () => {
@@ -113,4 +121,41 @@ test("2D camera glide keeps zoom, eases to the target, re-targets from its curre
   assert.ok(held.x < 700, "cancel stops the glide where it was");
   view.glideTo(100, 100, 0, 5000);
   assert.deepEqual(centre(5000), { x: 100, y: 100 });
+});
+
+test("2D camera keeps a tall phone screen covered by the environment at its widest zoom and furthest pans", () => {
+  // 390×844 portrait: the app scales the 900×500 frame so 500 world units span the width (scale .78).
+  const cover = { left: -900, top: -500, right: 1800, bottom: 1000 };
+  const screens = [
+    { width: 390 / .78, height: 844 / .78 }, // phone portrait
+    { width: 360 / .72, height: 800 / .72 }, // taller phone
+    { width: 1440 / 1.6, height: 900 / 1.6 }, // desktop
+  ];
+  for (const screen of screens) {
+    const view = camera.create(900, 500, { view: () => screen, cover });
+    const covered = () => {
+      const { zoom, x, y } = view.transform(0);
+      // Visible world rectangle: the canvas centre is world (450 - x / zoom ...), derived from transform().
+      const centre = { x: (450 - x) / zoom, y: (250 - y) / zoom };
+      const half = { x: screen.width / (2 * zoom), y: screen.height / (2 * zoom) };
+      return centre.x - half.x >= cover.left - 1e-9 && centre.x + half.x <= cover.right + 1e-9
+        && centre.y - half.y >= cover.top - 1e-9 && centre.y + half.y <= cover.bottom + 1e-9;
+    };
+    view.moveAnchor({ x: 450, y: 250 }, { x: 450, y: 250 }, .01); // zoom out as far as allowed
+    assert.ok(covered(), "widest zoom");
+    for (const [dx, dy] of [[5000, 0], [-5000, 0], [0, 5000], [0, -5000], [5000, 5000], [-5000, -5000]]) {
+      view.moveAnchor({ x: 450, y: 250 }, { x: 450 + dx, y: 250 + dy });
+      assert.ok(covered(), "pan " + dx + "," + dy);
+    }
+    view.reset();
+    assert.ok(covered(), "reset");
+  }
+  // Desktop keeps the existing range: zooming out still reaches .65.
+  const desktop = camera.create(900, 500, { view: () => screens[2], cover });
+  desktop.moveAnchor({ x: 450, y: 250 }, { x: 450, y: 250 }, .01);
+  assert.equal(desktop.transform(0).zoom, .65);
+  // Without a view the camera behaves as before.
+  const plain = camera.create(900, 500);
+  plain.moveAnchor({ x: 450, y: 250 }, { x: 450, y: 250 }, .01);
+  assert.equal(plain.transform(0).zoom, .65);
 });

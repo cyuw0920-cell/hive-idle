@@ -49,8 +49,30 @@ async function launch(chromePath) {
     throw new Error("Chrome 未能啟動（等待 DevTools 連接埠逾時）：" + chromePath);
   }
   const targets = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json();
-  const page = targets.find((target) => target.type === "page");
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  const first = targets.find((target) => target.type === "page");
+  const page = await connect(first.webSocketDebuggerUrl);
+  // A second real tab in the same browser profile (shares localStorage and storage events with the first).
+  page.newTab = async () => {
+    const target = await (await fetch("http://127.0.0.1:" + port + "/json/new?about:blank", { method: "PUT" })).json();
+    const tab = await connect(target.webSocketDebuggerUrl);
+    tab.close = async () => {
+      try { await tab.send("Page.close"); } catch {}
+      tab.socket.close();
+    };
+    return tab;
+  };
+  const closeConnection = page.close;
+  page.close = async () => {
+    await closeConnection();
+    proc.kill();
+    await sleep(200);
+    try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+  };
+  return page;
+}
+
+async function connect(url) {
+  const ws = new WebSocket(url);
   await new Promise((resolve, reject) => {
     ws.addEventListener("open", resolve, { once: true });
     ws.addEventListener("error", reject, { once: true });
@@ -93,6 +115,7 @@ async function launch(chromePath) {
   const page$ = {
     errors,
     send,
+    socket: ws,
     async viewport(width, height, mobile = false) {
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
       await send("Emulation.setTouchEmulationEnabled", { enabled: mobile, maxTouchPoints: mobile ? 5 : 1 });
@@ -101,6 +124,15 @@ async function launch(chromePath) {
       const loaded = once("Page.loadEventFired");
       await send("Page.navigate", { url });
       await loaded;
+    },
+    async reload() {
+      const loaded = once("Page.loadEventFired");
+      await send("Page.reload", {});
+      await loaded;
+    },
+    // Runs in every document this tab loads from now on, before the page's own scripts.
+    async beforeLoad(source) {
+      await send("Page.addScriptToEvaluateOnNewDocument", { source });
     },
     async eval(expression) {
       const result = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
@@ -125,9 +157,6 @@ async function launch(chromePath) {
     async close() {
       try { await send("Browser.close"); } catch {}
       ws.close();
-      proc.kill();
-      await sleep(200);
-      try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
     },
   };
   return page$;

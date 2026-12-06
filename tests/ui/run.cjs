@@ -16,12 +16,15 @@ const types = {
 function serve() {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://localhost");
-    const file = path.join(root, decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname));
+    // /cached/… serves the same files with a cache lifetime, like GitHub Pages; everything else is no-store.
+    const cached = url.pathname.startsWith("/cached/");
+    const pathname = cached ? url.pathname.slice("/cached".length) : url.pathname;
+    const file = path.join(root, decodeURIComponent(pathname === "/" ? "/index.html" : pathname));
     if (!file.startsWith(root) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
       response.writeHead(404).end();
       return;
     }
-    response.writeHead(200, { "content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": "no-store" });
+    response.writeHead(200, { "content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": cached ? "max-age=600" : "no-store" });
     fs.createReadStream(file).pipe(response);
   });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));

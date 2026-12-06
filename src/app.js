@@ -17,7 +17,10 @@
   const worldContext = worldCanvas.getContext("2d");
   const worldSize = { width: settings.width, height: settings.height };
   let viewportMap = { scale: 1, x: 0, y: 0 };
-  const camera = WorldCamera.attach(worldCanvas, inspectPoint, () => viewportMap, worldSize);
+  // The 2D environment covers one world size on every side of the frame (meadow.js drawBackground mirrors the
+  // meadow 3×3). GAME-032 R5: the camera keeps the screen inside it, also on tall phone screens.
+  const environmentCover = { left: -worldSize.width, top: -worldSize.height, right: 2 * worldSize.width, bottom: 2 * worldSize.height };
+  const camera = WorldCamera.attach(worldCanvas, inspectPoint, () => viewportMap, worldSize, environmentCover);
   const renderMeadow = Meadow.create(worldCanvas);
   const renderSlice = HiveSlice.create(worldCanvas, HiveContents.draw);
   const levelSummary = byId("layer-summary");
@@ -278,7 +281,8 @@
 
     if (state.events[0] === lastEvent) return;
     lastEvent = state.events[0];
-    const rows = state.events.slice(0, offlineNote ? 4 : 5).map((event) => {
+    // GAME-032 R4: the newest 10 lines (the offline note counts as one of them).
+    const rows = state.events.slice(0, offlineNote ? 9 : 10).map((event) => {
       const row = document.createElement("li");
       const stamp = document.createElement("time");
       const seconds = Math.floor(event.tick * settings.stepMs / 1000);
@@ -464,25 +468,33 @@
       byId("pane-cell").append(components.cell);
       byId("pane-activity").append(components.activity);
       byId("system-tabs-home").append(components.system);
-      // GAME-031 R4.6: narrow screens show the save status under the 2D／3D／centre buttons.
-      byId("save-dock").append(components.save);
     } else {
       byId("hive-info-home").append(components.hive);
       byId("cell-info-home").append(components.cell);
       byId("activity-home").append(components.activity);
       byId("system-home").append(components.system);
-      byId("save-home").append(components.save);
       setSystemOpen(false);
     }
+    // The round floor button is persistent only on narrow screens (GAME-032 R1).
+    setPanel("left", !byId("left-panel").classList.contains("collapsed"));
   }
+
+  const panelNames = { left: "樓層導航", right: "觀察日誌" };
+  // GAME-032 R1: on narrow screens the round floor button stays visible and both opens and closes the panel.
+  const persistentButton = (name) => name === "left" && game.dataset.layout === "compact";
 
   function setPanel(name, open) {
     const panel = byId(name + "-panel");
     const toggle = byId(name + "-toggle");
+    const reopen = byId(name + "-reopen");
     panel.classList.toggle("collapsed", !open);
     panel.inert = !open;
     toggle.setAttribute("aria-expanded", String(open));
-    byId(name + "-reopen").hidden = open;
+    reopen.hidden = open && !persistentButton(name);
+    reopen.setAttribute("aria-expanded", String(open));
+    const label = (open ? "收合" : "展開") + panelNames[name];
+    reopen.setAttribute("aria-label", label);
+    reopen.title = label;
   }
 
   function setSystemOpen(open) {
@@ -516,7 +528,7 @@
   new ResizeObserver(([entry]) => {
     game.style.setProperty("--topbar-height", Math.ceil(entry.target.getBoundingClientRect().height) + "px");
   }).observe(byId("topbar"));
-  // Narrow screens: the floor list must stay below the save status in the top-left corner.
+  // The floor list must stay below the save status in the top-left corner.
   new ResizeObserver(() => {
     const dock = byId("save-dock").getBoundingClientRect();
     game.style.setProperty("--save-bottom", Math.ceil(dock.height ? dock.bottom : 0) + "px");
@@ -551,8 +563,12 @@
   for (const name of ["left", "right"]) {
     byId(name + "-toggle").addEventListener("click", () => setPanel(name, false));
     byId(name + "-reopen").addEventListener("click", () => {
+      if (!byId(name + "-panel").classList.contains("collapsed")) {
+        setPanel(name, false);
+        return;
+      }
       setPanel(name, true);
-      byId(name + "-toggle").focus({ preventScroll: true });
+      if (!persistentButton(name)) byId(name + "-toggle").focus({ preventScroll: true });
     });
   }
   // GAME-031 R4.4: reload straight away. Progress after the last successful save is lost (accepted by the owner).
@@ -580,10 +596,19 @@
     if (document.hidden) saveNow();
   });
   window.addEventListener("pagehide", saveNow);
+  // Another tab wrote the save: lock. Compare what storage holds now, not the event's own value (GAME-032 R6):
+  // after a reload, the previous page's last writes can reach the new page late, when storage already holds the
+  // new page's own save. Those stale events are not a conflict; a real other tab leaves a different value.
   window.addEventListener("storage", (event) => {
-    if (writable && (event.key === saves.key || event.key === null) && event.newValue !== savedRaw) {
-      lockSave("另一分頁更新了存檔，請重新整理");
+    if (!writable || (event.key !== saves.key && event.key !== null)) return;
+    let current;
+    try {
+      current = localStorage.getItem(saves.key);
+    } catch {
+      lockSave("瀏覽器儲存不可用");
+      return;
     }
+    if (current !== savedRaw) lockSave("另一分頁更新了存檔，請重新整理");
   });
 
   placeComponents();

@@ -48,7 +48,9 @@
 
   // GAME-031 R8: the player-facing text of one cell. No internal cell index or worker IDs, and
   // "show only what is there": quantities are hidden at 0, while a progress toward a live requirement
-  // (feeds, the meal being delivered, the queen's wait) shows even at 0/N. A cell with nothing reads 空巢房.
+  // (feeds, the meal being delivered, the queen's wait) shows even at 0/N.
+  // GAME-032 R2: plain container words. A cell that is not raising brood lists its contents (花蜜, 蜂蜜),
+  // or 空格 when it holds nothing, and always its 容量 used／36, 0 included.
   function cellInfo(state, index, stepMs) {
     const parts = [];
     const quantity = (label, value, suffix = "") => { if (value > 0) parts.push(label + " " + value + suffix); };
@@ -57,15 +59,17 @@
     const fanners = state.bees.filter((bee) => bee.phase === "fan" && bee.cell === index).length;
     const porters = state.bees.filter((bee) => bee.phase === "haul"
       && (bee.cell === index || bee.haul.target === index || bee.haul.source === index)).length;
-    if (room) {
-      const amount = HiveStorage.amount(room);
-      quantity("未成熟花蜜", amount - room.honey);
-      quantity("成熟蜂蜜", room.honey);
-      if (amount > 0) parts.push("已用 " + amount + "／" + HiveStorage.cellCapacity);
-      if (HiveStorage.processable(room)) parts.push("可搧蜜");
-      else if (room.honey < amount) parts.push("未滿格");
+    if (room || !young) {
+      const amount = room ? HiveStorage.amount(room) : 0;
+      const honey = room ? room.honey : 0;
+      quantity("花蜜", amount - honey);
+      quantity("蜂蜜", honey);
+      if (!parts.length) parts.push("空格");
+      parts.push("容量 " + amount + "／" + HiveStorage.cellCapacity);
+      if (room && HiveStorage.processable(room)) parts.push("可搧蜜");
+      else if (honey < amount) parts.push("未滿格");
       quantity("搧蜜工蜂", fanners, " 隻");
-    } else if (young) {
+    } else {
       const stage = Nursery.stage(young, state.tick);
       parts.push({ egg: "卵", larva: "幼蟲", capped: "育幼封蓋" }[stage]);
       if (stage === "larva") {
@@ -78,7 +82,7 @@
     }
     if (state.queen.cell === index && state.queen.wait) parts.push("女王等待蜂蜜 " + state.queen.wait.got + "／" + state.queen.wait.need);
     quantity("搬蜜工蜂", porters, " 隻");
-    const [title = "空巢房", ...rest] = parts;
+    const [title, ...rest] = parts;
     return { title, details: rest.join(" · ") };
   }
 
