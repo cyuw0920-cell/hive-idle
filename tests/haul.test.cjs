@@ -87,44 +87,70 @@ test("a larva pauses without a meal, keeps finished meals, and continues after f
   assert.ok(nursery.ageOf(state.brood[0], state.tick) > nursery.times.egg);
 });
 
-test("honey is debited at pickup, lost if that bee dies, and kept if the bee dies first", () => {
-  const state = colonyOf(5, [day]);
-  honey(state, 4, 6);
+function driveHaul(state, source = 4) {
+  honey(state, source, 6);
   state.queen.layAt = state.tick;
   state.queen.wait = { need: 6, got: 0 };
-  const bee = state.bees[0];
-  const travel = colony.interiorTravel(state, bee.id, 4);
-  bee.phase = "haul";
-  bee.target = null;
-  bee.cargo = 0;
-  bee.elapsed = travel;
-  bee.cell = 4;
-  bee.haul = { role: "queen", target: 1, source: 4, take: 6, picked: false };
-  colony.advance(state, 1);
-  assert.equal(storage.summary(state).honey, 0);
-  assert.equal(bee.cargo, 6);
+  state.bees[0].elapsed = colony.settings.restTicks - 1;
+  let guard = 0;
+  while (state.bees[0].phase !== "haul" && guard < 20) {
+    colony.advance(state, 1);
+    guard++;
+  }
+  return state.bees[0];
+}
+
+test("honey is debited at pickup, lost if that bee dies, and kept if the bee dies first", () => {
+  const state = colonyOf(5, [day]);
+  const bee = driveHaul(state);
+  assert.equal(bee.haul.picked, false);
+  assert.equal(storage.summary(state).honey, 6);
+  let guard = 0;
+  while (bee.phase === "haul" && !bee.haul.picked && guard < 200) {
+    colony.advance(state, 1);
+    guard++;
+  }
   assert.equal(bee.haul.picked, true);
+  assert.equal(bee.cargo, 6);
+  assert.equal(storage.summary(state).honey, 0);
   bee.lifespanTicks = state.tick - bee.bornAt;
   colony.advance(state, 1);
   assert.equal(state.bees.length, 0);
   assert.equal(storage.summary(state).honey, 0);
   assert.equal(state.brood.length, 0);
 
-  const early = colonyOf(5, [day]);
-  honey(early, 4, 6);
-  early.queen.layAt = early.tick;
-  early.queen.wait = { need: 6, got: 0 };
-  const doomed = early.bees[0];
-  doomed.phase = "haul";
-  doomed.target = null;
-  doomed.cargo = 0;
-  doomed.elapsed = 0;
-  doomed.cell = 4;
-  doomed.haul = { role: "queen", target: 1, source: 4, take: 6, picked: false };
-  doomed.lifespanTicks = early.tick - doomed.bornAt;
-  colony.advance(early, 1);
-  assert.equal(early.bees.length, 0);
-  assert.equal(storage.summary(early).honey, 6);
+  for (const stage of ["toSource", "pickup"]) {
+    const early = colonyOf(5, [day]);
+    const doomed = driveHaul(early);
+    let steps = 0;
+    while (doomed.phase === "haul" && doomed.haul.stage !== stage && steps < 200) {
+      colony.advance(early, 1);
+      steps++;
+    }
+    assert.equal(doomed.haul.stage, stage);
+    assert.equal(storage.summary(early).honey, 6);
+    doomed.lifespanTicks = early.tick - doomed.bornAt;
+    colony.advance(early, 1);
+    assert.equal(early.bees.length, 0);
+    assert.equal(storage.summary(early).honey, 6);
+  }
+
+  const feeding = colonyOf(5, [day]);
+  const nurse = driveHaul(feeding);
+  let feedingSteps = 0;
+  while (nurse.phase === "haul" && nurse.haul.stage !== "feed" && feedingSteps < 200) {
+    colony.advance(feeding, 1);
+    feedingSteps++;
+  }
+  assert.equal(nurse.haul.stage, "feed");
+  assert.equal(nurse.cargo, 6);
+  assert.equal(storage.summary(feeding).honey, 0);
+  assert.equal(feeding.brood.length, 0);
+  nurse.lifespanTicks = feeding.tick - nurse.bornAt;
+  colony.advance(feeding, 1);
+  assert.equal(feeding.bees.length, 0);
+  assert.equal(storage.summary(feeding).honey, 0);
+  assert.equal(feeding.brood.length, 0);
 });
 
 test("picked-up cargo survives a save and matches a continuous run", () => {
@@ -142,7 +168,7 @@ test("picked-up cargo survives a save and matches a continuous run", () => {
   assert.ok(carrier);
   const saved = saves.read(saves.write(state, 20));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 10);
+  assert.equal(saved.save.saveVersion, 11);
   assert.deepEqual(saved.save.state, state);
   const live = structuredClone(state);
   colony.advance(live, 30);
@@ -231,7 +257,7 @@ test("a v8 save keeps its honey, credits larva gates already passed, and does no
   const loaded = saves.read(JSON.stringify(raw));
   assert.equal(loaded.kind, "ready");
   assert.equal(loaded.sourceVersion, 8);
-  assert.equal(loaded.save.saveVersion, 10);
+  assert.equal(loaded.save.saveVersion, 11);
   assert.equal(loaded.save.state.queen.wait, null);
   assert.equal(loaded.save.state.brood.length, brood);
   assert.equal(loaded.save.state.brood[0].feeds, 1);
@@ -284,6 +310,72 @@ test("a waiting queen keeps the last usable store from taking her chosen room", 
   state.brood = [{ cell: 2, bornAt: 0, feeds: 0, paused: 0 }];
   assert.equal(storage.deposit(state, 1), 0);
   assert.equal(state.stores[1], null);
+});
+
+test("pickup and feeding wait out their own dwell, and the picture uses that progress", () => {
+  const state = colonyOf(6, [day]);
+  const bee = driveHaul(state, 3);
+  const started = state.tick;
+  let pickupAt = 0;
+  let takenAt = 0;
+  let feedAt = 0;
+  let laidAt = 0;
+  for (let guard = 0; guard < 400 && !laidAt; guard++) {
+    const honeyBefore = storage.summary(state).honey;
+    const stage = bee.haul && bee.haul.stage;
+    colony.advance(state, 1);
+    if (!pickupAt && bee.haul && bee.haul.stage === "pickup") pickupAt = state.tick;
+    if (!takenAt && bee.cargo > 0) {
+      takenAt = state.tick;
+      assert.equal(honeyBefore - storage.summary(state).honey, bee.cargo);
+      assert.equal(stage === "pickup" || bee.haul.stage !== "pickup", true);
+    }
+    if (!feedAt && bee.haul && bee.haul.stage === "feed") feedAt = state.tick;
+    if (state.brood.length) laidAt = state.tick;
+    if (bee.phase === "haul" && bee.cargo === 0) assert.equal(storage.summary(state).honey, 6);
+  }
+  assert.equal(takenAt - pickupAt, colony.combMotion.pickupTicks);
+  assert.equal(laidAt - feedAt, colony.combMotion.feedTicks);
+  assert.ok(started < pickupAt && pickupAt < takenAt && takenAt < feedAt && feedAt < laidAt);
+  const replay = colonyOf(6, [day]);
+  driveHaul(replay, 3);
+  while (replay.bees[0].haul?.stage !== "toTarget") colony.advance(replay, 1);
+  const saved = saves.read(saves.write(replay, 30));
+  const live = structuredClone(replay);
+  colony.advance(live, 25);
+  saves.catchUp(saved.save, 30 + 25 * colony.settings.stepMs);
+  assert.deepEqual(saved.save.state, live);
+  const layer = replay.hive3d.cells[replay.bees[0].haul.source].layer;
+  const carried = interior.present(replay, layer).find((mark) => mark.id === replay.bees[0].id);
+  assert.equal(carried.carrying, true);
+  assert.equal(replay.bees[0].cargo > 0, true);
+});
+
+test("a v10 in-flight haul keeps its cargo and does not take honey while migrating", () => {
+  const state = colonyOf(9, [day]);
+  honey(state, 5, 6);
+  state.queen.layAt = state.tick;
+  state.queen.wait = { need: 6, got: 0 };
+  let guard = 0;
+  while (!state.bees.some((bee) => bee.phase === "haul" && bee.cargo > 0) && guard < 400) {
+    colony.advance(state, 1);
+    guard++;
+  }
+  const raw = JSON.parse(saves.write(state, 40));
+  raw.saveVersion = 10;
+  for (const bee of raw.state.bees) {
+    delete bee.pose;
+    if (!bee.haul) continue;
+    delete bee.haul.stage;
+    delete bee.haul.walk;
+  }
+  const loaded = saves.read(JSON.stringify(raw));
+  assert.equal(loaded.kind, "ready");
+  assert.equal(loaded.sourceVersion, 10);
+  assert.equal(loaded.save.saveVersion, 11);
+  const carrier = loaded.save.state.bees.find((bee) => bee.cargo > 0);
+  assert.equal(carrier.haul.stage === "toTarget" || carrier.haul.stage === "feed", true);
+  assert.equal(storage.summary(loaded.save.state).honey, storage.summary(state).honey);
 });
 
 test("an actual GAME-025 snapshot round-trips through v8 migration", () => {

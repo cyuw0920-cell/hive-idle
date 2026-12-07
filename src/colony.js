@@ -5,6 +5,7 @@
   const nursery = typeof module === "object" ? require("./nursery.js") : Nursery;
   const weather = typeof module === "object" ? require("./weather.js") : HiveWeather;
   const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
+  const comb = typeof module === "object" ? require("./comb-walk.js") : CombWalk;
   const maxCells = 192;
   const settings = Object.freeze({
     stepMs: 100, width: 900, height: 500, hexRadius: 32, hiveRadius: 8,
@@ -73,10 +74,34 @@
   }
 
   function haulTravel(state, bee) {
-    const { source, target, picked } = bee.haul;
-    if (!picked) return interiorTravel(state, bee.id, source);
+    const haul = bee.haul;
+    if (!haul) return 0;
+    if (haul.stage === "pickup") return comb.motion.pickupTicks;
+    if (haul.stage === "feed") return comb.motion.feedTicks;
+    if (haul.walk) return haul.walk.steps;
+    if (!haul.picked) return interiorTravel(state, bee.id, haul.source);
+    return Math.max(1, interiorDistance(state.hive3d.cells[haul.source], state.hive3d.cells[haul.target]));
+  }
+
+  function entranceIndex(state) {
     const cells = state.hive3d.cells;
-    return Math.max(1, interiorDistance(cells[source], cells[target]));
+    let chosen = cells[0];
+    let index = 0;
+    cells.forEach((cell, cellIndex) => {
+      if (cell.r === 0 && cell.layer === 0 && cell.q < chosen.q) {
+        chosen = cell;
+        index = cellIndex;
+      }
+    });
+    return index;
+  }
+
+  function ensurePose(state, bee) {
+    if (comb.validPose(bee.pose, state.hive3d.cells.length)) return bee.pose;
+    const count = state.hive3d.cells.length;
+    const anchor = Math.floor(lifeDraw(state.hive3d.seed, bee.id, 0x24c1ab) * count) % count;
+    bee.pose = { cell: anchor, k: bee.id % 6, s: (bee.id * 3) % comb.motion.ticksPerEdge };
+    return bee.pose;
   }
   const worker = () => ({ phase: "rest", elapsed: 0, target: null, cargo: 0 });
   const ticksPerDay = 120_000 / settings.stepMs;
@@ -223,6 +248,7 @@
       if (++bee.elapsed < unloadTimeout) (byId ??= new Map()).set(bee.id, bee);
       else {
         Object.assign(bee, worker());
+        bee.pose = comb.workPose(entranceIndex(state));
         bee.waterRestUntil = state.tick + 240;
         record(state, "採水蜂久候無蜂接水，結束這趟採水。");
       }
@@ -245,12 +271,14 @@
           if (!donor.cargo) {
             if (donor.elapsed > 16) donor.waterRestUntil = state.tick + 12;
             Object.assign(donor, worker());
+            donor.pose = comb.workPose(entranceIndex(state));
             byId.delete(donor.id);
           }
         }
       }
       delete receiver.waterFrom;
       Object.assign(receiver, worker());
+      receiver.pose = comb.workPose(entranceIndex(state));
       receiver.elapsed = -1; // The receiver spends this tick completing the handoff.
     }
     const delay = stock <= Math.floor(waterCapacity(workers) / 4) ? 6 : 18;
@@ -399,38 +427,171 @@
     return chosen;
   }
 
-  function releaseFan(bee, rush) {
+  function releaseFan(state, bee, rush) {
+    const travel = Number.isInteger(bee.cell) ? interiorTravel(state, bee.id, bee.cell) : 0;
+    const mix = travel <= 0 ? 1 : Math.min(1, bee.elapsed / travel);
+    const pose = bee.pose && Number.isInteger(bee.cell)
+      ? comb.poseOnPath(state.hive3d.cells, bee.pose, bee.cell, mix)
+      : bee.pose;
     delete bee.cell;
     delete bee.haul;
     Object.assign(bee, worker());
+    if (pose) bee.pose = pose;
     if (rush) bee.elapsed = settings.restTicks - 1;
   }
 
-  function startFan(bee, cell) {
+  function startFan(state, bee, cell) {
+    ensurePose(state, bee);
+    const pose = comb.clonePose(bee.pose);
     bee.phase = "fan";
     bee.target = null;
     bee.cargo = 0;
     bee.cell = cell;
     bee.elapsed = 0;
     delete bee.haul;
+    bee.pose = pose;
   }
 
   function releaseHaul(state, bee, rush) {
     if (bee.cargo > 0) storage.deposit(state, bee.cargo, true);
+    const pose = bee.pose ? comb.clonePose(bee.pose) : null;
     bee.cargo = 0;
     delete bee.cell;
     delete bee.haul;
     Object.assign(bee, worker());
+    if (pose) bee.pose = pose;
+    else ensurePose(state, bee);
     if (rush) bee.elapsed = settings.restTicks - 1;
   }
 
-  function startHaul(bee, job) {
+  function arriveTravel(state, bee) {
+    const goal = bee.haul.stage === "toSource" ? bee.haul.source : bee.haul.target;
+    bee.pose = bee.haul.walk ? comb.arrivalPose(state.hive3d.cells, goal, bee.haul.walk) : comb.workPose(goal);
+    delete bee.haul.walk;
+    bee.haul.stage = bee.haul.stage === "toSource" ? "pickup" : "feed";
+    bee.elapsed = 0;
+  }
+
+  function beginLeg(state, bee, stage, goalCell) {
+    const walk = comb.plan(state.hive3d.cells, bee.pose, goalCell);
+    bee.haul.stage = stage;
+    bee.elapsed = 0;
+    if (walk.steps <= 0) {
+      arriveTravel(state, bee);
+      return;
+    }
+    bee.haul.walk = walk;
+  }
+
+  function finishDwell(state, bee) {
+    if (bee.haul.stage === "pickup") {
+      const got = storage.takeHoney(state, bee.haul.source, bee.haul.take);
+      if (!got) {
+        releaseHaul(state, bee, false);
+        return;
+      }
+      bee.cargo = got;
+      bee.haul.picked = true;
+      bee.haul.take = got;
+      bee.cell = bee.haul.target;
+      beginLeg(state, bee, "toTarget", bee.haul.target);
+      return;
+    }
+    giveHaul(state, bee);
+    releaseHaul(state, bee, false);
+  }
+
+  function stepHaul(state, bee) {
+    const haul = bee.haul;
+    if (haul.stage !== "toSource" && haul.stage !== "pickup" && haul.stage !== "toTarget" && haul.stage !== "feed") {
+      beginLeg(state, bee, haul.picked ? "toTarget" : "toSource", haul.picked ? haul.target : haul.source);
+      return;
+    }
+    if (haul.stage === "toSource" || haul.stage === "toTarget") {
+      const steps = haul.walk ? haul.walk.steps : 0;
+      const goal = haul.stage === "toSource" ? haul.source : haul.target;
+      if (bee.elapsed >= steps) {
+        arriveTravel(state, bee);
+        return;
+      }
+      bee.elapsed++;
+      bee.pose = comb.poseAt(state.hive3d.cells, haul.walk, bee.elapsed, goal);
+      if (bee.elapsed >= steps) arriveTravel(state, bee);
+      return;
+    }
+    const dwell = haul.stage === "pickup" ? comb.motion.pickupTicks : comb.motion.feedTicks;
+    if (bee.elapsed >= dwell) {
+      finishDwell(state, bee);
+      return;
+    }
+    bee.elapsed++;
+    if (bee.elapsed >= dwell) finishDwell(state, bee);
+  }
+
+  function startHaul(state, bee, job) {
+    ensurePose(state, bee);
     bee.phase = "haul";
     bee.target = null;
     bee.cargo = 0;
-    bee.elapsed = 0;
     bee.cell = job.source;
-    bee.haul = { role: job.role, target: job.target, source: job.source, take: job.take, picked: false };
+    bee.haul = { role: job.role, target: job.target, source: job.source, take: job.take, picked: false, stage: "toSource" };
+    beginLeg(state, bee, "toSource", job.source);
+  }
+
+  function migrateCombWalk(state) {
+    for (const bee of state.bees) {
+      if (bee.phase !== "haul" || !bee.haul || bee.haul.stage) continue;
+      const haul = bee.haul;
+      const cells = state.hive3d.cells;
+      const old = haul.picked
+        ? Math.max(1, interiorDistance(cells[haul.source], cells[haul.target]))
+        : interiorTravel(state, bee.id, haul.source);
+      const arrived = bee.elapsed >= old;
+      ensurePose(state, bee);
+      if (!haul.picked) {
+        if (arrived || old <= 0) {
+          haul.stage = "pickup";
+          bee.elapsed = 0;
+          bee.pose = comb.workPose(haul.source);
+          delete haul.walk;
+          continue;
+        }
+        const walk = comb.plan(cells, bee.pose, haul.source);
+        bee.elapsed = Math.min(walk.steps, Math.floor(bee.elapsed / old * walk.steps));
+        if (bee.elapsed >= walk.steps) {
+          haul.stage = "pickup";
+          bee.elapsed = 0;
+          bee.pose = comb.workPose(haul.source);
+          delete haul.walk;
+        } else {
+          haul.stage = "toSource";
+          haul.walk = walk;
+          bee.pose = comb.poseAt(cells, walk, bee.elapsed, haul.source);
+        }
+        continue;
+      }
+      if (arrived) {
+        haul.stage = "feed";
+        bee.elapsed = 0;
+        bee.pose = comb.workPose(haul.target);
+        delete haul.walk;
+        continue;
+      }
+      const from = comb.workPose(haul.source);
+      const walk = comb.plan(cells, from, haul.target);
+      bee.pose = from;
+      bee.elapsed = Math.min(walk.steps, Math.floor(bee.elapsed / old * walk.steps));
+      if (!walk.steps || bee.elapsed >= walk.steps) {
+        haul.stage = "feed";
+        bee.elapsed = 0;
+        bee.pose = comb.workPose(haul.target);
+        delete haul.walk;
+      } else {
+        haul.stage = "toTarget";
+        haul.walk = walk;
+        bee.pose = comb.poseAt(cells, walk, bee.elapsed, haul.target);
+      }
+    }
   }
 
   function claimSource(left, amount) {
@@ -587,6 +748,7 @@
     }
     delete bee.cell;
     Object.assign(bee, worker());
+    bee.pose = comb.workPose(entranceIndex(state));
   }
 
   function advanceWorkers(state, workers, room, raining, capacity, water) {
@@ -677,8 +839,12 @@
     // Later workers in this tick see the reservations and deliveries of earlier workers.
     for (const bee of state.bees) {
       if (bee.phase === "unload" || bee.phase === "receive") continue;
+      if (bee.phase === "rest" || bee.phase === "fan" || bee.phase === "haul") ensurePose(state, bee);
       if (receiveAssign.has(bee.id)) {
-        if (bee.phase === "fan") releaseFan(bee, false);
+        if (bee.phase === "fan") releaseFan(state, bee, false);
+        delete bee.pose;
+        delete bee.cell;
+        delete bee.haul;
         bee.phase = "receive";
         bee.elapsed = 0;
         bee.waterFrom = receiveAssign.get(bee.id);
@@ -688,10 +854,14 @@
         bee.recall = { phase: bee.phase, elapsed: bee.elapsed + 1 };
         bee.phase = "shelter";
         bee.elapsed = 0;
+        delete bee.pose;
         continue;
       }
       if (bee.phase === "fan" && haulAssign.has(bee.id)) {
-        startHaul(bee, haulAssign.get(bee.id));
+        const travel = interiorTravel(state, bee.id, bee.cell);
+        const mix = travel <= 0 ? 1 : Math.min(1, bee.elapsed / travel);
+        bee.pose = comb.poseOnPath(state.hive3d.cells, bee.pose, bee.cell, mix);
+        startHaul(state, bee, haulAssign.get(bee.id));
         continue;
       }
       if (bee.phase === "haul") {
@@ -701,42 +871,18 @@
           continue;
         }
         if (!bee.haul.picked && (job.source !== bee.haul.source || job.target !== bee.haul.target || job.role !== bee.haul.role)) {
-          startHaul(bee, job);
+          startHaul(state, bee, job);
           continue;
         }
-        if (!bee.haul.picked) {
-          const travel = haulTravel(state, bee);
-          if (bee.elapsed >= travel) {
-            const got = storage.takeHoney(state, bee.haul.source, bee.haul.take);
-            if (!got) {
-              releaseHaul(state, bee, false);
-              continue;
-            }
-            bee.cargo = got;
-            bee.haul.picked = true;
-            bee.haul.take = got;
-            bee.cell = bee.haul.target;
-            bee.elapsed = 0;
-            continue;
-          }
-          bee.elapsed++;
-          continue;
-        }
-        const travel = haulTravel(state, bee);
-        if (bee.elapsed >= travel) {
-          giveHaul(state, bee);
-          releaseHaul(state, bee, false);
-          continue;
-        }
-        bee.elapsed++;
+        stepHaul(state, bee);
         continue;
       }
       if (bee.phase === "fan") {
         const cell = fanAssign.get(bee.id);
         if (cell === undefined) {
-          releaseFan(bee, fieldIds.has(bee.id));
+          releaseFan(state, bee, fieldIds.has(bee.id));
         } else if (cell !== bee.cell) {
-          startFan(bee, cell);
+          startFan(state, bee, cell);
           continue;
         } else {
           const travel = interiorTravel(state, bee.id, bee.cell);
@@ -745,19 +891,26 @@
             storage.fan(state, bee.cell);
           }
           bee.elapsed++;
-          if (!storage.processable(state.stores[bee.cell])) releaseFan(bee, false);
+          if (!storage.processable(state.stores[bee.cell])) releaseFan(state, bee, false);
           continue;
         }
       }
       bee.elapsed++;
       const duration = bee.phase === "shelter" ? shelterTicks(bee) : phaseTicks(bee.phase, bee.target);
-      if (bee.elapsed < duration) continue;
+      if (bee.elapsed < duration) {
+        if (bee.phase === "rest") bee.pose = comb.advanceRing(bee.pose);
+        continue;
+      }
       bee.elapsed = 0;
       switch (bee.phase) {
         case "rest":
-          if (haulAssign.has(bee.id)) startHaul(bee, haulAssign.get(bee.id));
-          else if (fanAssign.has(bee.id)) startFan(bee, fanAssign.get(bee.id));
-          else if (fieldIds.has(bee.id)) dispatchWorker(state, bee, trips, workers);
+          if (haulAssign.has(bee.id)) startHaul(state, bee, haulAssign.get(bee.id));
+          else if (fanAssign.has(bee.id)) startFan(state, bee, fanAssign.get(bee.id));
+          else if (fieldIds.has(bee.id)) {
+            dispatchWorker(state, bee, trips, workers);
+            if (bee.phase === "rest") bee.pose = comb.advanceRing(bee.pose);
+            else delete bee.pose;
+          } else bee.pose = comb.advanceRing(bee.pose);
           break;
         case "outbound":
           bee.phase = "gather";
@@ -768,6 +921,7 @@
         case "shelter":
           delete bee.recall;
           Object.assign(bee, worker());
+          bee.pose = comb.workPose(entranceIndex(state));
           break;
         case "inbound":
           deliverCargo(state, bee, trips);
@@ -845,7 +999,7 @@
     capacity: nursery.capacity, expansionCost, buildDelay, stageTwo, initialState, advance, beePosition,
     shelterTicks, flightProgress, waterSites, isWaterTarget, waterLoad, waterCapacity, lowWater, initialWater,
     waterStock, seedHeldWater, heldWaterCapacity, receiveTicks, unloadTimeout,
-    lifeDraw, foragePreference, fieldBudget, interiorTravel, haulTravel, seatQuotas,
+    lifeDraw, foragePreference, fieldBudget, interiorTravel, haulTravel, migrateCombWalk, combMotion: comb.motion, seatQuotas,
   });
   if (typeof module === "object") module.exports = colony;
   else globalThis.Colony = colony;

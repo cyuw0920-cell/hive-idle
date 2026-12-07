@@ -2,6 +2,7 @@
   "use strict";
 
   const space = typeof module === "object" ? require("./hive-space.js") : HiveGrowth;
+  const comb = typeof module === "object" ? require("./comb-walk.js") : CombWalk;
   const times = Object.freeze({ egg: 350, larva: 650, capped: 800, lay: 620, move: 60, pause: 30 });
   const lifetime = times.egg + times.larva + times.capped;
   // Four meals, one field-load each, spread across the larva stage. Not a biological model.
@@ -99,6 +100,28 @@
       }
     }
     const settle = () => { for (const young of state.brood) holdHungry(young, tick); };
+    const finishCrawl = () => {
+      const arrived = comb.arrivalPose(state.hive3d.cells, queen.crawl.to, queen.crawl);
+      queen.cell = queen.crawl.to;
+      if (arrived.fromCell === undefined) {
+        delete queen.fromCell;
+        delete queen.fromK;
+      } else {
+        queen.fromCell = arrived.fromCell;
+        queen.fromK = arrived.fromK;
+      }
+      delete queen.crawl;
+      queen.moveAt = tick + times.move;
+    };
+    if (queen.crawl) {
+      const crawl = queen.crawl;
+      if (crawl.elapsed >= crawl.steps) finishCrawl();
+      else {
+        crawl.elapsed++;
+        if (crawl.elapsed >= crawl.steps) finishCrawl();
+      }
+      return settle();
+    }
     if (tick < queen.stayUntil) return settle();
 
     if (queen.wait) {
@@ -124,7 +147,6 @@
     }
 
     if (tick < queen.moveAt) return settle();
-    queen.moveAt = tick + times.move;
     const cells = state.hive3d.cells;
     const neighborKeys = new Set(space.adjacent(cells[queen.cell]).map(space.key));
     const neighbors = [];
@@ -133,10 +155,20 @@
     });
     const vacant = eligible ? neighbors.filter((index) => cellFree(state, index)) : [];
     const choices = vacant.length ? vacant : neighbors;
-    if (choices.length) {
-      const offset = Math.floor(tick / times.move) + (state.hive3d.seed % 97) + queen.cell;
-      const ordered = [...choices.slice(offset % choices.length), ...choices.slice(0, offset % choices.length)];
-      queen.cell = eligible && !vacant.length ? nextVacant(cells, queen.cell, ordered, (index) => cellFree(state, index)) ?? ordered[0] : ordered[0];
+    if (!choices.length) {
+      queen.moveAt = tick + times.move;
+      return settle();
+    }
+    const offset = Math.floor(tick / times.move) + (state.hive3d.seed % 97) + queen.cell;
+    const ordered = [...choices.slice(offset % choices.length), ...choices.slice(0, offset % choices.length)];
+    const dest = eligible && !vacant.length ? nextVacant(cells, queen.cell, ordered, (index) => cellFree(state, index)) ?? ordered[0] : ordered[0];
+    const from = comb.workPose(queen.cell);
+    const walk = comb.plan(cells, from, dest);
+    if (walk.steps <= 0) {
+      queen.cell = dest;
+      queen.moveAt = tick + times.move;
+    } else {
+      queen.crawl = { to: dest, elapsed: 0, from: walk.from, steps: walk.steps, legs: walk.legs };
     }
     settle();
   }

@@ -98,7 +98,12 @@ test("stock shares a reserved set of rooms with brood and queen seeks actual emp
   assert.equal(state.brood.length, previous.length);
   assert.equal(state.brood[0].cell, previous[0].cell);
   assert.equal(state.brood[0].bornAt, previous[0].bornAt);
-  colony.advance(state, 480);
+  state.buildAt = state.tick + 100000;
+  let laid = 0;
+  while (state.brood.length === previous.length && laid < 1200) {
+    colony.advance(state, 1);
+    laid++;
+  }
   assert.ok(state.brood.length > 1);
   assert.ok(state.brood.every(({ cell }) => state.stores[cell] === null));
   assert.ok(storage.summary(state).occupied + nursery.limit(state.cells.length) <= state.cells.length);

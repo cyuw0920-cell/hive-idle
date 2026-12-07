@@ -60,10 +60,9 @@
   function draw(ctx, cell, geometry, state) {
     const index = state.hive3d.cells.indexOf(cell);
     const young = state.brood.find((brood) => brood.cell === index);
-    const queen = index === state.queen.cell;
     const birth = state.emergence?.cell === index && state.tick - state.emergence.tick < 45;
     const room = state.stores[index];
-    if (!young && !queen && !birth && !room) return;
+    if (!young && !birth && !room) return;
     ctx.save();
     ctx.translate(geometry.x, geometry.y);
     ctx.scale(geometry.radius, geometry.radius);
@@ -97,14 +96,6 @@
       ctx.translate(.25 * progress, -.53 * progress);
       bee(ctx, false);
       ctx.restore();
-    }
-    if (queen) {
-      if (young || birth || room) {
-        ctx.translate(.46, .43);
-        ctx.scale(.78, .78);
-      }
-      if (state.tick < state.queen.stayUntil) oval(ctx, 0, 0, .63, .47, "#ffe4989a");
-      bee(ctx, true);
     }
     ctx.restore();
   }

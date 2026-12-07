@@ -93,6 +93,12 @@ test("rain still restores flowers, lays eggs, matures brood, and advances the qu
   assert.equal(state.queen.cell, 0);
   assert.equal(nursery.stage(state.brood[0], state.tick), "egg");
   colony.advance(state, nursery.times.pause + nursery.times.move);
+  assert.equal(state.queen.cell, 0);
+  let crawled = 0;
+  while (state.queen.cell === 0 && crawled < 80) {
+    colony.advance(state, 1);
+    crawled++;
+  }
   assert.notEqual(state.queen.cell, 0);
   assert.ok(state.bees.every((worker) => ["rest", "haul", "fan", "shelter"].includes(worker.phase)));
 });
