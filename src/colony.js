@@ -897,10 +897,8 @@
       }
       bee.elapsed++;
       const duration = bee.phase === "shelter" ? shelterTicks(bee) : phaseTicks(bee.phase, bee.target);
-      if (bee.elapsed < duration) {
-        if (bee.phase === "rest") bee.pose = comb.advanceRing(bee.pose);
-        continue;
-      }
+      // GAME-034: an idle bee stays on its spot; settleRest moves it there and keeps it (replaces the GAME-033 ring walk).
+      if (bee.elapsed < duration) continue;
       bee.elapsed = 0;
       switch (bee.phase) {
         case "rest":
@@ -908,9 +906,8 @@
           else if (fanAssign.has(bee.id)) startFan(state, bee, fanAssign.get(bee.id));
           else if (fieldIds.has(bee.id)) {
             dispatchWorker(state, bee, trips, workers);
-            if (bee.phase === "rest") bee.pose = comb.advanceRing(bee.pose);
-            else delete bee.pose;
-          } else bee.pose = comb.advanceRing(bee.pose);
+            if (bee.phase !== "rest") delete bee.pose;
+          }
           break;
         case "outbound":
           bee.phase = "gather";
@@ -928,6 +925,143 @@
           break;
       }
     }
+  }
+
+  // ---- GAME-034 idle (閒置待命) ----
+  // This is idle, not sleep: GAME-036 owns stamina and sleeping. An idle bee walks once to a spot and stays there.
+  // It borrows an empty cell when one is close, otherwise a free rim edge. The spot is drawn and reported only:
+  // cellFree, deposit, usable slots and every laying, storing or capacity rule ignore it. When a formal use
+  // takes the cell, that use happens on its own tick as before and the bee is woken to clear out.
+  // Spots are chosen only when a bee becomes idle or loses its spot, never by scanning every bee each tick.
+  const restReach = 4;
+  const restOrders = new WeakMap();
+  const unitCenter = (cell) => ({ x: Math.sqrt(3) * (cell.q + cell.r / 2), y: 1.5 * cell.r });
+
+  function restOrder(cells, from) {
+    let memory = restOrders.get(cells);
+    if (!memory || memory.length !== cells.length) {
+      memory = { length: cells.length, orders: new Map() };
+      restOrders.set(cells, memory);
+    }
+    if (!memory.orders.has(from)) {
+      const distance = cells.map((cell) => interiorDistance(cells[from], cell));
+      const order = cells.map((_, index) => index).sort((a, b) => distance[a] - distance[b] || a - b);
+      memory.orders.set(from, { order, distance });
+    }
+    return memory.orders.get(from);
+  }
+
+  // A cell an idle bee may not borrow: it holds stores or brood, the queen is on or heading to it, or a bee
+  // has just emerged from it.
+  function restBlocked(state, broodCells, index) {
+    const { queen, emergence } = state;
+    return !!state.stores[index] || broodCells.has(index) || queen.cell === index || queen.crawl?.to === index
+      || (emergence?.cell === index && state.tick - emergence.tick < 45);
+  }
+
+  function restKey(cells, rest) {
+    if (rest.cell !== undefined) return "c" + rest.cell;
+    return rest.spot.s > 0 && rest.spot.z === undefined ? comb.edgeKey(cells, rest.spot.cell, rest.spot.k) : null;
+  }
+
+  function placeRest(state, bee, taken, broodCells) {
+    const cells = state.hive3d.cells;
+    const pose = bee.pose;
+    const { order, distance } = restOrder(cells, pose.cell);
+    const here = comb.vertexXY(cells[pose.cell], pose.k, 1, unitCenter);
+    for (const index of order) {
+      if (distance[index] > restReach) break;
+      if (restBlocked(state, broodCells, index) || taken.has("c" + index)) continue;
+      let k = 0;
+      let best = Infinity;
+      for (let corner = 0; corner < 6; corner++) {
+        const point = comb.vertexXY(cells[index], corner, 1, unitCenter);
+        const gap = Math.hypot(point.x - here.x, point.y - here.y);
+        if (gap < best - 1e-9) {
+          best = gap;
+          k = corner;
+        }
+      }
+      const walk = comb.plan(cells, pose, index, k);
+      return { at: state.tick, walk, spot: { cell: index, k, s: 0 }, cell: index };
+    }
+    for (const index of order) {
+      for (let turn = 0; turn < 6; turn++) {
+        const k = (turn + bee.id) % 6;
+        if (taken.has(comb.edgeKey(cells, index, k))) continue;
+        const to = comb.plan(cells, pose, index, k);
+        const last = { kind: "rim", cell: index, k, s0: 0, s1: comb.motion.restSlot, ticks: comb.motion.restSlot };
+        const walk = { from: comb.clonePose(to.from), steps: to.steps + last.ticks, legs: [...to.legs, last] };
+        return { at: state.tick, walk, spot: { cell: index, k, s: comb.motion.restSlot } };
+      }
+    }
+    return { at: state.tick, walk: { from: comb.clonePose(pose), steps: 0, legs: [] }, spot: comb.clonePose(pose) };
+  }
+
+  // Runs once per tick after every formal rule, so laying, storing and the rest of the tick never see an idle spot.
+  function settleRest(state) {
+    const cells = state.hive3d.cells;
+    if (!cells.length) return;
+    let broodCells = null;
+    const brood = () => broodCells ??= new Set(state.brood.map((young) => young.cell));
+    let needers = null;
+    for (const bee of state.bees) {
+      if (bee.phase !== "rest") {
+        if (bee.rest) delete bee.rest;
+        continue;
+      }
+      // advanceWorkers already checked every older idle bee's pose this tick; only a newborn has none yet.
+      if (!bee.pose) {
+        if (state.emergence?.tick === state.tick && cells[state.emergence.cell]) bee.pose = comb.workPose(state.emergence.cell);
+        else ensurePose(state, bee);
+      }
+      const rest = bee.rest;
+      if (!rest) {
+        (needers ??= []).push(bee);
+        continue;
+      }
+      if (rest.woke !== undefined) {
+        if (state.tick - rest.at >= comb.motion.wakeTicks) (needers ??= []).push(bee);
+        continue;
+      }
+      const elapsed = state.tick - rest.at;
+      if (elapsed > 0 && elapsed <= rest.walk.steps) bee.pose = comb.poseAlong(cells, rest.walk, elapsed);
+      if (rest.cell !== undefined && restBlocked(state, brood(), rest.cell)) {
+        // Woken: the formal use already happened this tick; the bee only clears out (about 2 s at 1×).
+        if (elapsed >= rest.walk.steps) bee.rest = { woke: rest.cell, at: state.tick };
+        else (needers ??= []).push(bee);
+      }
+    }
+    if (!needers) return;
+    const waiting = new Set(needers);
+    const taken = new Set();
+    for (const bee of state.bees) {
+      if (bee.phase !== "rest" || !bee.rest || waiting.has(bee) || bee.rest.woke !== undefined) continue;
+      const key = restKey(cells, bee.rest);
+      if (key) taken.add(key);
+    }
+    needers.sort((a, b) => a.id - b.id);
+    for (const bee of needers) {
+      bee.rest = placeRest(state, bee, taken, brood());
+      const key = restKey(cells, bee.rest);
+      if (key) taken.add(key);
+    }
+  }
+
+  // Whether an idle bee is settled inside a borrowed cell (for the cell info). Read from the state, not the 2D.
+  function restingIn(state, index) {
+    return state.bees.filter((bee) => bee.phase === "rest" && bee.rest && bee.rest.cell === index
+      && state.tick - bee.rest.at >= bee.rest.walk.steps).map((bee) => bee.id);
+  }
+
+  function validRest(rest, cellCount, tick) {
+    if (!rest || typeof rest !== "object" || Array.isArray(rest)) return false;
+    const index = (value) => Number.isSafeInteger(value) && value >= 0 && value < cellCount;
+    if (!Number.isSafeInteger(rest.at) || rest.at < 0 || rest.at > tick) return false;
+    if (rest.woke !== undefined) return Object.keys(rest).length === 2 && index(rest.woke);
+    return comb.validWalk(rest.walk, cellCount) && comb.validPose(rest.spot, cellCount)
+      && (rest.cell === undefined || index(rest.cell) && rest.spot.cell === rest.cell && rest.spot.s === 0)
+      && Object.keys(rest).every((key) => ["at", "walk", "spot", "cell"].includes(key));
   }
 
   function expandHive(state) {
@@ -956,6 +1090,7 @@
     advanceWorkers(state, workers, room, raining, stock.capacity, water);
     expandHive(state);
     nursery.step(state, newWorker, record, storage);
+    settleRest(state);
   }
 
   function advance(state, ticks) {
@@ -999,7 +1134,7 @@
     capacity: nursery.capacity, expansionCost, buildDelay, stageTwo, initialState, advance, beePosition,
     shelterTicks, flightProgress, waterSites, isWaterTarget, waterLoad, waterCapacity, lowWater, initialWater,
     waterStock, seedHeldWater, heldWaterCapacity, receiveTicks, unloadTimeout,
-    lifeDraw, foragePreference, fieldBudget, interiorTravel, haulTravel, migrateCombWalk, combMotion: comb.motion, seatQuotas,
+    lifeDraw, foragePreference, fieldBudget, interiorTravel, restingIn, validRest, haulTravel, migrateCombWalk, combMotion: comb.motion, seatQuotas,
   });
   if (typeof module === "object") module.exports = colony;
   else globalThis.Colony = colony;

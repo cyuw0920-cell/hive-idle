@@ -56,21 +56,32 @@ test("shared corners collapse and a neighbor trip stays on the frame", () => {
   assert.ok(Math.hypot(quarter.x - centerLine.x, quarter.y - centerLine.y) > radius * 0.2);
 });
 
-test("two bees sidestep and a third keeps only the stable offset", () => {
-  const angle = 0;
-  const marks = [
-    { id: 1, x: 0, y: 0, angle, edge: "a>b", t: 0.2, dir: 1 },
-    { id: 2, x: 10, y: 0, angle: Math.PI, edge: "a>b", t: 0.45, dir: -1 },
-    { id: 3, x: 4, y: 0, angle, edge: "a>b", t: 0.3, dir: 1 },
+// GAME-034 replaces the GAME-033 single passing pair with a keep-right crowd shift (render only).
+test("crowded bees keep right, stay near the rim, and do not depend on order", () => {
+  const marks = () => [
+    { id: 1, x: 0, y: 0, angle: 0, edge: "a>b", t: 0.2, dir: 1 },
+    { id: 2, x: 12, y: 0, angle: Math.PI, edge: "a>b", t: 0.6, dir: -1 },
+    { id: 3, x: 200, y: 0, angle: 0, edge: "c>d", t: 0.5, dir: 1 },
   ];
-  comb.separate(marks);
-  assert.ok(Math.abs(marks[0].y) > comb.motion.stackOffset * 2);
-  assert.ok(Math.abs(marks[1].y) > comb.motion.stackOffset * 2);
-  assert.ok(marks[0].y * marks[1].y < 0);
-  assert.ok(Math.abs(marks[2].y) < comb.motion.passOffset);
-  const again = marks.map((mark) => ({ ...mark, x: mark.id === 3 ? 4 : mark.id === 2 ? 10 : 0, y: 0 }));
-  comb.separate(again);
-  assert.deepEqual(again.map((mark) => [mark.x, mark.y]), marks.map((mark) => [mark.x, mark.y]));
+  const first = comb.separate(marks());
+  // Head-on: each bee goes to its own right, so they pass on opposite sides.
+  assert.ok(first[0].y > 1 && first[1].y < -1);
+  assert.ok(Math.abs(first[0].y) <= comb.motion.maxDetour && Math.abs(first[1].y) <= comb.motion.maxDetour);
+  // A bee with nobody near keeps the rim line.
+  assert.deepEqual([first[2].x, first[2].y], [200, 0]);
+  const reversed = comb.separate(marks().reverse()).reverse();
+  assert.deepEqual(reversed.map((mark) => [mark.x, mark.y]), first.map((mark) => [mark.x, mark.y]));
+  // A small move gives a small change: no jumps between frames.
+  const nudged = marks();
+  nudged[1].x += 0.2;
+  comb.separate(nudged);
+  assert.ok(Math.abs(nudged[0].y - first[0].y) < 0.5);
+  // Two bees on the same line going the same way part by ID instead of sitting on top of each other.
+  const queue = comb.separate([
+    { id: 5, x: 0, y: 0, angle: 0, edge: "e>f", t: 0.3, dir: 1 },
+    { id: 9, x: 1, y: 0, angle: 0, edge: "e>f", t: 0.31, dir: 1 },
+  ]);
+  assert.ok(Math.abs(queue[0].y - queue[1].y) > 3);
 });
 
 test("the browser entry loads comb walk before the simulation", () => {
@@ -120,10 +131,14 @@ test("standing at a work site keeps the heading of the edge just walked", () => 
   assert.equal(comb.validPose(pose, cells.length), true);
 });
 
-test("queen and worker draw scales stay explicit", () => {
-  assert.ok(comb.motion.queenScaleX > comb.motion.workerScale);
-  assert.ok(comb.motion.queenScaleY > comb.motion.workerScale);
-  assert.ok(comb.motion.queenScaleX > comb.motion.queenScaleY);
+// GAME-034: the Owner picked worker scale 36. The queen sprite has a longer body (.49 against .34 half-length),
+// so her scales are set so she is only a little longer and about as wide as a worker.
+test("the queen is drawn a little longer than a worker, not much bigger", () => {
+  const length = (.49 * comb.motion.queenScaleX) / (.34 * comb.motion.workerScale);
+  const width = (.23 * comb.motion.queenScaleY) / (.23 * comb.motion.workerScale);
+  assert.equal(comb.motion.workerScale, 36);
+  assert.ok(length > 1.1 && length < 1.4, "length ratio " + length);
+  assert.ok(width >= 1 && width < 1.2, "width ratio " + width);
   assert.equal(comb.motion.pickupTicks > 0, true);
   assert.equal(comb.motion.feedTicks > 0, true);
 });

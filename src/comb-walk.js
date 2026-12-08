@@ -7,12 +7,20 @@
     verticalTicks: 8,
     pickupTicks: 10,
     feedTicks: 10,
-    passGap: 0.62,
-    passOffset: 9,
-    stackOffset: 2.4,
-    workerScale: 12,
-    queenScaleX: 22,
-    queenScaleY: 16,
+    // GAME-034: Owner picked candidate C (worker 36). The queen is only a little longer than a worker.
+    workerScale: 36,
+    queenScaleX: 30.6,
+    queenScaleY: 37.8,
+    // Render-only crowding (GAME-034). Bees within crowdRadius of each other keep to their right and may
+    // step onto the cell face, never more than maxDetour from the rim. None of this reaches the simulation.
+    crowdRadius: 26,
+    crowdShift: 20,
+    maxDetour: 24,
+    dwellSpread: 5,
+    // Idle (GAME-034): a path spot sits at this tick of its edge; a woken bee clears the cell for wakeTicks.
+    restSlot: 4,
+    wakeTicks: 20,
+    settleTicks: 8,
   };
 
   function vertexQuant(q, r, layer, k) {
@@ -169,10 +177,12 @@
 
   const graphs = new WeakMap();
 
-  function plan(cells, pose, goalCell) {
-    const goal = workPose(goalCell);
+  // goalK picks the vertex of the goal cell. Work trips use vertex 0; idle bees walk to other corners (GAME-034).
+  function plan(cells, pose, goalCell, goalK = 0) {
+    const goal = { cell: goalCell, k: goalK, s: 0 };
     if (!cells[goalCell]) return emptyWalk(goal);
-    const key = pose.cell + ":" + pose.k + ":" + pose.s + ":" + (pose.z ?? "-") + ":" + (pose.to ?? "-") + ">" + goalCell;
+    const key = pose.cell + ":" + pose.k + ":" + pose.s + ":" + (pose.z ?? "-") + ":" + (pose.to ?? "-") + ">" + goalCell
+      + (goalK ? "/" + goalK : "");
     let memory = graphs.get(cells);
     if (!memory || memory.length !== cells.length) {
       memory = { length: cells.length, graph: buildGraph(cells), plans: new Map() };
@@ -181,7 +191,7 @@
     const cached = memory.plans.get(key);
     if (cached) return cached;
     const graph = memory.graph;
-    const goalId = graph.node(goalCell, 0).id;
+    const goalId = graph.node(goalCell, goalK).id;
     const choose = (candidates) => {
       let best = null;
       for (const candidate of candidates) {
@@ -341,6 +351,26 @@
     return sample(cells, walk, elapsed, 1, (cell) => ({ x: cell.q, y: cell.r }), goalCell).pose;
   }
 
+  // The pose after `elapsed` ticks of a walk, with no drawing geometry (GAME-034: idle walks update it every
+  // tick). At 0 ticks it is the walk's own start, never the raw start of a leg walked backwards.
+  function poseAlong(cells, walk, elapsed) {
+    let left = Math.max(0, Math.min(walk.steps, elapsed));
+    let at = clonePose(walk.from);
+    if (!walk.legs.length || left === 0) return at;
+    for (const leg of walk.legs) {
+      const use = Math.min(left, leg.ticks);
+      if (leg.kind === "rim") {
+        const dir = leg.s1 >= leg.s0 ? 1 : -1;
+        at = use >= leg.ticks ? endPose(cells, leg) : { cell: leg.cell, k: leg.k, s: leg.s0 + dir * use };
+      } else {
+        at = use >= leg.ticks ? endPose(cells, leg) : { cell: leg.from, k: leg.k, s: 0, z: leg.z0 + use, to: leg.to };
+      }
+      left -= use;
+      if (left <= 0) break;
+    }
+    return at;
+  }
+
   function poseOnPath(cells, from, goalCell, mix) {
     const walk = plan(cells, from, goalCell);
     if (walk.steps <= 0 || mix >= 1) return workPose(goalCell);
@@ -381,56 +411,81 @@
       && walk.legs.reduce((sum, leg) => sum + leg.ticks, 0) === walk.steps;
   }
 
+  // Canonical id of one rim edge: the two shared corner vertices, so neighbouring cells name it alike.
+  // Cached per cell list: idle spots look these up often, and cells only ever get appended.
+  const edgeKeys = new WeakMap();
+  function edgeKey(cells, cellIndex, k) {
+    let keys = edgeKeys.get(cells);
+    if (!keys) edgeKeys.set(cells, keys = []);
+    const slot = cellIndex * 6 + k;
+    if (keys[slot] !== undefined) return keys[slot];
+    const cell = cells[cellIndex];
+    const a = vertexQuant(cell.q, cell.r, cell.layer, k);
+    const b = vertexQuant(cell.q, cell.r, cell.layer, (k + 1) % 6);
+    return keys[slot] = a < b ? a + ">" + b : b + ">" + a;
+  }
+
+  // GAME-034 crowding, 2D only. Every bee near another keeps to its own right, so two bees meeting head-on pass
+  // on opposite sides and a bee reaching a resting one walks around it over the cell face. Bees going the same way
+  // also part by ID. The shift is a smooth function of the drawn positions this frame: it does not depend on the
+  // array order, has no memory between frames, and never feeds back into the simulation.
   function separate(marks) {
-    const groups = new Map();
+    const reach = motion.crowdRadius;
+    // The shift follows the heading, which turns at once at a corner. Fading it out toward both ends of an edge
+    // keeps the drawn path continuous through every turn (0 at a corner, full in the middle of an edge).
+    const along = (mark) => mark.edge && Number.isFinite(mark.t) ? Math.sin(Math.PI * Math.max(0, Math.min(1, mark.t))) : 0;
+    const grid = new Map();
+    const slot = (x, y) => Math.floor(x / reach) + ":" + Math.floor(y / reach);
     for (const mark of marks) {
-      const angle = Number.isFinite(mark.angle) ? mark.angle : 0;
-      const normal = angle - Math.PI / 2;
-      const slot = ((mark.id % 5) - 2) * motion.stackOffset;
-      if (!mark.edge) {
-        const around = (mark.id % 6) * Math.PI / 3;
-        mark.x += Math.cos(around) * motion.stackOffset * 2;
-        mark.y += Math.sin(around) * motion.stackOffset * 2;
-        continue;
-      }
-      mark.x += Math.cos(normal) * slot;
-      mark.y += Math.sin(normal) * slot;
-      const list = groups.get(mark.edge) || [];
-      list.push(mark);
-      groups.set(mark.edge, list);
+      if (!Number.isFinite(mark.angle)) mark.angle = 0;
+      if (!Number.isFinite(mark.x) || !Number.isFinite(mark.y)) continue;
+      const key = slot(mark.x, mark.y);
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(mark);
     }
-    for (const group of groups.values()) {
-      let pair = null;
-      for (let left = 0; left < group.length; left++) {
-        for (let right = left + 1; right < group.length; right++) {
-          const a = group[left];
-          const b = group[right];
-          if (a.dir === b.dir || a.dir === undefined || b.dir === undefined) continue;
-          const lead = a.t < b.t ? a : b;
-          const follow = lead === a ? b : a;
-          if (lead.dir !== 1 || follow.dir !== -1) continue;
-          const gap = follow.t - lead.t;
-          if (gap > motion.passGap) continue;
-          const rank = a.id + b.id;
-          if (!pair || rank < pair.rank || rank === pair.rank && Math.min(a.id, b.id) < pair.min) {
-            pair = { a, b, gap, rank, min: Math.min(a.id, b.id) };
+    const shifts = marks.map((mark) => {
+      if (!Number.isFinite(mark.x) || !Number.isFinite(mark.y)) return null;
+      const cx = Math.floor(mark.x / reach);
+      const cy = Math.floor(mark.y / reach);
+      const hx = Math.cos(mark.angle);
+      const hy = Math.sin(mark.angle);
+      const fade = along(mark);
+      let side = 0;
+      for (let gx = cx - 1; gx <= cx + 1; gx++) {
+        for (let gy = cy - 1; gy <= cy + 1; gy++) {
+          for (const other of grid.get(gx + ":" + gy) || []) {
+            if (other === mark) continue;
+            const distance = Math.hypot(other.x - mark.x, other.y - mark.y);
+            if (distance >= reach) continue;
+            const weight = (1 - distance / reach) ** 2;
+            side += weight;
+            const same = Math.max(0, hx * Math.cos(other.angle) + hy * Math.sin(other.angle)) * along(other);
+            if (same > 0 && other.id !== mark.id) side += weight * same * (mark.id < other.id ? .5 : -.5);
           }
         }
       }
-      if (!pair) continue;
-      const strength = Math.cos((pair.gap / motion.passGap) * Math.PI / 2) * motion.passOffset;
-      for (const mark of [pair.a, pair.b]) {
-        const normal = mark.angle - Math.PI / 2;
-        mark.x += Math.cos(normal) * strength;
-        mark.y += Math.sin(normal) * strength;
+      const shift = Math.max(-motion.maxDetour, Math.min(motion.maxDetour, side * motion.crowdShift)) * fade;
+      const out = { x: -hy * shift, y: hx * shift };
+      // Bees standing still on the same corner (work vertex, fallback rest) fan out by ID. A bee walking through
+      // a corner does not, so it never blips sideways for one frame there.
+      if (mark.still && !mark.edge && !mark.inCell) {
+        const around = (mark.id % 6) * Math.PI / 3;
+        out.x += Math.cos(around) * motion.dwellSpread;
+        out.y += Math.sin(around) * motion.dwellSpread;
       }
-    }
+      return out;
+    });
+    marks.forEach((mark, index) => {
+      if (!shifts[index]) return;
+      mark.x += shifts[index].x;
+      mark.y += shifts[index].y;
+    });
     return marks;
   }
 
   const comb = Object.freeze({
     motion, vertexQuant, vertexXY, workPose, arrivalPose, validPose, clonePose, advanceRing,
-    plan, sample, poseAt, poseOnPath, pointOnPath, validWalk, separate,
+    plan, sample, poseAt, poseAlong, poseOnPath, pointOnPath, validWalk, separate, edgeKey,
   });
   if (typeof module === "object") module.exports = comb;
   else globalThis.CombWalk = comb;

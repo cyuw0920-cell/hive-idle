@@ -104,7 +104,7 @@ test("v4 rain saves retain weather, shelter records and worker cargo while the c
   assert.equal(upgraded.kind, "ready");
   assert.equal(old.state.nectar, 0);
   const { nectar, ...oldState } = old.state;
-  assert.deepEqual({ ...upgraded.save, state: withoutLife(upgraded.save.state) }, { ...old, saveVersion: 11,
+  assert.deepEqual({ ...upgraded.save, state: withoutLife(upgraded.save.state) }, { ...old, saveVersion: 12,
     state: { ...oldState, queen: { ...oldState.queen, wait: null }, water: colony.initialWater(old.state.bees.length), stores: [null], legacyReserve: 0 } });
   const v5 = upgraded.save.state;
   assert.ok(v5.bees.some((bee) => bee.phase === "shelter"));
@@ -269,7 +269,7 @@ test("the real GAME-026 v9 fixture migrates without losing water or mail in flig
   const old = JSON.parse(raw).state;
   const parsed = saves.read(raw);
   assert.equal(parsed.sourceVersion, 9);
-  assert.equal(parsed.save.saveVersion, 11);
+  assert.equal(parsed.save.saveVersion, 12);
   const { state } = parsed.save;
   const { water, bees, ...core } = old;
   assert.deepEqual(state.bees.map(({ heldWater, ...bee }) => bee), bees);

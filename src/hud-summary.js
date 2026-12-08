@@ -64,7 +64,9 @@
       const honey = room ? room.honey : 0;
       quantity("花蜜", amount - honey);
       quantity("蜂蜜", honey);
-      if (!parts.length) parts.push("空格");
+      // GAME-034: an idle bee borrowing the cell. Read from the simulation state, never from the 2D drawing.
+      const resting = Colony.restingIn(state, index);
+      if (!parts.length) parts.push(resting.length ? resting.map((id) => beeTag(id) + " 休息中").join("、") : "空格");
       parts.push("容量 " + amount + "／" + HiveStorage.cellCapacity);
       if (room && HiveStorage.processable(room)) parts.push("可搧蜜");
       else if (honey < amount) parts.push("未滿格");
@@ -86,6 +88,99 @@
     return { title, details: rest.join(" · ") };
   }
 
+  // ---- GAME-034 selection details: one entry point for every selectable thing ----
+  // selection is { kind: "cell", index } | { kind: "bee", id } | { kind: "queen" }. Future kinds (flowers) add a
+  // case here. Returns null when the selected thing no longer exists.
+  const beeTag = (id) => "#" + String(id).padStart(3, "0");
+
+  function floorOf(state, layer) {
+    const layers = state.hive3d.cells.map((cell) => cell.layer);
+    return Number.isInteger(layer) && layers.length ? "第 " + (layer - Math.min(...layers) + 1) + " 層" : "—";
+  }
+
+  function ageText(state, bee) {
+    const ticks = Math.max(0, state.tick - bee.bornAt);
+    const days = Math.floor(ticks / Colony.ticksPerDay);
+    return days >= 1 ? days + " 天" : Math.floor(ticks / (Colony.ticksPerDay / 24)) + " 時";
+  }
+
+  function doing(state, bee) {
+    const water = Colony.isWaterTarget(bee.target);
+    const site = bee.target === null ? null : water ? "水源" : Colony.flowerSites[bee.target]?.name ?? "花朵";
+    switch (bee.phase) {
+      case "rest": {
+        const rest = bee.rest;
+        if (!rest) return "閒置待命";
+        if (rest.woke !== undefined) return "被吵醒，讓出巢房";
+        if (state.tick - rest.at < rest.walk.steps) return "前往休息處";
+        return rest.cell !== undefined ? "在巢房內休息" : "在巢框上閒置待命";
+      }
+      case "fan":
+        return bee.elapsed >= Colony.interiorTravel(state, bee.id, bee.cell) ? "搧蜜" : "前往搧蜜";
+      case "haul": {
+        const who = bee.haul.role === "queen" ? "女王" : "幼蟲";
+        return { toSource: "前往取蜜", pickup: "取蜜", toTarget: "送蜜給" + who, feed: "餵" + who }[bee.haul.stage] ?? "搬蜜";
+      }
+      case "outbound": return "飛往" + site;
+      case "gather": return water ? "採水" : "在" + site + "採蜜";
+      case "inbound": return "返巢";
+      case "shelter": return "避雨";
+      case "unload": return "卸水";
+      case "receive": return "接水";
+      default: return "—";
+    }
+  }
+
+  function carrying(bee) {
+    const items = [];
+    if (bee.cargo > 0) {
+      if (bee.phase === "haul") items.push("蜂蜜 " + bee.cargo + " 滴");
+      else items.push((Colony.isWaterTarget(bee.target) ? "水 " : "花蜜 ") + bee.cargo + " 滴");
+    }
+    if (bee.heldWater > 0) items.push("備用水 " + bee.heldWater + " 滴");
+    return items.length ? items.join("、") : "無";
+  }
+
+  function whereIs(state, bee) {
+    const cells = state.hive3d.cells;
+    if (bee.phase === "rest" || bee.phase === "fan" || bee.phase === "haul") {
+      const cell = cells[bee.pose?.cell ?? bee.cell];
+      return floorOf(state, cell?.layer);
+    }
+    if (bee.phase === "unload" || bee.phase === "receive") return "巢口";
+    return "地表（外勤）";
+  }
+
+  function beeInfo(state, id) {
+    const bee = state.bees.find((item) => item.id === id);
+    if (!bee) return null;
+    return {
+      title: beeTag(bee.id) + " 工蜂",
+      details: ["年齡 " + ageText(state, bee), "狀態 " + doing(state, bee), "攜帶 " + carrying(bee), "位置 " + whereIs(state, bee)].join(" · "),
+    };
+  }
+
+  // The queen has no worker ID or lifespan; only what her state actually holds.
+  function queenInfo(state) {
+    const queen = state.queen;
+    const cells = state.hive3d.cells;
+    if (!queen || !cells[queen.cell]) return null;
+    const parts = ["位置 " + floorOf(state, cells[queen.crawl ? queen.crawl.to : queen.cell].layer)];
+    if (queen.crawl) parts.push("正在換巢房");
+    else if (queen.wait) parts.push("等待工蜂送蜜 " + queen.wait.got + "／" + queen.wait.need + " 滴");
+    else if (state.tick < queen.stayUntil) parts.push("剛產卵，稍作停留");
+    else parts.push("巡視巢房");
+    return { title: "女王", details: parts.join(" · ") };
+  }
+
+  function selectionInfo(state, selection, stepMs) {
+    if (!selection) return null;
+    if (selection.kind === "cell") return state.hive3d.cells[selection.index] ? cellInfo(state, selection.index, stepMs) : null;
+    if (selection.kind === "bee") return beeInfo(state, selection.id);
+    if (selection.kind === "queen") return queenInfo(state);
+    return null;
+  }
+
   // Centre of a floor in 2D world coordinates. The surface uses the meadow centre.
   function floorCenter(entry) {
     if (entry.kind !== "hive" || !entry.cells.length) return { ...Colony.home };
@@ -99,7 +194,7 @@
     return { x: x / entry.cells.length, y: y / entry.cells.length };
   }
 
-  const summary = Object.freeze({ activitySlots, activity, floors, markLabels, marks, cellInfo, floorCenter });
+  const summary = Object.freeze({ activitySlots, activity, floors, markLabels, marks, cellInfo, floorCenter, selectionInfo, beeTag });
   if (node) module.exports = summary;
   else globalThis.HudSummary = summary;
 })();

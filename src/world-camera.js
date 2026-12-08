@@ -11,6 +11,7 @@
     const center = { x: width / 2, y: height / 2 };
     let zoom = 1;
     let glide = null;
+    let chased = null;
     const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
     const maxZoom = 4;
 
@@ -59,6 +60,31 @@
     function cancel() {
       settle();
       glide = null;
+      chased = null;
+    }
+
+    // GAME-034 tracking: ease the centre toward a moving point every frame at the current zoom. A target far
+    // off screen (a big coordinate jump) snaps the camera near it first, then the easing continues. Frames that
+    // come late (background tab) are capped, so the camera catches up smoothly instead of leaping.
+    function chase(x, y, time = now()) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+      settle(time);
+      glide = null;
+      const dt = chased === null ? 16 : Math.min(100, Math.max(0, time - chased));
+      chased = time;
+      const tx = clamp(x, 0, width);
+      const ty = clamp(y, 0, height);
+      const far = Math.hypot(tx - center.x, ty - center.y);
+      const seen = view ? view() : { width, height };
+      const screen = Math.min(seen.width, seen.height) / zoom;
+      let from = { x: center.x, y: center.y };
+      if (far > screen * 1.2) {
+        const keep = screen * .25 / far;
+        from = { x: tx + (center.x - tx) * keep, y: ty + (center.y - ty) * keep };
+      }
+      const k = 1 - Math.exp(-dt / (far > screen * .35 ? 120 : 260));
+      move(from.x + (tx - from.x) * k, from.y + (ty - from.y) * k);
+      return true;
     }
 
     function moveAnchor(before, after, ratio = 1) {
@@ -71,12 +97,14 @@
 
     function reset() {
       glide = null;
+      chased = null;
       zoom = Math.max(1, minZoom());
       move(width / 2, height / 2);
     }
 
     function focus(x, y, magnification = 2.6) {
       glide = null;
+      chased = null;
       zoom = clamp(magnification, minZoom(), maxZoom);
       move(x, y);
     }
@@ -85,18 +113,20 @@
     // the previous one had reached, so repeated requests turn toward the latest target.
     function glideTo(x, y, duration = 400, time = now()) {
       settle(time);
+      chased = null;
       glide = { from: { ...center }, to: { x: clamp(x, 0, width), y: clamp(y, 0, height) }, start: time, duration };
       if (duration <= 0) settle(time);
     }
 
     const gliding = () => glide !== null;
 
-    return { transform, moveAnchor, reset, focus, glideTo, cancel, gliding };
+    return { transform, moveAnchor, reset, focus, glideTo, cancel, gliding, chase };
   }
 
   // viewport() maps the camera's virtual world frame (size) into canvas pixels:
   // pixel = virtual × scale + offset. The canvas may be any size; the camera space does not change.
-  function attach(canvas, onTap, viewport, size = { width: 900, height: 500 }, cover) {
+  // onManual runs when the player drags, wheels or uses the keys to move the camera (GAME-034: ends tracking).
+  function attach(canvas, onTap, viewport, size = { width: 900, height: 500 }, cover, onManual) {
     const view = () => {
       const { scale } = viewport();
       return { width: canvas.width / scale, height: canvas.height / scale };
@@ -129,6 +159,7 @@
     canvas.addEventListener("pointermove", (event) => {
       if (!pointers.has(event.pointerId)) return;
       if (!nearStart(event)) tap = null;
+      if (!tap) onManual?.();
       const previous = gesture();
       pointers.set(event.pointerId, position(event));
       const next = gesture();
@@ -155,6 +186,7 @@
       event.preventDefault();
       const anchor = position(event);
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1;
+      onManual?.();
       camera.moveAnchor(anchor, anchor, Math.exp(-event.deltaY * unit * .0018));
     }, { passive: false });
 
@@ -170,6 +202,7 @@
       } else {
         return;
       }
+      onManual?.();
       event.preventDefault();
     });
     return camera;

@@ -344,3 +344,22 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   .game[data-layout="wide"] .side-left { width: 236px; }
   .game[data-layout="wide"] .side-right { width: 230px; }
 }
+
+/* GAME-034: the 追蹤 action inside 選取詳情. Pressed while the camera follows the selected bee. */
+.track-target {
+  justify-self: start;
+  margin-top: 2px;
+  padding: 3px 12px;
+  border: 1px solid #7a4a1e66;
+  border-radius: 999px;
+  background: #fffaf0d9;
+  color: #5b3a1a;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.track-target[hidden] { display: none; }
+.track-target[aria-pressed="true"] {
+  background: #f4b448;
+  border-color: #7a4a1e;
+}

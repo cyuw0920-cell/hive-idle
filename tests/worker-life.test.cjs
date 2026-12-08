@@ -47,7 +47,7 @@ test("v6 migration preserves trips and staggers age and natural death deadlines"
   const legacy = JSON.parse(fixture);
   const result = saves.read(fixture);
   assert.equal(result.sourceVersion, 6);
-  assert.equal(result.save.saveVersion, 11);
+  assert.equal(result.save.saveVersion, 12);
   const { state } = result.save;
   const comparable = structuredClone(withoutLife(state));
   delete comparable.queen.wait;

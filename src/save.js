@@ -8,7 +8,7 @@
   const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
   const { settings } = colony;
   const key = "hive-idle.save";
-  const saveVersion = 11;
+  const saveVersion = 12;
   const offlineLimitMs = 20 * 60 * 1000;
   const migrations = Object.freeze({
     1(save) {
@@ -93,6 +93,13 @@
       colony.migrateCombWalk(save.state);
       return { ...save, saveVersion: 11, state: save.state };
     },
+    // GAME-034: idle bees get a spot (`rest`). v11 had none; the first step after loading picks one from the
+    // saved pose, so loading itself changes nothing. A v11 file that already carries the field is not trusted.
+    11(save) {
+      if (!validSnapshot(save, 0, validFanStores, true, true) || !validLife(save.state) ||
+          !validFeedingTrips(save.state) || save.state.bees.some((bee) => Object.hasOwn(bee, "rest"))) return null;
+      return { ...save, saveVersion: 12, state: save.state };
+    },
   });
   const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
     Number.isSafeInteger(value) && value >= min && value <= max;
@@ -109,6 +116,7 @@
     if (!object(bee)) return false;
     if (bee.pose !== undefined && (bee.phase !== "rest" && bee.phase !== "fan" && bee.phase !== "haul"
         || !comb.validPose(bee.pose, colony.maxCells))) return false;
+    if (bee.rest !== undefined && (bee.phase !== "rest" || !colony.validRest(bee.rest, colony.maxCells, Number.MAX_SAFE_INTEGER))) return false;
     const targetCount = colony.flowerSites.length + (allowWater ? colony.waterSites.length : 0);
     const validTarget = integer(bee.target, 0, targetCount - 1);
     if (bee.phase === "unload" || bee.phase === "receive") {
@@ -160,6 +168,7 @@
         (bee.phase !== "fan" && bee.phase !== "haul" || bee.cell < state.cells.length) &&
         (bee.pose === undefined || bee.pose.cell < state.cells.length && (bee.pose.to === undefined || bee.pose.to < state.cells.length) &&
           (bee.pose.fromCell === undefined || bee.pose.fromCell < state.cells.length)) &&
+        (bee.rest === undefined || colony.validRest(bee.rest, state.cells.length, state.tick)) &&
         (bee.phase !== "haul" || bee.haul.source < state.cells.length && bee.haul.target < state.cells.length &&
           (bee.haul.walk === undefined || comb.validWalk(bee.haul.walk, state.cells.length)))) &&
       integer(state.nextFlower, 0, colony.flowerSites.length - 1) &&

@@ -15,7 +15,7 @@ test("migration preserves all GAME-001 state and creates a stable layout", () =>
   const first = saves.read(legacyRaw);
   assert.equal(first.kind, "ready");
   assert.equal(first.sourceVersion, 1);
-  assert.equal(first.save.saveVersion, 11);
+  assert.equal(first.save.saveVersion, 12);
   assert.equal(first.save.savedAt, legacy.savedAt);
   const { hive3d, queen, buildAt, emergence, brood, weatherStart, water, stores, legacyReserve, ...core } = withoutLife(first.save.state);
   const { brood: oldBrood, nectar, ...oldCore } = legacy.state;
@@ -31,7 +31,7 @@ test("migration preserves all GAME-001 state and creates a stable layout", () =>
   assert.ok(space.validLayout(hive3d, core.cells.length));
   assert.deepEqual(saves.read(legacyRaw).save.state.hive3d, hive3d);
   const restored = saves.read(saves.write(first.save.state, legacy.savedAt));
-  assert.equal(restored.sourceVersion, 11);
+  assert.equal(restored.sourceVersion, 12);
   assert.deepEqual(restored.save, first.save);
 });
 

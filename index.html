@@ -99,7 +99,7 @@
     </section>
 
     <!-- Left: hive info, cell info, floor navigator -->
-    <aside class="hud-panel side side-left" id="left-panel" aria-label="樓層導航與巢房資訊">
+    <aside class="hud-panel side side-left" id="left-panel" aria-label="樓層導航與選取詳情">
       <button id="left-toggle" class="icon-btn icon-chevron-left side-toggle" type="button" aria-expanded="true" aria-controls="left-panel" aria-label="收合樓層導航" title="收合樓層導航"></button>
       <div class="side-body">
         <div id="hive-info-home"></div>
@@ -122,7 +122,7 @@
       <div class="tab-head">
         <div class="tab-list" role="tablist" aria-label="資訊分頁">
           <button id="tab-hive" role="tab" type="button" aria-selected="false" aria-controls="pane-hive" tabindex="-1">蜂巢資訊</button>
-          <button id="tab-cell" role="tab" type="button" aria-selected="false" aria-controls="pane-cell" tabindex="-1">巢房資訊</button>
+          <button id="tab-cell" role="tab" type="button" aria-selected="false" aria-controls="pane-cell" tabindex="-1">選取詳情</button>
           <button id="tab-activity" role="tab" type="button" aria-selected="true" aria-controls="pane-activity">蜂群動態</button>
         </div>
         <div id="system-tabs-home"></div>
@@ -142,9 +142,10 @@
         </p>
         <p class="hive-detail" id="storage-summary">容量 36 滴</p>
       </section>
-      <section class="cell-info" id="cell-info" aria-label="巢房資訊">
+      <section class="cell-info" id="cell-info" aria-label="選取詳情">
         <p class="cell-title" id="cell-title"></p>
         <p class="cell-details" id="cell-details"></p>
+        <button class="track-target" id="track-target" type="button" aria-pressed="false" hidden>追蹤</button>
       </section>
       <ul class="activity" id="activity" aria-label="蜂群動態"></ul>
     </div>

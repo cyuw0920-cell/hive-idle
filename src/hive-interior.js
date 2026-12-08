@@ -27,6 +27,48 @@
     return comb.sample(cells, { from: pose, steps: 1, legs: [leg] }, Math.min(frame, room), radius, centerOf);
   }
 
+  const ease = (t) => 1 - (1 - t) ** 3;
+  const clamp01 = (t) => Math.max(0, Math.min(1, t));
+
+  // GAME-034 idle bee in 2D. Walking to its spot, settling into a borrowed cell, clearing out when woken, or a
+  // small fidget that is a pure function of the tick and the ID (replayable, never a patrol).
+  function restAt(state, bee, frame, radius, centerOf) {
+    const cells = state.hive3d.cells;
+    const rest = bee.rest;
+    const now = state.tick + frame;
+    if (!rest) {
+      const at = ringFrame(cells, fallbackPose(state, bee), 0, radius, centerOf);
+      return { at, inCell: false, moving: false };
+    }
+    if (rest.woke !== undefined && cells[rest.woke]) {
+      const center = centerOf(cells[rest.woke]);
+      const pose = comb.validPose(bee.pose, cells.length) ? bee.pose : comb.workPose(rest.woke);
+      const out = comb.sample(cells, { from: pose, steps: 0, legs: [] }, 0, radius, centerOf);
+      const progress = clamp01((now - rest.at) / comb.motion.wakeTicks);
+      const mix = ease(clamp01(progress / .6));
+      const angle = Math.atan2(out.y - center.y, out.x - center.x);
+      const at = { ...out, x: center.x + (out.x - center.x) * mix, y: center.y + (out.y - center.y) * mix, angle };
+      return { at, inCell: mix < .5, moving: progress < .6, startle: 1 - progress, cell: rest.woke };
+    }
+    const elapsed = now - rest.at;
+    if (elapsed < rest.walk.steps) {
+      return { at: comb.sample(cells, rest.walk, elapsed, radius, centerOf), inCell: false, moving: true };
+    }
+    const end = comb.sample(cells, rest.walk, rest.walk.steps, radius, centerOf);
+    const phase = (now + bee.id * 53) % 240;
+    const fidget = phase < 24 ? .16 * Math.sin(Math.PI * phase / 24) * Math.sin(phase * .8) : 0;
+    if (rest.cell !== undefined && cells[rest.cell]) {
+      const center = centerOf(cells[rest.cell]);
+      const settle = ease(clamp01((elapsed - rest.walk.steps) / comb.motion.settleTicks));
+      const angle = Math.atan2(center.y - end.y, center.x - end.x) + fidget;
+      // Stop a little short of the centre so the head sits in the cell and the body shows.
+      const depth = settle * .82;
+      return { at: { ...end, x: end.x + (center.x - end.x) * depth, y: end.y + (center.y - end.y) * depth, angle,
+        edge: undefined }, inCell: settle > .5, moving: settle < 1, cell: rest.cell };
+    }
+    return { at: { ...end, angle: end.angle + fidget }, inCell: false, moving: false };
+  }
+
   function placed(bee, at, extra) {
     return {
       id: bee.id, layer: at.layer, x: at.x, y: at.y, angle: at.angle,
@@ -35,7 +77,7 @@
   }
 
   // Rest, fan, and haul share one comb pose. Water handoff keeps its own entrance segment.
-  function actors(state, layer, frame = 0, cap = renderCap) {
+  function actors(state, layer, frame = 0, cap = renderCap, keep = new Set()) {
     const cells = state.hive3d.cells;
     if (!cells.length) return [];
     const radius = colony.settings.hexRadius;
@@ -77,6 +119,7 @@
           cell: bee.cell, fanning: false, carrying: bee.cargo > 0,
           haul: bee.haul.role, source: bee.haul.source, target: bee.haul.target, picked: bee.haul.picked,
           stage: bee.haul.stage, from: bee.haul.source, to: bee.haul.target,
+          still: bee.haul.stage === "pickup" || bee.haul.stage === "feed" || !bee.haul.walk,
         }));
       } else if (bee.phase === "fan") {
         const goal = cells[bee.cell];
@@ -87,21 +130,29 @@
         if (at.layer !== layer && goal.layer !== layer) continue;
         if (at.layer !== layer) continue;
         fanning.push(placed(bee, at, {
-          cell: bee.cell, fanning: mix >= 1, from: fallbackPose(state, bee).cell, to: bee.cell,
+          cell: bee.cell, fanning: mix >= 1, from: fallbackPose(state, bee).cell, to: bee.cell, still: mix >= 1,
         }));
       } else if (bee.phase === "rest") {
-        const pose = fallbackPose(state, bee);
-        const at = ringFrame(cells, pose, frame, radius, centerOf);
-        if (at.layer !== layer) continue;
-        resting.push(placed(bee, at, { cell: pose.cell, fanning: false, from: pose.cell, to: pose.cell }));
+        const idle = restAt(state, bee, frame, radius, centerOf);
+        if (idle.at.layer !== layer) continue;
+        const cell = idle.cell ?? fallbackPose(state, bee).cell;
+        resting.push(placed(bee, idle.at, {
+          cell, fanning: false, from: cell, to: cell, idle: true, inCell: idle.inCell, moving: idle.moving, still: !idle.moving,
+          startle: idle.startle || 0,
+        }));
       }
     }
     const held = new Map(state.bees.filter((bee) => bee.heldWater).map((bee) => [bee.id, bee.heldWater]));
     for (const mark of [...fanning, ...hauling, ...resting]) mark.heldWater = held.get(mark.id) || 0;
     fanning.sort((a, b) => a.id - b.id);
     hauling.sort((a, b) => a.id - b.id);
-    resting.sort((a, b) => a.id - b.id);
-    return [...water, ...fanning, ...hauling, ...resting].slice(0, cap);
+    // Bees inside a borrowed cell are named by the cell info, so they come before bees lying on the rim.
+    resting.sort((a, b) => Number(b.inCell || b.startle > 0) - Number(a.inCell || a.startle > 0) || a.id - b.id);
+    const all = [...water, ...fanning, ...hauling, ...resting];
+    // GAME-034: the drawing cap never hides the selected or tracked bee.
+    if (!keep.size) return all.slice(0, cap);
+    const kept = all.filter((mark) => keep.has(mark.id));
+    return [...kept, ...all.filter((mark) => !keep.has(mark.id)).slice(0, Math.max(0, cap - kept.length))];
   }
 
   function queenPose(queen) {
@@ -124,23 +175,60 @@
     if (at.layer !== layer) return null;
     return {
       id: 0, queen: true, layer: at.layer, cell: queen.cell, x: at.x, y: at.y, angle: at.angle,
-      edge: at.edge, t: at.t, dir: at.dir,
+      edge: at.edge, t: at.t, dir: at.dir, still: !queen.crawl,
     };
   }
 
-  function present(state, layer, frame = 0, cap = renderCap) {
-    const marks = actors(state, layer, frame, cap).map((mark) => ({ ...mark }));
+  function present(state, layer, frame = 0, cap = renderCap, keep = new Set()) {
+    const marks = actors(state, layer, frame, cap, keep).map((mark) => ({ ...mark }));
     const queen = queenMark(state, layer, frame);
     if (queen) marks.push(queen);
     return comb.separate(marks);
   }
 
-  function draw(ctx, state, layer, frame = 0) {
-    const marks = present(state, layer, frame);
+  // Where a hive bee (by ID) or the queen ("queen") is in 2D this frame, with crowd shifts, or null.
+  // Bees out on the surface are placed by meadow.js.
+  function locate(state, target, frame = 0) {
+    if (target === "queen") {
+      const cells = state.hive3d.cells;
+      const queen = state.queen;
+      if (!cells.length || !queen || !cells[queen.cell]) return null;
+      const layers = [cells[queen.cell].layer];
+      if (queen.crawl && cells[queen.crawl.to]) layers.push(cells[queen.crawl.to].layer);
+      for (const layer of layers) {
+        const mark = present(state, layer, frame, renderCap, new Set([0])).find((item) => item.queen);
+        if (mark) return mark;
+      }
+      return null;
+    }
+    const bee = state.bees.find((item) => item.id === target);
+    if (!bee || !["rest", "fan", "haul", "unload", "receive"].includes(bee.phase)) return null;
+    const keep = new Set([target]);
+    for (const layer of new Set(state.hive3d.cells.map((cell) => cell.layer))) {
+      const mark = present(state, layer, frame, renderCap, keep).find((item) => item.id === target && !item.queen);
+      if (mark) return mark;
+    }
+    return null;
+  }
+
+  function draw(ctx, state, layer, frame = 0, { keep = new Set(), selected = null } = {}) {
+    const marks = present(state, layer, frame, renderCap, keep);
     const sprite = globalThis.HiveContents && globalThis.HiveContents.bee;
     if (!sprite) return marks;
-    const ordered = [...marks].sort((a, b) => a.id - b.id || Number(b.queen) - Number(a.queen));
+    // Bees inside cells first, so walking bees pass over them; then by ID, the queen on top.
+    const ordered = [...marks].sort((a, b) => Number(!!b.inCell) - Number(!!a.inCell) || Number(!!a.queen) - Number(!!b.queen) || a.id - b.id);
     for (const mark of ordered) {
+      const chosen = selected !== null && (selected === "queen" ? mark.queen : !mark.queen && mark.id === selected);
+      if (chosen) {
+        ctx.save();
+        ctx.strokeStyle = "#fffdf2";
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([5, 3]);
+        ctx.beginPath();
+        ctx.arc(mark.x, mark.y, mark.queen ? 21 : 18, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
       ctx.save();
       ctx.translate(mark.x, mark.y);
       ctx.rotate(mark.angle || 0);
@@ -148,7 +236,7 @@
         if (state.tick < state.queen.stayUntil) {
           ctx.fillStyle = "#ffe4989a";
           ctx.beginPath();
-          ctx.ellipse(0, 0, 14, 10, 0, 0, Math.PI * 2);
+          ctx.ellipse(0, 0, 22, 15, 0, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.scale(comb.motion.queenScaleX, comb.motion.queenScaleY);
@@ -180,11 +268,30 @@
         }
       }
       ctx.restore();
+      // A short "woken up" grumble while the bee clears the cell (GAME-034, no text pool).
+      if (mark.startle > .25) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, (mark.startle - .25) * 2.5);
+        ctx.translate(mark.x + 11, mark.y - 17);
+        ctx.fillStyle = "#fffdf2";
+        ctx.strokeStyle = "#7a4a1e";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(-10, -7, 20, 13, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#7a4a1e";
+        ctx.font = "bold 9px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(mark.id % 2 ? "#@!" : "!?", 0, 0);
+        ctx.restore();
+      }
     }
     return marks;
   }
 
-  const interior = Object.freeze({ actors, present, draw, queenMark, renderCap });
+  const interior = Object.freeze({ actors, present, draw, queenMark, locate, renderCap });
   if (typeof module === "object") module.exports = interior;
   else globalThis.HiveInterior = interior;
 })();

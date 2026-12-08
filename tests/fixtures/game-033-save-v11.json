@@ -1,0 +1,1571 @@
+{
+ "saveVersion": 11,
+ "savedAt": 1765000000000,
+ "state": {
+  "tick": 232154,
+  "delivered": 71677,
+  "cells": [
+   {
+    "q": 0,
+    "r": 0
+   },
+   {
+    "q": 1,
+    "r": 0
+   },
+   {
+    "q": 0,
+    "r": 1
+   },
+   {
+    "q": -1,
+    "r": 1
+   },
+   {
+    "q": -1,
+    "r": 0
+   },
+   {
+    "q": 0,
+    "r": -1
+   },
+   {
+    "q": 1,
+    "r": -1
+   },
+   {
+    "q": 2,
+    "r": 0
+   },
+   {
+    "q": 1,
+    "r": 1
+   },
+   {
+    "q": 2,
+    "r": -1
+   },
+   {
+    "q": 0,
+    "r": 2
+   },
+   {
+    "q": -1,
+    "r": 2
+   },
+   {
+    "q": -2,
+    "r": 2
+   },
+   {
+    "q": -2,
+    "r": 1
+   },
+   {
+    "q": -2,
+    "r": 0
+   },
+   {
+    "q": -1,
+    "r": -1
+   },
+   {
+    "q": 0,
+    "r": -2
+   },
+   {
+    "q": 1,
+    "r": -2
+   },
+   {
+    "q": 2,
+    "r": -2
+   },
+   {
+    "q": 3,
+    "r": 0
+   },
+   {
+    "q": 2,
+    "r": 1
+   },
+   {
+    "q": 3,
+    "r": -1
+   },
+   {
+    "q": 1,
+    "r": 2
+   },
+   {
+    "q": 3,
+    "r": -2
+   },
+   {
+    "q": 0,
+    "r": 3
+   },
+   {
+    "q": -1,
+    "r": 3
+   },
+   {
+    "q": -2,
+    "r": 3
+   },
+   {
+    "q": -3,
+    "r": 3
+   },
+   {
+    "q": -3,
+    "r": 2
+   },
+   {
+    "q": -3,
+    "r": 1
+   },
+   {
+    "q": -3,
+    "r": 0
+   },
+   {
+    "q": -2,
+    "r": -1
+   },
+   {
+    "q": -1,
+    "r": -2
+   },
+   {
+    "q": 0,
+    "r": -3
+   },
+   {
+    "q": 1,
+    "r": -3
+   },
+   {
+    "q": 2,
+    "r": -3
+   },
+   {
+    "q": 3,
+    "r": -3
+   },
+   {
+    "q": 4,
+    "r": 0
+   }
+  ],
+  "hive3d": {
+   "seed": 424242,
+   "cells": [
+    {
+     "q": 0,
+     "r": 0,
+     "layer": 0
+    },
+    {
+     "q": 1,
+     "r": -1,
+     "layer": 0
+    },
+    {
+     "q": 0,
+     "r": 0,
+     "layer": 1
+    },
+    {
+     "q": 0,
+     "r": 1,
+     "layer": 1
+    },
+    {
+     "q": 1,
+     "r": -1,
+     "layer": 1
+    },
+    {
+     "q": 0,
+     "r": 0,
+     "layer": -1
+    },
+    {
+     "q": 0,
+     "r": -1,
+     "layer": -1
+    },
+    {
+     "q": 1,
+     "r": -1,
+     "layer": -1
+    },
+    {
+     "q": 0,
+     "r": -1,
+     "layer": 0
+    },
+    {
+     "q": -1,
+     "r": 0,
+     "layer": -1
+    },
+    {
+     "q": 1,
+     "r": -2,
+     "layer": 1
+    },
+    {
+     "q": 1,
+     "r": -2,
+     "layer": 0
+    },
+    {
+     "q": 1,
+     "r": -2,
+     "layer": -1
+    },
+    {
+     "q": -1,
+     "r": 0,
+     "layer": 0
+    },
+    {
+     "q": -2,
+     "r": 0,
+     "layer": -1
+    },
+    {
+     "q": -1,
+     "r": -1,
+     "layer": 0
+    },
+    {
+     "q": 0,
+     "r": -2,
+     "layer": -1
+    },
+    {
+     "q": 1,
+     "r": 0,
+     "layer": 1
+    },
+    {
+     "q": -2,
+     "r": 0,
+     "layer": 0
+    },
+    {
+     "q": 0,
+     "r": -1,
+     "layer": 1
+    },
+    {
+     "q": -1,
+     "r": 0,
+     "layer": 1
+    },
+    {
+     "q": 0,
+     "r": -2,
+     "layer": 0
+    },
+    {
+     "q": 2,
+     "r": -2,
+     "layer": 0
+    },
+    {
+     "q": 0,
+     "r": 2,
+     "layer": 1
+    },
+    {
+     "q": 0,
+     "r": 1,
+     "layer": -1
+    },
+    {
+     "q": 1,
+     "r": 0,
+     "layer": 0
+    },
+    {
+     "q": 0,
+     "r": 1,
+     "layer": 0
+    },
+    {
+     "q": 1,
+     "r": -2,
+     "layer": 2
+    },
+    {
+     "q": -1,
+     "r": 1,
+     "layer": 1
+    },
+    {
+     "q": 2,
+     "r": -1,
+     "layer": 0
+    },
+    {
+     "q": 0,
+     "r": 2,
+     "layer": 0
+    },
+    {
+     "q": 2,
+     "r": -2,
+     "layer": -1
+    },
+    {
+     "q": -1,
+     "r": -1,
+     "layer": -1
+    },
+    {
+     "q": -2,
+     "r": 2,
+     "layer": 1
+    },
+    {
+     "q": 0,
+     "r": -2,
+     "layer": 1
+    },
+    {
+     "q": 0,
+     "r": -1,
+     "layer": 2
+    },
+    {
+     "q": 2,
+     "r": -3,
+     "layer": 0
+    },
+    {
+     "q": 1,
+     "r": -1,
+     "layer": 2
+    }
+   ]
+  },
+  "bees": [
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 1,
+    "bornAt": 206391,
+    "lifespanTicks": 43180,
+    "waterRestUntil": 232100,
+    "pose": {
+     "cell": 18,
+     "k": 2,
+     "s": 3
+    }
+   },
+   {
+    "phase": "unload",
+    "elapsed": 17,
+    "target": 7,
+    "cargo": 4,
+    "id": 2,
+    "bornAt": 191723,
+    "lifespanTicks": 58179
+   },
+   {
+    "phase": "rest",
+    "elapsed": 2,
+    "target": null,
+    "cargo": 0,
+    "id": 3,
+    "bornAt": 186285,
+    "lifespanTicks": 64005,
+    "pose": {
+     "cell": 15,
+     "k": 4,
+     "s": 2
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 6,
+    "target": null,
+    "cargo": 0,
+    "id": 4,
+    "bornAt": 209712,
+    "lifespanTicks": 40896,
+    "pose": {
+     "cell": 35,
+     "k": 0,
+     "s": 2
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 2,
+    "target": null,
+    "cargo": 0,
+    "id": 5,
+    "bornAt": 191336,
+    "lifespanTicks": 59294,
+    "pose": {
+     "cell": 36,
+     "k": 1,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 5,
+    "target": null,
+    "cargo": 0,
+    "id": 6,
+    "bornAt": 190102,
+    "lifespanTicks": 60888,
+    "waterRestUntil": 231818,
+    "pose": {
+     "cell": 18,
+     "k": 1,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 7,
+    "bornAt": 203376,
+    "lifespanTicks": 47965,
+    "pose": {
+     "cell": 15,
+     "k": 3,
+     "s": 3
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 8,
+    "bornAt": 196562,
+    "lifespanTicks": 55098,
+    "waterRestUntil": 231980,
+    "pose": {
+     "cell": 18,
+     "k": 5,
+     "s": 3
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 9,
+    "bornAt": 192958,
+    "lifespanTicks": 58871,
+    "pose": {
+     "cell": 1,
+     "k": 5,
+     "s": 1
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 1,
+    "target": null,
+    "cargo": 0,
+    "id": 10,
+    "bornAt": 196052,
+    "lifespanTicks": 56161,
+    "pose": {
+     "cell": 15,
+     "k": 2,
+     "s": 1
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 5,
+    "target": null,
+    "cargo": 0,
+    "id": 11,
+    "bornAt": 195514,
+    "lifespanTicks": 56992,
+    "waterRestUntil": 231938,
+    "pose": {
+     "cell": 18,
+     "k": 4,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 12,
+    "bornAt": 186031,
+    "lifespanTicks": 66969,
+    "pose": {
+     "cell": 11,
+     "k": 2,
+     "s": 2
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 5,
+    "target": null,
+    "cargo": 0,
+    "id": 13,
+    "bornAt": 199352,
+    "lifespanTicks": 53704,
+    "waterRestUntil": 231842,
+    "pose": {
+     "cell": 18,
+     "k": 4,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 6,
+    "target": null,
+    "cargo": 0,
+    "id": 14,
+    "bornAt": 189187,
+    "lifespanTicks": 64291,
+    "pose": {
+     "cell": 1,
+     "k": 4,
+     "s": 0
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 15,
+    "bornAt": 197728,
+    "lifespanTicks": 55998,
+    "pose": {
+     "cell": 5,
+     "k": 5,
+     "s": 3
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 1,
+    "target": null,
+    "cargo": 0,
+    "id": 16,
+    "bornAt": 210353,
+    "lifespanTicks": 43823,
+    "pose": {
+     "cell": 15,
+     "k": 4,
+     "s": 1
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 0,
+    "target": null,
+    "cargo": 0,
+    "id": 17,
+    "bornAt": 189691,
+    "lifespanTicks": 64657,
+    "waterRestUntil": 232063,
+    "pose": {
+     "cell": 18,
+     "k": 1,
+     "s": 0
+    }
+   },
+   {
+    "phase": "inbound",
+    "elapsed": 24,
+    "target": 6,
+    "cargo": 4,
+    "id": 18,
+    "bornAt": 209039,
+    "lifespanTicks": 45723
+   },
+   {
+    "phase": "rest",
+    "elapsed": 2,
+    "target": null,
+    "cargo": 0,
+    "id": 19,
+    "bornAt": 205364,
+    "lifespanTicks": 49593,
+    "pose": {
+     "cell": 15,
+     "k": 4,
+     "s": 2
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 5,
+    "target": null,
+    "cargo": 0,
+    "id": 20,
+    "bornAt": 198488,
+    "lifespanTicks": 56638,
+    "waterRestUntil": 231938,
+    "pose": {
+     "cell": 18,
+     "k": 4,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 0,
+    "target": null,
+    "cargo": 0,
+    "id": 21,
+    "bornAt": 195145,
+    "lifespanTicks": 60389,
+    "pose": {
+     "cell": 10,
+     "k": 5,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 22,
+    "bornAt": 198684,
+    "lifespanTicks": 57155,
+    "pose": {
+     "cell": 15,
+     "k": 0,
+     "s": 0
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 7,
+    "target": null,
+    "cargo": 0,
+    "id": 23,
+    "bornAt": 202243,
+    "lifespanTicks": 53802,
+    "waterRestUntil": 231912,
+    "pose": {
+     "cell": 18,
+     "k": 1,
+     "s": 7
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 24,
+    "bornAt": 204612,
+    "lifespanTicks": 51714,
+    "pose": {
+     "cell": 14,
+     "k": 1,
+     "s": 6
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 25,
+    "bornAt": 200186,
+    "lifespanTicks": 56453,
+    "pose": {
+     "cell": 28,
+     "k": 3,
+     "s": 1
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 7,
+    "target": null,
+    "cargo": 0,
+    "id": 26,
+    "bornAt": 207098,
+    "lifespanTicks": 50047,
+    "pose": {
+     "cell": 15,
+     "k": 3,
+     "s": 7
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 27,
+    "bornAt": 195571,
+    "lifespanTicks": 61687,
+    "pose": {
+     "cell": 14,
+     "k": 4,
+     "s": 7
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 2,
+    "target": null,
+    "cargo": 0,
+    "id": 28,
+    "bornAt": 215148,
+    "lifespanTicks": 42486,
+    "heldWater": 7,
+    "waterRestUntil": 231950,
+    "pose": {
+     "cell": 18,
+     "k": 2,
+     "s": 3
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 0,
+    "target": null,
+    "cargo": 0,
+    "id": 29,
+    "bornAt": 213618,
+    "lifespanTicks": 44361,
+    "heldWater": 12,
+    "pose": {
+     "cell": 18,
+     "k": 0,
+     "s": 1
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 30,
+    "bornAt": 207730,
+    "lifespanTicks": 50436,
+    "heldWater": 1,
+    "pose": {
+     "cell": 15,
+     "k": 4,
+     "s": 3
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 31,
+    "bornAt": 210202,
+    "lifespanTicks": 48471,
+    "heldWater": 1,
+    "pose": {
+     "cell": 27,
+     "k": 3,
+     "s": 3
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 32,
+    "bornAt": 196264,
+    "lifespanTicks": 62692,
+    "heldWater": 1,
+    "pose": {
+     "cell": 28,
+     "k": 3,
+     "s": 6
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 33,
+    "bornAt": 197616,
+    "lifespanTicks": 61601,
+    "heldWater": 1,
+    "pose": {
+     "cell": 28,
+     "k": 5,
+     "s": 1
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 34,
+    "bornAt": 203597,
+    "lifespanTicks": 55997,
+    "heldWater": 1,
+    "pose": {
+     "cell": 4,
+     "k": 0,
+     "s": 4
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 35,
+    "bornAt": 206339,
+    "lifespanTicks": 53572,
+    "heldWater": 1,
+    "pose": {
+     "cell": 14,
+     "k": 0,
+     "s": 7
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 36,
+    "bornAt": 202613,
+    "lifespanTicks": 57414,
+    "heldWater": 1,
+    "pose": {
+     "cell": 2,
+     "k": 2,
+     "s": 2
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 37,
+    "bornAt": 205040,
+    "lifespanTicks": 55443,
+    "heldWater": 1,
+    "pose": {
+     "cell": 20,
+     "k": 3,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 5,
+    "target": null,
+    "cargo": 0,
+    "id": 38,
+    "bornAt": 215744,
+    "lifespanTicks": 44973,
+    "heldWater": 1,
+    "pose": {
+     "cell": 15,
+     "k": 5,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 6,
+    "target": null,
+    "cargo": 0,
+    "id": 39,
+    "bornAt": 201514,
+    "lifespanTicks": 59366,
+    "heldWater": 1,
+    "pose": {
+     "cell": 15,
+     "k": 2,
+     "s": 6
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 40,
+    "bornAt": 210541,
+    "lifespanTicks": 50665,
+    "heldWater": 1,
+    "pose": {
+     "cell": 20,
+     "k": 5,
+     "s": 6
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 7,
+    "target": null,
+    "cargo": 0,
+    "id": 41,
+    "bornAt": 212591,
+    "lifespanTicks": 49014,
+    "heldWater": 8,
+    "pose": {
+     "cell": 18,
+     "k": 1,
+     "s": 0
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 42,
+    "bornAt": 212118,
+    "lifespanTicks": 49610,
+    "heldWater": 5,
+    "pose": {
+     "cell": 18,
+     "k": 4,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 2,
+    "target": null,
+    "cargo": 0,
+    "id": 43,
+    "bornAt": 211619,
+    "lifespanTicks": 50572,
+    "heldWater": 1,
+    "pose": {
+     "cell": 15,
+     "k": 3,
+     "s": 2
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 44,
+    "bornAt": 208965,
+    "lifespanTicks": 53444,
+    "heldWater": 1,
+    "pose": {
+     "cell": 13,
+     "k": 4,
+     "s": 2
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 45,
+    "bornAt": 207793,
+    "lifespanTicks": 55003,
+    "heldWater": 1,
+    "pose": {
+     "cell": 13,
+     "k": 5,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 46,
+    "bornAt": 201772,
+    "lifespanTicks": 61440,
+    "heldWater": 1,
+    "pose": {
+     "cell": 6,
+     "k": 0,
+     "s": 0
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 47,
+    "bornAt": 211361,
+    "lifespanTicks": 52146,
+    "heldWater": 1,
+    "pose": {
+     "cell": 33,
+     "k": 1,
+     "s": 3
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 48,
+    "bornAt": 194377,
+    "lifespanTicks": 69211,
+    "heldWater": 1,
+    "pose": {
+     "cell": 10,
+     "k": 1,
+     "s": 6
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 2,
+    "target": null,
+    "cargo": 0,
+    "id": 49,
+    "bornAt": 210438,
+    "lifespanTicks": 53616,
+    "heldWater": 1,
+    "pose": {
+     "cell": 15,
+     "k": 4,
+     "s": 2
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 2,
+    "target": null,
+    "cargo": 0,
+    "id": 50,
+    "bornAt": 215562,
+    "lifespanTicks": 48710,
+    "heldWater": 6,
+    "pose": {
+     "cell": 18,
+     "k": 0,
+     "s": 3
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 51,
+    "bornAt": 208728,
+    "lifespanTicks": 55915,
+    "heldWater": 1,
+    "pose": {
+     "cell": 18,
+     "k": 4,
+     "s": 7
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 52,
+    "bornAt": 212854,
+    "lifespanTicks": 52033,
+    "heldWater": 12,
+    "pose": {
+     "cell": 18,
+     "k": 5,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 53,
+    "bornAt": 202790,
+    "lifespanTicks": 62234,
+    "heldWater": 1,
+    "pose": {
+     "cell": 7,
+     "k": 1,
+     "s": 5
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 54,
+    "bornAt": 200056,
+    "lifespanTicks": 65327,
+    "heldWater": 1,
+    "pose": {
+     "cell": 24,
+     "k": 2,
+     "s": 0
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 5,
+    "target": null,
+    "cargo": 0,
+    "id": 55,
+    "bornAt": 209040,
+    "lifespanTicks": 56821,
+    "heldWater": 1,
+    "pose": {
+     "cell": 0,
+     "k": 3,
+     "s": 3
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 5,
+    "target": null,
+    "cargo": 0,
+    "id": 56,
+    "bornAt": 194674,
+    "lifespanTicks": 71515,
+    "heldWater": 1,
+    "pose": {
+     "cell": 0,
+     "k": 3,
+     "s": 6
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 4,
+    "target": null,
+    "cargo": 0,
+    "id": 57,
+    "bornAt": 217388,
+    "lifespanTicks": 49063,
+    "heldWater": 1,
+    "pose": {
+     "cell": 35,
+     "k": 5,
+     "s": 1
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 3,
+    "target": null,
+    "cargo": 0,
+    "id": 58,
+    "bornAt": 202247,
+    "lifespanTicks": 64349,
+    "heldWater": 1,
+    "waterRestUntil": 231836,
+    "pose": {
+     "cell": 18,
+     "k": 5,
+     "s": 3
+    }
+   },
+   {
+    "phase": "haul",
+    "elapsed": 0,
+    "target": null,
+    "cargo": 6,
+    "id": 59,
+    "bornAt": 208761,
+    "lifespanTicks": 58062,
+    "heldWater": 1,
+    "pose": {
+     "cell": 0,
+     "k": 0,
+     "s": 0
+    },
+    "cell": 15,
+    "haul": {
+     "role": "larva",
+     "target": 15,
+     "source": 0,
+     "take": 6,
+     "picked": true,
+     "stage": "toTarget",
+     "walk": {
+      "from": {
+       "cell": 0,
+       "k": 0,
+       "s": 0
+      },
+      "steps": 32,
+      "legs": [
+       {
+        "kind": "rim",
+        "cell": 0,
+        "k": 5,
+        "s0": 8,
+        "s1": 0,
+        "ticks": 8
+       },
+       {
+        "kind": "rim",
+        "cell": 8,
+        "k": 3,
+        "s0": 0,
+        "s1": 8,
+        "ticks": 8
+       },
+       {
+        "kind": "rim",
+        "cell": 8,
+        "k": 4,
+        "s0": 0,
+        "s1": 8,
+        "ticks": 8
+       },
+       {
+        "kind": "rim",
+        "cell": 15,
+        "k": 0,
+        "s0": 8,
+        "s1": 0,
+        "ticks": 8
+       }
+      ]
+     }
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 7,
+    "target": null,
+    "cargo": 0,
+    "id": 60,
+    "bornAt": 210232,
+    "lifespanTicks": 56938,
+    "heldWater": 1,
+    "waterRestUntil": 231840,
+    "pose": {
+     "cell": 18,
+     "k": 4,
+     "s": 7
+    }
+   },
+   {
+    "phase": "rest",
+    "elapsed": 2,
+    "target": null,
+    "cargo": 0,
+    "id": 61,
+    "bornAt": 231840,
+    "lifespanTicks": 55046,
+    "pose": {
+     "cell": 31,
+     "k": 5,
+     "s": 1
+    }
+   }
+  ],
+  "flowers": [
+   {
+    "nectar": 16,
+    "regen": 42
+   },
+   {
+    "nectar": 16,
+    "regen": 38
+   },
+   {
+    "nectar": 16,
+    "regen": 30
+   },
+   {
+    "nectar": 16,
+    "regen": 26
+   },
+   {
+    "nectar": 16,
+    "regen": 17
+   },
+   {
+    "nectar": 17,
+    "regen": 6
+   }
+  ],
+  "brood": [
+   {
+    "cell": 18,
+    "bornAt": 230700,
+    "feeds": 4,
+    "paused": 86
+   },
+   {
+    "cell": 15,
+    "bornAt": 231763,
+    "feeds": 0,
+    "paused": 41
+   }
+  ],
+  "nextFlower": 4,
+  "events": [
+   {
+    "tick": 232088,
+    "text": "採水蜂 #1 交給接水蜂 #28 3 滴水。"
+   },
+   {
+    "tick": 232056,
+    "text": "採水蜂 #1 交給接水蜂 #50 1 滴水。"
+   },
+   {
+    "tick": 232051,
+    "text": "採水蜂 #17 交給接水蜂 #41 1 滴水。"
+   },
+   {
+    "tick": 232043,
+    "text": "採水蜂 #17 交給接水蜂 #28 3 滴水。"
+   },
+   {
+    "tick": 231968,
+    "text": "採水蜂 #8 交給接水蜂 #28 3 滴水。"
+   },
+   {
+    "tick": 231950,
+    "text": "採水蜂 #8 交給接水蜂 #28 1 滴水。"
+   },
+   {
+    "tick": 231938,
+    "text": "採水蜂 #28 交給接水蜂 #41 4 滴水。"
+   },
+   {
+    "tick": 231926,
+    "text": "採水蜂 #20 交給接水蜂 #50 4 滴水。"
+   },
+   {
+    "tick": 231926,
+    "text": "採水蜂 #11 交給接水蜂 #41 1 滴水。"
+   },
+   {
+    "tick": 231918,
+    "text": "採水蜂 #11 交給接水蜂 #52 3 滴水。"
+   },
+   {
+    "tick": 231900,
+    "text": "採水蜂 #23 交給接水蜂 #52 4 滴水。"
+   },
+   {
+    "tick": 231840,
+    "text": "封蓋打開，新工蜂羽化。蜂群現有 61 隻工蜂。"
+   }
+  ],
+  "queen": {
+   "cell": 21,
+   "moveAt": 232141,
+   "layAt": 232383,
+   "stayUntil": 231793,
+   "credit": false,
+   "wait": null,
+   "crawl": {
+    "to": 11,
+    "elapsed": 13,
+    "from": {
+     "cell": 21,
+     "k": 0,
+     "s": 0
+    },
+    "steps": 16,
+    "legs": [
+     {
+      "kind": "rim",
+      "cell": 21,
+      "k": 0,
+      "s0": 0,
+      "s1": 8,
+      "ticks": 8
+     },
+     {
+      "kind": "rim",
+      "cell": 11,
+      "k": 5,
+      "s0": 0,
+      "s1": 8,
+      "ticks": 8
+     }
+    ]
+   }
+  },
+  "emergence": {
+   "cell": 32,
+   "tick": 231840
+  },
+  "buildAt": 232600,
+  "weatherStart": 217420,
+  "stores": [
+   {
+    "honey": 30,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   null,
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   null,
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   null,
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   {
+    "honey": 36,
+    "fresh": []
+   },
+   null,
+   null,
+   null
+  ],
+  "legacyReserve": 41388,
+  "nextWorkerId": 62,
+  "speed": 1,
+  "pendingMs": 0
+ }
+}

@@ -109,6 +109,22 @@
     ctx.restore();
   }
 
+  // GAME-034: where each surface bee is drawn this frame, shared by drawing, tapping and tracking.
+  // The workers keep their colony IDs while they fly, so the same bee can be selected out here.
+  function workers(state, fraction, time) {
+    const marks = [];
+    state.bees.forEach((bee, i) => {
+      if (["rest", "fan", "haul", "receive"].includes(bee.phase)) return;
+      const pos = beePosition(bee, fraction);
+      const y = pos.y + (entryY - home.y) * (1 - pos.progress);
+      const sway = 3.2 * Math.sin(time / 170 + i * 1.78);
+      const wings = 2.6 * Math.sin(time / 29 + i);
+      if (!Number.isFinite(pos.x) || !Number.isFinite(y)) return;
+      marks.push({ id: bee.id, x: pos.x, y: y + sway, left: pos.left, wings, cargo: bee.cargo, water: isWaterTarget(bee.target) });
+    });
+    return marks;
+  }
+
   function create(canvas) {
     const ctx = canvas.getContext("2d");
     const background = drawBackground();
@@ -125,17 +141,12 @@
         oval(ctx, x + 5, y - 2, 5, 3, "#818e76", -.26);
       }
       // Foraging bees belong to the surface only.
-      if (!showWorkers) return;
-      state.bees.forEach((bee, i) => {
-        if (["rest", "fan", "haul", "receive"].includes(bee.phase)) return;
-        const pos = beePosition(bee, fraction);
-        const y = pos.y + (entryY - home.y) * (1 - pos.progress);
-        const sway = 3.2 * Math.sin(time / 170 + i * 1.78);
-        const wings = 2.6 * Math.sin(time / 29 + i);
-        drawBee(ctx, pos.x, y + sway, pos.left, wings, bee.cargo, isWaterTarget(bee.target));
-      });
+      if (!showWorkers) return [];
+      const marks = workers(state, fraction, time);
+      for (const mark of marks) drawBee(ctx, mark.x, mark.y, mark.left, mark.wings, mark.cargo, mark.water);
+      return marks;
     };
   }
 
-  globalThis.Meadow = Object.freeze({ create });
+  globalThis.Meadow = Object.freeze({ create, workers });
 })();

@@ -20,7 +20,7 @@
   // The 2D environment covers one world size on every side of the frame (meadow.js drawBackground mirrors the
   // meadow 3×3). GAME-032 R5: the camera keeps the screen inside it, also on tall phone screens.
   const environmentCover = { left: -worldSize.width, top: -worldSize.height, right: 2 * worldSize.width, bottom: 2 * worldSize.height };
-  const camera = WorldCamera.attach(worldCanvas, inspectPoint, () => viewportMap, worldSize, environmentCover);
+  const camera = WorldCamera.attach(worldCanvas, inspectPoint, () => viewportMap, worldSize, environmentCover, () => stopTracking());
   const renderMeadow = Meadow.create(worldCanvas);
   const renderSlice = HiveSlice.create(worldCanvas, HiveContents.draw);
   const levelSummary = byId("layer-summary");
@@ -28,13 +28,23 @@
   const cellTitle = byId("cell-title");
   const cellDetails = byId("cell-details");
   const centerButton = byId("center-view");
-  let selectedCell = -1;
+  const trackButton = byId("track-target");
+  // GAME-034: one selection for anything the player can pick: { kind: "cell", index } | { kind: "bee", id } |
+  // { kind: "queen" }. Selecting never starts tracking; tracking (session only, never saved) follows a selected bee.
+  let selection = null;
+  let tracking = null;
+  // What this frame drew, in world coordinates, so a tap hits the bee where the player actually saw it.
+  let drawnBees = [];
+  const selectedCell = () => selection?.kind === "cell" ? selection.index : -1;
+  const targetId = (target) => target?.kind === "queen" ? "queen" : target?.kind === "bee" ? target.id : null;
+  const keepIds = () => new Set([targetId(selection), targetId(tracking)].filter((id) => typeof id === "number"));
   const layerViews = {
     surface: { describe: () => "花田與外勤工蜂" },
     hive: { describe: (entry) => "蜂巢剖面 · " + entry.cells.length + " 格",
       draw: (entry) => {
-        renderSlice(entry.cells, state, state.hive3d.cells[selectedCell]);
-        HiveInterior.draw(worldContext, state, entry.sourceLayer, state.pendingMs / settings.stepMs);
+        renderSlice(entry.cells, state, state.hive3d.cells[selectedCell()]);
+        drawnBees = HiveInterior.draw(worldContext, state, entry.sourceLayer, state.pendingMs / settings.stepMs,
+          { keep: keepIds(), selected: targetId(selection) });
       } },
   };
   let levels = [WorldLevels.surface];
@@ -104,29 +114,105 @@
     }
   }
 
-  // ---- Cell details: only by tapping a cell (GAME-031 R8); the text comes from HudSummary.cellInfo ----
+  // ---- Selection details (GAME-034「選取詳情」; GAME-031 R8 cell text comes from HudSummary.cellInfo) ----
 
-  function showCell() {
-    if (selectedCell < 0 || !selectedLevel.cells?.includes(state.hive3d.cells[selectedCell])) {
-      const hint = selectedLevel.kind === "hive" ? "點選巢房查看資訊" : "切換到蜂巢樓層並點選巢房即可查看";
+  function showSelection() {
+    let info = HudSummary.selectionInfo(state, selection, settings.stepMs);
+    if (selection?.kind === "cell" && !selectedLevel.cells?.includes(state.hive3d.cells[selection.index])) info = null;
+    if (!info && selection && selection.kind !== "cell") {
+      // The selected bee died or left: clear quietly, and stop tracking it (the camera stays where it is).
+      selection = null;
+      stopTracking();
+    }
+    const creature = selection && selection.kind !== "cell";
+    if (trackButton.hidden === !!creature) trackButton.hidden = !creature;
+    const pressed = String(!!tracking && targetId(tracking) === targetId(selection));
+    if (trackButton.getAttribute("aria-pressed") !== pressed) trackButton.setAttribute("aria-pressed", pressed);
+    if (!info) {
+      const hint = selectedLevel.kind === "hive" ? "點選蜜蜂或巢房查看詳情" : "點選蜜蜂查看詳情；巢房請切換到蜂巢樓層";
       if (cellTitle.textContent !== hint) cellTitle.textContent = hint;
       if (cellDetails.textContent) cellDetails.textContent = "";
       return;
     }
-    const { title, details: body } = HudSummary.cellInfo(state, selectedCell, settings.stepMs);
-    if (cellTitle.textContent !== title) cellTitle.textContent = title;
-    if (cellDetails.textContent !== body) cellDetails.textContent = body;
+    if (cellTitle.textContent !== info.title) cellTitle.textContent = info.title;
+    if (cellDetails.textContent !== info.details) cellDetails.textContent = info.details;
   }
 
-  function setCell(index) {
-    selectedCell = index;
-    showCell();
+  function select(next) {
+    selection = next;
+    showSelection();
   }
 
+  // Bees before cells. The tap area is a little bigger than the drawn bee and never under ~20 CSS px, for touch.
+  function pickBee(point) {
+    const { zoom } = camera.transform();
+    const cssPerWorld = zoom * viewportMap.scale * worldCanvas.clientWidth / Math.max(1, worldCanvas.width);
+    const reach = Math.max(16, 20 / Math.max(1e-6, cssPerWorld));
+    let best = null;
+    for (const mark of drawnBees) {
+      const gap = Math.hypot(mark.x - point.x, mark.y - point.y);
+      // The queen is drawn on top and larger: a tap on her body is hers even with workers crowding round.
+      if (mark.queen && gap <= 15) return mark;
+      if (gap <= reach && (!best || gap < best.gap)) best = { mark, gap };
+    }
+    return best?.mark ?? null;
+  }
+
+  // Any tap on the 2D view ends tracking (GAME-034, tracking plan §2.3), then picks as usual.
   function inspectPoint(point) {
+    stopTracking();
+    const bee = pickBee(point);
+    if (bee) {
+      select(bee.queen ? { kind: "queen" } : { kind: "bee", id: bee.id });
+      return;
+    }
     if (selectedLevel.kind !== "hive") return;
     const cell = WorldLevels.pick(selectedLevel.cells, point);
-    if (cell) setCell(state.hive3d.cells.indexOf(cell));
+    if (cell) select({ kind: "cell", index: state.hive3d.cells.indexOf(cell) });
+  }
+
+  // ---- Tracking (GAME-034): 2D only, never changes where a bee goes, never saved ----
+
+  function locateTarget(target, fraction, now) {
+    if (target.kind === "queen") {
+      const mark = HiveInterior.locate(state, "queen", fraction);
+      return mark && { level: "hive:" + mark.layer, x: mark.x, y: mark.y };
+    }
+    const bee = state.bees.find((item) => item.id === target.id);
+    if (!bee) return null;
+    if (["rest", "fan", "haul", "unload", "receive"].includes(bee.phase)) {
+      const mark = HiveInterior.locate(state, target.id, fraction);
+      return mark && { level: "hive:" + mark.layer, x: mark.x, y: mark.y };
+    }
+    const flying = Meadow.workers(state, fraction, now).find((mark) => mark.id === target.id);
+    return flying && { level: "surface", x: flying.x, y: flying.y };
+  }
+
+  function followTarget(now, fraction) {
+    if (!tracking) return;
+    const spot = locateTarget(tracking, fraction, now);
+    // No usable position: stop quietly, keep the view (no toast, no log line).
+    if (!spot || !Number.isFinite(spot.x) || !Number.isFinite(spot.y) || !levels.some((entry) => entry.id === spot.level)) {
+      stopTracking();
+      return;
+    }
+    // Following the bee to another floor is not the player navigating, so it does not end tracking.
+    if (spot.level !== selectedLevel.id) selectLevel(spot.level);
+    camera.chase(spot.x, spot.y, now);
+  }
+
+  function startTracking() {
+    if (!selection || selection.kind === "cell") return;
+    if (tracking && targetId(tracking) === targetId(selection)) return;
+    selectView("meadow");
+    tracking = selection.kind === "queen" ? { kind: "queen" } : { kind: "bee", id: selection.id };
+    showSelection();
+  }
+
+  function stopTracking() {
+    if (!tracking) return;
+    tracking = null;
+    if (trackButton.getAttribute("aria-pressed") !== "false") trackButton.setAttribute("aria-pressed", "false");
   }
 
   // ---- Floors ----
@@ -139,26 +225,37 @@
     const layerView = layerViews[selectedLevel.kind];
     levelSummary.textContent = layerView?.describe(selectedLevel) ?? "此層目前無可用視圖";
     for (const row of floorList.children) row.classList.toggle("current", row.dataset.level === selectedLevel.id);
-    const onFloor = selectedLevel.kind === "hive" && selectedLevel.cells.includes(state.hive3d.cells[selectedCell]);
-    if (!sameFloor || !onFloor) selectedCell = -1;
-    showCell();
+    // GAME-034: only a cell selection is cleared by changing floor; a selected bee or queen stays selected.
+    if (selection?.kind === "cell") {
+      const onFloor = selectedLevel.kind === "hive" && selectedLevel.cells.includes(state.hive3d.cells[selection.index]);
+      if (!sameFloor || !onFloor) selection = null;
+    }
+    showSelection();
   }
 
   // Floor navigation: switch to 2D (keeping its zoom), show the floor and glide to its centre.
   function goToFloor(id) {
+    stopTracking();
     selectView("meadow");
     selectLevel(id);
     const target = HudSummary.floorCenter(selectedLevel);
     camera.glideTo(target.x, target.y, glideMs);
   }
 
-  // The existing one-time queen locate (previously the「尋找女王」button).
+  // GAME-034: the crown quickly selects the queen and shows her once (the earlier one-time locate). It does not
+  // start tracking. Pressed while already tracking her, it keeps tracking and leaves the camera alone.
   function findQueen() {
+    if (tracking?.kind === "queen") {
+      select({ kind: "queen" });
+      return;
+    }
+    stopTracking();
     selectView("meadow");
+    const mark = HiveInterior.locate(state, "queen", state.pendingMs / settings.stepMs);
     const cell = state.hive3d.cells[state.queen.cell];
-    selectLevel("hive:" + cell.layer);
-    setCell(state.queen.cell);
-    const point = Colony.cellCenter(cell);
+    selectLevel(mark ? "hive:" + mark.layer : "hive:" + cell.layer);
+    select({ kind: "queen" });
+    const point = mark ?? Colony.cellCenter(cell);
     camera.focus(point.x, point.y);
   }
 
@@ -182,8 +279,8 @@
     const queen = document.createElement("button");
     queen.type = "button";
     queen.className = "floor-queen mark mark-queen";
-    queen.setAttribute("aria-label", "女王：定位女王");
-    queen.title = "女王（點擊定位）";
+    queen.setAttribute("aria-label", "女王：選取女王");
+    queen.title = "女王（點擊選取）";
     queen.hidden = true;
     const brood = document.createElement("button");
     brood.type = "button";
@@ -263,7 +360,7 @@
       + (buildCost ? " · 擴建需 " + buildCost + (stock.honey >= buildCost ? "" : "（蜂蜜不足）") : "")
       + " · 產卵需 " + layCost + (stock.honey >= layCost ? "" : "（蜂蜜不足）")
       + (state.legacyReserve ? " · 舊檔待搬 " + state.legacyReserve.toLocaleString("zh-TW") : "");
-    showCell();
+    showSelection();
     ui.cells.textContent = state.cells.length;
     ui.bees.textContent = state.bees.length;
     const phase = HiveWeather.phase(HiveWeather.position(state.tick, state.weatherStart));
@@ -389,6 +486,7 @@
 
   function selectView(next) {
     if (view === next) return;
+    if (next === "hive") stopTracking();
     view = next;
     for (const [name, panel] of Object.entries(viewFields)) {
       const active = name === view;
@@ -429,6 +527,7 @@
     if (view === "hive") hiveView.draw(state, fraction, now);
     else {
       sizeWorldCanvas();
+      followTarget(now, fraction);
       const { zoom, x, y } = camera.transform(now);
       const { scale, x: offsetX, y: offsetY } = viewportMap;
       worldContext.setTransform(1, 0, 0, 1, 0, 0);
@@ -447,12 +546,24 @@
   // Future environment visuals belong here.
   function drawEnvironment(world, fraction, now, surface) {
     worldContext.setTransform(...world);
-    renderMeadow(state, fraction, now, surface);
+    const flying = renderMeadow(state, fraction, now, surface);
+    if (surface) drawnBees = flying;
     const { cover, rainfall } = HiveWeather.sample(state.tick, state.weatherStart, fraction);
     worldContext.setTransform(1, 0, 0, 1, 0, 0);
     worldContext.fillStyle = "rgba(42, 65, 92, " + (cover * .19 + rainfall * .08) + ")";
     worldContext.fillRect(0, 0, worldCanvas.width, worldCanvas.height);
     worldContext.setTransform(...world);
+    const chosen = surface && selection?.kind === "bee" && flying.find((mark) => mark.id === selection.id);
+    if (chosen) {
+      worldContext.save();
+      worldContext.strokeStyle = "#fffdf2";
+      worldContext.lineWidth = 2.4;
+      worldContext.setLineDash([5, 3]);
+      worldContext.beginPath();
+      worldContext.arc(chosen.x, chosen.y, 18, 0, Math.PI * 2);
+      worldContext.stroke();
+      worldContext.restore();
+    }
   }
 
   // ---- HUD layout: panels, tabs and component placement (UI state is never saved) ----
@@ -539,7 +650,12 @@
   for (const [name, button] of Object.entries(viewButtons)) {
     button.addEventListener("click", () => selectView(name));
   }
+  trackButton.addEventListener("click", startTracking);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") stopTracking();
+  });
   centerButton.addEventListener("click", () => {
+    stopTracking();
     if (view === "hive") hiveView?.reset();
     else camera.reset();
   });
