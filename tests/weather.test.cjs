@@ -61,7 +61,8 @@ test("rain recalls outgoing and gathering workers continuously and only complete
   assert.ok(state.bees.every((worker) => worker.phase === "rest" && !("recall" in worker)));
   assert.equal(state.delivered, 6);
   colony.advance(state, colony.settings.restTicks);
-  assert.ok(state.bees.some((worker) => worker.phase === "outbound"));
+  // GAME-035: dispatch now starts with the walk to the entrance.
+  assert.ok(state.bees.some((worker) => worker.phase === "leave"));
 
   const offline = saves.read(saves.write(afterRainStarts, 5000)).save;
   saves.catchUp(offline, 5000 + (state.tick - afterRainStarts.tick) * colony.settings.stepMs);

@@ -71,9 +71,45 @@
 
   function placed(bee, at, extra) {
     return {
-      id: bee.id, layer: at.layer, x: at.x, y: at.y, angle: at.angle,
+      id: bee.id, layer: at.layer, x: at.x, y: at.y, angle: at.angle, alpha: at.alpha ?? 1,
       edge: at.edge, t: at.t, dir: at.dir, ...extra,
     };
+  }
+
+  // GAME-035: how long the "沒位子!?" line shows after a bee starts waiting with nectar (render only).
+  const noRoomTicks = 30;
+  const still = (cells, pose, radius, centerOf) => comb.sample(cells, { from: pose, steps: 0, legs: [] }, 0, radius, centerOf);
+
+  // Where a GAME-035 trip bee is inside the hive this frame, or null while it is on the surface side of the
+  // entrance. Going out: walk to the entrance, then fade out there (first half). Coming in: fade in at the
+  // entrance (second half), walk to the cell, unload, or wait.
+  function tripAt(state, bee, frame, radius, centerOf) {
+    const cells = state.hive3d.cells;
+    const portal = comb.motion.portalTicks;
+    if (bee.phase === "leave") {
+      const walk = bee.exit.walk;
+      const time = bee.elapsed + frame;
+      if (time <= walk.steps) return { at: comb.sample(cells, walk, time, radius, centerOf), moving: true };
+      const through = (time - walk.steps) / portal;
+      if (through >= .5) return null;
+      const at = still(cells, comb.validPose(bee.pose, cells.length) ? bee.pose : walk.from, radius, centerOf);
+      return { at: { ...at, alpha: 1 - through * 2 }, moving: true };
+    }
+    const store = bee.store;
+    const pose = comb.validPose(bee.pose, cells.length) ? bee.pose : comb.workPose(store.cell ?? 0);
+    if (store.stage === "enter") {
+      const through = (bee.elapsed + frame) / portal;
+      if (through < .5) return null;
+      const at = still(cells, pose, radius, centerOf);
+      return { at: { ...at, alpha: Math.min(1, (through - .5) * 2) }, moving: true };
+    }
+    if (store.stage === "walk") {
+      return { at: comb.sample(cells, store.walk, bee.elapsed + frame, radius, centerOf, store.cell), moving: true };
+    }
+    const at = still(cells, pose, radius, centerOf);
+    if (store.stage === "unload") return { at, moving: false, unloading: true };
+    const since = state.tick + frame - store.since;
+    return { at, moving: false, noRoom: since < noRoomTicks ? 1 - since / noRoomTicks : 0 };
   }
 
   // Rest, fan, and haul share one comb pose. Water handoff keeps its own entrance segment.
@@ -120,6 +156,14 @@
           haul: bee.haul.role, source: bee.haul.source, target: bee.haul.target, picked: bee.haul.picked,
           stage: bee.haul.stage, from: bee.haul.source, to: bee.haul.target,
           still: bee.haul.stage === "pickup" || bee.haul.stage === "feed" || !bee.haul.walk,
+        }));
+      } else if (bee.phase === "leave" || bee.phase === "store") {
+        const trip = tripAt(state, bee, frame, radius, centerOf);
+        if (!trip || trip.at.layer !== layer) continue;
+        const cell = bee.store?.cell ?? trip.at.pose?.cell ?? 0;
+        hauling.push(placed(bee, trip.at, {
+          cell, fanning: false, carrying: bee.cargo > 0, trip: bee.phase === "leave" ? "leave" : bee.store.stage,
+          from: cell, to: cell, still: !trip.moving, noRoom: trip.noRoom || 0,
         }));
       } else if (bee.phase === "fan") {
         const goal = cells[bee.cell];
@@ -174,7 +218,7 @@
       : comb.sample(cells, { from: queenPose(queen), steps: 0, legs: [] }, 0, radius, colony.cellCenter);
     if (at.layer !== layer) return null;
     return {
-      id: 0, queen: true, layer: at.layer, cell: queen.cell, x: at.x, y: at.y, angle: at.angle,
+      id: 0, queen: true, layer: at.layer, cell: queen.cell, x: at.x, y: at.y, angle: at.angle, alpha: at.alpha ?? 1,
       edge: at.edge, t: at.t, dir: at.dir, still: !queen.crawl,
     };
   }
@@ -202,7 +246,7 @@
       return null;
     }
     const bee = state.bees.find((item) => item.id === target);
-    if (!bee || !["rest", "fan", "haul", "unload", "receive"].includes(bee.phase)) return null;
+    if (!bee || !["rest", "fan", "haul", "unload", "receive", "leave", "store"].includes(bee.phase)) return null;
     const keep = new Set([target]);
     for (const layer of new Set(state.hive3d.cells.map((cell) => cell.layer))) {
       const mark = present(state, layer, frame, renderCap, keep).find((item) => item.id === target && !item.queen);
@@ -211,7 +255,56 @@
     return null;
   }
 
+  // GAME-035 entrance markers: a dark ring with a pale rim at each entrance corner on this layer. Drawn under the
+  // bees and never part of picking, so they do not block taps on bees or cells.
+  function entranceSpots(state, layer) {
+    const cells = state.hive3d.cells;
+    if (!cells.length) return [];
+    const gates = comb.entrances(cells);
+    return gates.list.filter((index) => cells[index].layer === layer).map((index) => ({
+      cell: index, temporary: gates.temporary.includes(index),
+      ...comb.vertexXY(cells[index], comb.motion.entranceK, colony.settings.hexRadius, colony.cellCenter),
+    }));
+  }
+
+  function drawEntrance(ctx, x, y, temporary = false) {
+    ctx.save();
+    ctx.globalAlpha = temporary ? .75 : 1;
+    ctx.fillStyle = "#3a2410";
+    ctx.beginPath();
+    ctx.arc(x, y, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#f6d58e";
+    ctx.stroke();
+    ctx.fillStyle = "#140a04";
+    ctx.beginPath();
+    ctx.arc(x, y, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function bubble(ctx, x, y, strength, text, width) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, strength * 2.5);
+    ctx.translate(x + 11 + width / 2 - 10, y - 17);
+    ctx.fillStyle = "#fffdf2";
+    ctx.strokeStyle = "#7a4a1e";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(-width / 2, -7, width, 13, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#7a4a1e";
+    ctx.font = "bold 9px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
   function draw(ctx, state, layer, frame = 0, { keep = new Set(), selected = null } = {}) {
+    for (const spot of entranceSpots(state, layer)) drawEntrance(ctx, spot.x, spot.y, spot.temporary);
     const marks = present(state, layer, frame, renderCap, keep);
     const sprite = globalThis.HiveContents && globalThis.HiveContents.bee;
     if (!sprite) return marks;
@@ -230,6 +323,7 @@
         ctx.restore();
       }
       ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, mark.alpha ?? 1));
       ctx.translate(mark.x, mark.y);
       ctx.rotate(mark.angle || 0);
       if (mark.queen) {
@@ -269,29 +363,15 @@
       }
       ctx.restore();
       // A short "woken up" grumble while the bee clears the cell (GAME-034, no text pool).
-      if (mark.startle > .25) {
-        ctx.save();
-        ctx.globalAlpha = Math.min(1, (mark.startle - .25) * 2.5);
-        ctx.translate(mark.x + 11, mark.y - 17);
-        ctx.fillStyle = "#fffdf2";
-        ctx.strokeStyle = "#7a4a1e";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(-10, -7, 20, 13, 5);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = "#7a4a1e";
-        ctx.font = "bold 9px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(mark.id % 2 ? "#@!" : "!?", 0, 0);
-        ctx.restore();
-      }
+      if (mark.startle > .25) bubble(ctx, mark.x, mark.y, mark.startle - .25, mark.id % 2 ? "#@!" : "!?", 20);
     }
+    // GAME-035: once each time a bee starts waiting with nectar it cannot unload. Fixed text, no pool. Drawn after
+    // every bee so a neighbour cannot cover it.
+    for (const mark of marks) if (mark.noRoom > 0) bubble(ctx, mark.x, mark.y, mark.noRoom, "沒位子!?", 54);
     return marks;
   }
 
-  const interior = Object.freeze({ actors, present, draw, queenMark, locate, renderCap });
+  const interior = Object.freeze({ actors, present, draw, queenMark, locate, renderCap, entranceSpots, drawEntrance, tripAt });
   if (typeof module === "object") module.exports = interior;
   else globalThis.HiveInterior = interior;
 })();

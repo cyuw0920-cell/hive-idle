@@ -180,9 +180,11 @@
     }
     const bee = state.bees.find((item) => item.id === target.id);
     if (!bee) return null;
-    if (["rest", "fan", "haul", "unload", "receive"].includes(bee.phase)) {
+    if (["rest", "fan", "haul", "unload", "receive", "leave", "store"].includes(bee.phase)) {
       const mark = HiveInterior.locate(state, target.id, fraction);
-      return mark && { level: "hive:" + mark.layer, x: mark.x, y: mark.y };
+      if (mark) return { level: "hive:" + mark.layer, x: mark.x, y: mark.y };
+      // GAME-035: halfway through an entrance the bee is on the surface side; look there before giving up.
+      if (bee.phase !== "leave" && bee.phase !== "store") return null;
     }
     const flying = Meadow.workers(state, fraction, now).find((mark) => mark.id === target.id);
     return flying && { level: "surface", x: flying.x, y: flying.y };

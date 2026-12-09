@@ -13,12 +13,14 @@
     ["rest", "巢內"], ["fan", "搧蜜"], ["haul", "搬蜜"], ["field", "外勤"],
     ["shelter", "避雨"], ["water", "採水"], ["unload", "卸水"], ["receive", "接水"],
   ]);
-  const travel = new Set(["outbound", "gather", "inbound"]);
+  // GAME-035: walking out to an entrance is part of the trip; a bee bringing nectar in still counts as field work.
+  const travel = new Set(["outbound", "gather", "inbound", "leave"]);
 
   function activity(state) {
     const counts = Object.fromEntries(activitySlots.map(([key]) => [key, 0]));
     for (const bee of state.bees) {
       if (travel.has(bee.phase)) counts[Colony.isWaterTarget(bee.target) ? "water" : "field"]++;
+      else if (bee.phase === "store") counts.field++;
       else if (bee.phase in counts) counts[bee.phase]++;
     }
     return activitySlots.map(([key, label]) => ({ key, label, count: counts[key] }));
@@ -121,6 +123,16 @@
         const who = bee.haul.role === "queen" ? "女王" : "幼蟲";
         return { toSource: "前往取蜜", pickup: "取蜜", toTarget: "送蜜給" + who, feed: "餵" + who }[bee.haul.stage] ?? "搬蜜";
       }
+      case "leave":
+        return bee.elapsed < bee.exit.walk.steps ? "前往入口（要去" + site + "）" : "通過入口";
+      case "store": {
+        const store = bee.store;
+        const cell = store.cell === null ? "" : "第 " + (store.cell + 1) + " 格";
+        if (store.stage === "enter") return "通過入口";
+        if (store.stage === "walk") return "前往儲蜜格" + (cell ? "（" + cell + "）" : "");
+        if (store.stage === "unload") return "在" + cell + "卸花蜜";
+        return "等待卸貨（巢房已滿）";
+      }
       case "outbound": return "飛往" + site;
       case "gather": return water ? "採水" : "在" + site + "採蜜";
       case "inbound": return "返巢";
@@ -143,8 +155,13 @@
 
   function whereIs(state, bee) {
     const cells = state.hive3d.cells;
-    if (bee.phase === "rest" || bee.phase === "fan" || bee.phase === "haul") {
-      const cell = cells[bee.pose?.cell ?? bee.cell];
+    // GAME-035: going through an entrance, the bee belongs to the side it is drawn on.
+    if (bee.phase === "leave" && bee.elapsed >= bee.exit.walk.steps + Colony.combMotion.portalTicks / 2) return "地表巢口";
+    if (bee.phase === "store" && bee.store.stage === "enter" && bee.elapsed < Colony.combMotion.portalTicks / 2) return "地表巢口";
+    if (["rest", "fan", "haul", "leave", "store"].includes(bee.phase)) {
+      const pose = bee.pose;
+      const through = pose && pose.z !== undefined && pose.z >= Colony.combMotion.portalTicks / 2;
+      const cell = cells[pose ? (through ? pose.to : pose.cell) : bee.cell];
       return floorOf(state, cell?.layer);
     }
     if (bee.phase === "unload" || bee.phase === "receive") return "巢口";
@@ -166,7 +183,7 @@
     const cells = state.hive3d.cells;
     if (!queen || !cells[queen.cell]) return null;
     const parts = ["位置 " + floorOf(state, cells[queen.crawl ? queen.crawl.to : queen.cell].layer)];
-    if (queen.crawl) parts.push("正在換巢房");
+    if (queen.crawl) parts.push(queen.crawl.legs.some((leg) => leg.kind === "portal") ? "經入口換樓層" : "正在換巢房");
     else if (queen.wait) parts.push("等待工蜂送蜜 " + queen.wait.got + "／" + queen.wait.need + " 滴");
     else if (state.tick < queen.stayUntil) parts.push("剛產卵，稍作停留");
     else parts.push("巡視巢房");

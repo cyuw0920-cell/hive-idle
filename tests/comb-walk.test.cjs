@@ -92,7 +92,8 @@ test("the browser entry loads comb walk before the simulation", () => {
   assert.ok(walk > -1 && walk < nursery && nursery < colony);
 });
 
-test("a floor change uses the vertical connector and switches layer on the way", () => {
+// GAME-035: replaces "a floor change uses the vertical connector and switches layer on the way". The seam is gone.
+test("a floor change goes through both entrances and switches layer halfway through", () => {
   const cells = hive(48);
   let low = -1;
   let high = -1;
@@ -105,12 +106,20 @@ test("a floor change uses the vertical connector and switches layer on the way",
   }
   assert.ok(low > -1);
   const walk = comb.plan(cells, comb.workPose(low), high);
-  assert.ok(walk.legs.some((leg) => leg.kind === "vert" && leg.ticks === comb.motion.verticalTicks));
-  const layers = new Set();
+  const gates = comb.entrances(cells);
+  const portals = walk.legs.filter((leg) => leg.kind === "portal");
+  assert.equal(portals.length, 1);
+  assert.ok(!walk.legs.some((leg) => leg.kind === "vert"));
+  assert.equal(portals[0].from, gates.of[low]);
+  assert.equal(portals[0].to, gates.of[high]);
+  assert.equal(portals[0].ticks, comb.motion.portalTicks);
+  const layers = [];
   for (let tick = 0; tick <= walk.steps; tick++) {
-    layers.add(comb.sample(cells, walk, tick, radius, colony.cellCenter, high).layer);
+    const at = comb.sample(cells, walk, tick, radius, colony.cellCenter, high);
+    assert.ok(Number.isFinite(at.x) && Number.isFinite(at.y) && at.alpha >= 0 && at.alpha <= 1);
+    if (layers.at(-1) !== at.layer) layers.push(at.layer);
   }
-  assert.ok(layers.has(cells[low].layer) && layers.has(cells[high].layer));
+  assert.deepEqual(layers, [cells[low].layer, cells[high].layer]);
   assert.deepEqual(comb.poseAt(cells, walk, walk.steps, high), comb.workPose(high));
 });
 

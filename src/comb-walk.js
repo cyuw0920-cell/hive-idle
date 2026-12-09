@@ -4,9 +4,17 @@
   // Initial feel at the 100 ms tick. Owner tunes these; simulation and 2D read the same values.
   const motion = {
     ticksPerEdge: 8,
+    // Legacy (GAME-033/034) vertical seam length. Only old saves still name it; migration lands those bees.
     verticalTicks: 8,
+    // GAME-035: going through an entrance takes portalTicks. The first half is at the entrance it leaves
+    // (fading out), the second half at the entrance it comes out of (fading in).
+    portalTicks: 8,
+    entranceK: 4,
     pickupTicks: 10,
     feedTicks: 10,
+    // GAME-035 nectar unloading: dwell at the cell, and how often a bee with nowhere to unload looks again.
+    unloadTicks: 10,
+    storeRetryTicks: 24,
     // GAME-034: Owner picked candidate C (worker 36). The queen is only a little longer than a worker.
     workerScale: 36,
     queenScaleX: 30.6,
@@ -49,7 +57,7 @@
     if (!Number.isSafeInteger(pose.s) || pose.s < 0 || pose.s >= motion.ticksPerEdge) return false;
     const vertical = pose.z !== undefined || pose.to !== undefined;
     if (!vertical) return validApproach(pose, cellCount);
-    return pose.s === 0 && Number.isSafeInteger(pose.z) && pose.z >= 1 && pose.z < motion.verticalTicks
+    return pose.s === 0 && Number.isSafeInteger(pose.z) && pose.z >= 1 && pose.z < Math.max(motion.verticalTicks, motion.portalTicks)
       && Number.isSafeInteger(pose.to) && pose.to >= 0 && pose.to < cellCount && pose.to !== pose.cell
       && validApproach(pose, cellCount);
   }
@@ -87,8 +95,49 @@
     return { cell: pose.cell, k, s };
   }
 
-  function buildGraph(cells) {
+  // GAME-035 entrances. Each layer's earliest cell carries its fixed entrance at corner entranceK; growth never
+  // moves it. A group of cells on a layer that is not yet joined to that cell along the rims (an island that grew
+  // from another layer) gets a temporary entrance at its own earliest cell, so every cell stays reachable on foot.
+  // Owner decision (GAME-035): the temporary one goes away as soon as the island joins the main part.
+  // `of[i]` is the entrance a bee uses for cell i. Everything here derives from the cell list alone.
+  const entranceMemory = new WeakMap();
+  function entrances(cells) {
+    const known = entranceMemory.get(cells);
+    if (known && known.length === cells.length) return known;
+    const parent = cells.map((_, index) => index);
+    const find = (i) => parent[i] === i ? i : (parent[i] = find(parent[i]));
     const indexOf = new Map(cells.map((cell, index) => [cell.q + "," + cell.r + "," + cell.layer, index]));
+    const sides = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
+    cells.forEach((cell, index) => {
+      for (const [dq, dr] of sides) {
+        const other = indexOf.get((cell.q + dq) + "," + (cell.r + dr) + "," + cell.layer);
+        if (other !== undefined) parent[find(other)] = find(index);
+      }
+    });
+    const earliest = new Map();
+    cells.forEach((_, index) => {
+      const root = find(index);
+      if (!earliest.has(root)) earliest.set(root, index);
+    });
+    const main = new Map();
+    cells.forEach((cell, index) => { if (!main.has(cell.layer)) main.set(cell.layer, index); });
+    const of = cells.map((_, index) => earliest.get(find(index)));
+    const list = [...new Set(of)].sort((a, b) => a - b);
+    const mains = new Set(main.values());
+    const result = { length: cells.length, list, of, set: new Set(list), temporary: list.filter((index) => !mains.has(index)) };
+    entranceMemory.set(cells, result);
+    return result;
+  }
+
+  const entrancePose = (cells, cellIndex) => ({ cell: entrances(cells).of[cellIndex], k: motion.entranceK, s: 0 });
+
+  // A pose or leg crossing between two entrances (GAME-035). The old vertical seam is not one.
+  function portalOk(cells, from, to, k) {
+    const gates = entrances(cells).set;
+    return k === motion.entranceK && gates.has(from) && gates.has(to) && from !== to;
+  }
+
+  function buildGraph(cells) {
     const canon = new Map();
     const links = new Map();
     function node(cellIndex, k) {
@@ -110,17 +159,15 @@
         link(start, end, { kind: "rim", cell: cellIndex, k, s0: 0, s1: motion.ticksPerEdge, ticks: motion.ticksPerEdge });
         link(end, start, { kind: "rim", cell: cellIndex, k, s0: motion.ticksPerEdge, s1: 0, ticks: motion.ticksPerEdge });
       }
-      for (const delta of [1, -1]) {
-        const other = indexOf.get(cell.q + "," + cell.r + "," + (cell.layer + delta));
-        if (other === undefined || other < cellIndex) continue;
-        for (let k = 0; k < 6; k++) {
-          const start = node(cellIndex, k);
-          const end = node(other, k);
-          link(start, end, { kind: "vert", from: cellIndex, to: other, k, z0: 0, ticks: motion.verticalTicks });
-          link(end, start, { kind: "vert", from: other, to: cellIndex, k, z0: 0, ticks: motion.verticalTicks });
-        }
-      }
     });
+    // GAME-035: the vertical seams are gone. Every entrance links straight to every other one.
+    const gates = entrances(cells).list;
+    const k = motion.entranceK;
+    for (const from of gates) {
+      for (const to of gates) {
+        if (from !== to) link(node(from, k), node(to, k), { kind: "portal", from, to, k, z0: 0, ticks: motion.portalTicks });
+      }
+    }
     return { node, links };
   }
 
@@ -152,7 +199,7 @@
     if (edge.kind === "rim") {
       return { kind: "rim", cell: edge.cell, k: edge.k, s0: edge.s0, s1: edge.s1, ticks: edge.ticks };
     }
-    return { kind: "vert", from: edge.from, to: edge.to, k: edge.k, z0: edge.z0, ticks: edge.ticks };
+    return { kind: edge.kind, from: edge.from, to: edge.to, k: edge.k, z0: edge.z0, ticks: edge.ticks };
   }
 
   function hops(prev, goalId) {
@@ -206,11 +253,12 @@
       return best;
     };
     if (pose.z !== undefined) {
+      const ticks = motion.portalTicks;
       const chosen = choose([
-        { id: graph.node(pose.to, pose.k).id, cost: motion.verticalTicks - pose.z,
-          leg: { kind: "vert", from: pose.cell, to: pose.to, k: pose.k, z0: pose.z, ticks: motion.verticalTicks - pose.z } },
+        { id: graph.node(pose.to, pose.k).id, cost: ticks - pose.z,
+          leg: { kind: "portal", from: pose.cell, to: pose.to, k: pose.k, z0: pose.z, ticks: ticks - pose.z } },
         { id: graph.node(pose.cell, pose.k).id, cost: pose.z,
-          leg: { kind: "vert", from: pose.to, to: pose.cell, k: pose.k, z0: motion.verticalTicks - pose.z, ticks: pose.z } },
+          leg: { kind: "portal", from: pose.to, to: pose.cell, k: pose.k, z0: ticks - pose.z, ticks: pose.z } },
       ]);
       if (!chosen) return store(emptyWalk(goal));
       return store(walkFrom(pose, chosen.prefix.ticks ? [chosen.prefix, ...chosen.legs] : chosen.legs));
@@ -238,7 +286,7 @@
   }
 
   function endPose(cells, leg, goalCell) {
-    if (leg.kind === "vert") return { cell: leg.to, k: leg.k, s: 0 };
+    if (leg.kind !== "rim") return { cell: leg.to, k: leg.k, s: 0 };
     const dir = leg.s1 >= leg.s0 ? 1 : -1;
     const arrived = dir > 0 ? leg.s1 >= motion.ticksPerEdge : leg.s1 <= 0;
     const pose = arrived
@@ -269,8 +317,15 @@
     };
   }
 
+  // A bee going through an entrance fades out at the one it leaves and fades in at the one it comes out of.
+  function portalFade(z, ticks) {
+    const half = ticks / 2;
+    return z < half ? 1 - z / half : (z - half) / half;
+  }
+
   function locate(cells, pose, angle, radius, centerOf, edge) {
-    const cell = cells[pose.cell];
+    const crossing = pose.z !== undefined && pose.z >= motion.portalTicks / 2;
+    const cell = cells[crossing ? pose.to : pose.cell];
     const point = pose.z === undefined
       ? (() => {
         const next = (pose.k + 1) % 6;
@@ -280,9 +335,9 @@
         return { x: from.x + (to.x - from.x) * mix, y: from.y + (to.y - from.y) * mix };
       })()
       : vertexXY(cell, pose.k, radius, centerOf);
-    const layer = pose.z === undefined ? cell.layer
-      : (pose.z < motion.verticalTicks / 2 ? cell.layer : cells[pose.to].layer);
-    return { x: point.x, y: point.y, layer, angle, pose: clonePose(pose), ...edge };
+    const layer = cell.layer;
+    const alpha = pose.z === undefined ? 1 : Math.max(0, Math.min(1, portalFade(pose.z, motion.portalTicks)));
+    return { x: point.x, y: point.y, layer, angle, alpha, pose: clonePose(pose), ...edge };
   }
 
   // Remember the vertex the bee walked in from. It can belong to the other cell
@@ -329,17 +384,8 @@
         const z = leg.z0 + use;
         const done = use >= leg.ticks;
         const at = done ? endPose(cells, leg, last ? goalCell : undefined) : { cell: leg.from, k: leg.k, s: 0, z, to: leg.to };
-        const fromLayer = cells[leg.from].layer;
-        const toLayer = cells[leg.to].layer;
-        const goingUp = toLayer > fromLayer;
-        const progress = goingUp ? z / motion.verticalTicks : 1 - z / motion.verticalTicks;
-        const low = Math.min(leg.from, leg.to);
-        const high = Math.max(leg.from, leg.to);
-        cursor = locate(cells, at, cursor.angle, radius, centerOf, done ? {} : {
-          edge: "vert:" + low + ":" + high + ":" + leg.k,
-          t: progress,
-          dir: goingUp ? 1 : -1,
-        });
+        // Inside an entrance the bee is not on a rim edge, so the crowd shift leaves it alone.
+        cursor = locate(cells, at, cursor.angle, radius, centerOf, {});
       }
       left -= use;
       if (standing || left <= 0) break;
@@ -364,6 +410,7 @@
         at = use >= leg.ticks ? endPose(cells, leg) : { cell: leg.cell, k: leg.k, s: leg.s0 + dir * use };
       } else {
         at = use >= leg.ticks ? endPose(cells, leg) : { cell: leg.from, k: leg.k, s: 0, z: leg.z0 + use, to: leg.to };
+        if (at.z !== undefined && !Number.isInteger(at.z)) at.z = Math.floor(at.z);
       }
       left -= use;
       if (left <= 0) break;
@@ -396,12 +443,31 @@
         && leg.s0 >= 0 && leg.s0 <= motion.ticksPerEdge && leg.s1 >= 0 && leg.s1 <= motion.ticksPerEdge
         && leg.ticks === Math.abs(leg.s1 - leg.s0);
     }
-    if (leg.kind !== "vert") return false;
+    if (leg.kind !== "vert" && leg.kind !== "portal") return false;
+    const ticks = leg.kind === "portal" ? motion.portalTicks : motion.verticalTicks;
     return Number.isSafeInteger(leg.from) && Number.isSafeInteger(leg.to) && Number.isSafeInteger(leg.k)
       && leg.from >= 0 && leg.to >= 0 && leg.from < cellCount && leg.to < cellCount && leg.from !== leg.to
-      && leg.k >= 0 && leg.k <= 5 && Number.isSafeInteger(leg.z0) && leg.z0 >= 0 && leg.z0 < motion.verticalTicks
-      && leg.ticks === motion.verticalTicks - leg.z0;
+      && leg.k >= 0 && leg.k <= 5 && Number.isSafeInteger(leg.z0) && leg.z0 >= 0 && leg.z0 < ticks
+      && leg.ticks === ticks - leg.z0;
   }
+
+  // GAME-035 (save v13): a walk or pose may only cross between entrances. A legacy vertical seam is not allowed.
+  function routeOk(cells, walk) {
+    return !!walk && walk.legs.every((leg) => leg.kind === "rim" || leg.kind === "portal" && portalOk(cells, leg.from, leg.to, leg.k))
+      && (walk.from === undefined || poseOk(cells, walk.from));
+  }
+
+  function poseOk(cells, pose) {
+    return !pose || pose.z === undefined || portalOk(cells, pose.cell, pose.to, pose.k);
+  }
+
+  // Old saves: a bee on a removed vertical seam lands on whichever end it is nearer (replayable, no new edge).
+  function landPose(pose) {
+    if (!pose || pose.z === undefined) return pose;
+    return { cell: pose.z < motion.verticalTicks / 2 ? pose.cell : pose.to, k: pose.k, s: 0 };
+  }
+
+  const hasSeam = (walk) => !!walk && Array.isArray(walk.legs) && walk.legs.some((leg) => leg.kind === "vert");
 
   function validWalk(walk, cellCount) {
     if (!walk || !validPose(walk.from, cellCount) || !Number.isSafeInteger(walk.steps) || walk.steps < 0) return false;
@@ -486,6 +552,7 @@
   const comb = Object.freeze({
     motion, vertexQuant, vertexXY, workPose, arrivalPose, validPose, clonePose, advanceRing,
     plan, sample, poseAt, poseAlong, poseOnPath, pointOnPath, validWalk, separate, edgeKey,
+    entrances, entrancePose, portalOk, portalFade, routeOk, poseOk, landPose, hasSeam,
   });
   if (typeof module === "object") module.exports = comb;
   else globalThis.CombWalk = comb;

@@ -132,7 +132,8 @@ test("young bees take the fan seats and older bees cover them when no young bee 
       if (young.has(bee.id)) youngFans++;
       else oldFans++;
     }
-    youngFields += state.bees.filter((bee) => young.has(bee.id) && bee.phase === "outbound").length;
+    // GAME-035: a dispatched bee first walks to the entrance ("leave"), so it is not "outbound" yet.
+    youngFields += state.bees.filter((bee) => young.has(bee.id) && bee.phase === "leave").length;
   }
   assert.ok(youngFans > oldFans);
   assert.ok(youngFields > 0);
@@ -171,7 +172,8 @@ test("a one-bee hive still matures a full cell, and mature honey is the only spe
   brood.stores[3] = { honey: nursery.cost(brood), fresh: [] };
   brood.delivered += nursery.cost(brood);
   let fed = 0;
-  while (brood.brood.length === eggs && fed < 800) {
+  // GAME-035: the lone bee's field trips now include walking, the entrance and unloading; the egg lands near 840.
+  while (brood.brood.length === eggs && fed < 1200) {
     colony.advance(brood, 1);
     fed++;
   }
@@ -192,7 +194,7 @@ test("fanning survives a save, and drawing fewer bees does not change the simula
 
   const saved = saves.read(saves.write(state, 50));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 12);
+  assert.equal(saved.save.saveVersion, 13);
   assert.deepEqual(saved.save.state, state);
   const live = structuredClone(state);
   colony.advance(live, 80);
@@ -212,7 +214,7 @@ test("a v7 readyAt clock becomes an unfanned batch and does not mature on the fi
   const loaded = saves.read(JSON.stringify(raw));
   assert.equal(loaded.kind, "ready");
   assert.equal(loaded.sourceVersion, 7);
-  assert.equal(loaded.save.saveVersion, 12);
+  assert.equal(loaded.save.saveVersion, 13);
   assert.equal(loaded.save.state.stores[1].honey, 16);
   assert.deepEqual(loaded.save.state.stores[1].fresh, [{ amount: 20, fan: 0 }]);
   loaded.save.state.bees = [];

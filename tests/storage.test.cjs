@@ -59,24 +59,31 @@ test("a full cell can be fanned, a partial cell cannot, and expenses debit only 
   assert.equal(storage.summary(state).honey, 0);
 });
 
-test("true full and partial arrivals free workers; capacity reopens through existing expansion", () => {
+// GAME-035: replaces "true full and partial arrivals free workers; capacity reopens through existing expansion".
+// Old contract: what did not fit was dropped on landing and both bees went back to rest. New contract: nothing is
+// dropped; the rest stays on the bee, it waits, and it unloads once expansion has spent honey and freed room.
+test("a full hive keeps leftover nectar on the bees, and room freed by expansion lets them unload it", () => {
   const state = hive(1);
   loadStock(state, 34, true);
   state.bees = [incoming(0, 6), incoming(1, 6)];
   colony.seedWorkerHistory(state);
   colony.seedHeldWater(state, 8);
-  state.buildAt = 30;
+  state.buildAt = 300;
   colony.advance(state, 1);
+  assert.ok(state.bees.every(({ phase, cargo }) => phase === "store" && cargo === 6));
+  assert.equal(storage.summary(state).total, 34);
+  while (state.bees.some((bee) => bee.phase === "store" && bee.store.stage !== "wait") && state.tick < 200) colony.advance(state, 1);
   assert.equal(storage.summary(state).total, 36);
   assert.equal(state.delivered, 36);
-  assert.ok(state.bees.every(({ phase, cargo }) => phase === "rest" && cargo === 0));
-  colony.advance(state, 28);
-  assert.ok(state.bees.every(({ phase }) => phase === "rest" || phase === "fan"));
-  colony.advance(state, 1);
+  assert.deepEqual(state.bees.map((bee) => [bee.phase, bee.store.stage, bee.cargo]), [["store", "wait", 4], ["store", "wait", 6]]);
+  assert.equal(state.events.filter((event) => event.text.includes("巢房已滿")).length, 1);
+  while (state.cells.length === 1 && state.tick < 400) colony.advance(state, 1);
   assert.equal(state.cells.length, 2);
-  assert.equal(storage.summary(state).total, 18);
-  colony.advance(state, 40);
-  assert.ok(state.bees.some(({ phase }) => phase !== "rest"));
+  while (state.bees.some((bee) => bee.phase === "store") && state.tick < 800) colony.advance(state, 1);
+  assert.ok(state.bees.every((bee) => bee.phase !== "store" && !(colony.isWaterTarget(bee.target) || bee.cargo)));
+  assert.equal(state.delivered, 46);
+  assert.equal(storage.summary(state).total, 46 - colony.expansionCost({ cells: [{}] }));
+  assert.equal(saves.read(saves.write(state)).kind, "ready");
   for (let count = 1; count < colony.maxCells; count++) {
     const s = hive(count);
     assert.ok(storage.summary(s).capacity >= colony.expansionCost(s), "capacity at " + count);
@@ -152,9 +159,15 @@ test("rain deposits only flower cargo in rooms; offline uses the same maturity, 
   colony.advance(state, 1);
   assert.equal(colony.waterStock(state), 0);
   assert.equal(state.bees[1].phase, "unload");
+  // GAME-035: the flower load is carried in and unloaded in a cell (old: stored on the landing tick).
+  assert.equal(state.bees[0].phase, "store");
+  assert.equal(storage.summary(state).fresh, 0);
+  assert.equal(state.delivered, 0);
+  while (state.bees[0].phase === "store") colony.advance(state, 1);
   assert.equal(storage.summary(state).fresh, 6);
   assert.equal(state.delivered, 6);
-  for (let i = 0; i < 40 && !colony.waterStock(state); i++) colony.advance(state, 1);
+  // The only possible receiver is that same bee, free once it has unloaded.
+  for (let i = 0; i < 80 && !colony.waterStock(state); i++) colony.advance(state, 1);
   assert.equal(colony.waterStock(state), 4);
   colony.advance(state, 951 - (state.tick - (weather.rainAt - 1)));
   const replay = saves.catchUp(saved, 1000 + 951 * colony.settings.stepMs);

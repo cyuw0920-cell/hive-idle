@@ -225,7 +225,7 @@ test("a v11 save loads unchanged and the first step gives each idle bee a spot",
   const read = saves.read(raw);
   assert.equal(read.kind, "ready");
   assert.equal(read.sourceVersion, 11);
-  assert.equal(read.save.saveVersion, 12);
+  assert.equal(read.save.saveVersion, 13);
   assert.deepEqual(read.save.state, old.state, "loading changes nothing");
   const state = read.save.state;
   assert.ok(state.bees.some((bee) => bee.phase === "haul" && bee.haul.stage === "toTarget" && bee.cargo > 0));

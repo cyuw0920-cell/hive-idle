@@ -6,6 +6,7 @@
   const flight = typeof module === "object" ? require("./hive-flight.js") : HiveFlight;
   const shell = typeof module === "object" ? require("./hive-shell.js") : HiveShell;
   const routes = new WeakMap();
+  const indoors = new Set(["rest", "fan", "haul", "leave", "store"]);
 
   function treeAt([tx, tz], y, forkHeight, foot) {
     const base = [tx, y - .02, tz];
@@ -93,7 +94,8 @@
 
   function flightPoint(world, bee, index, frame = 0) {
     if (bee.phase === "unload" || bee.phase === "receive") return null;
-    if (bee.phase === "rest" || bee.phase === "fan" || bee.phase === "haul") return null;
+    // Indoor phases, including GAME-035's walk to an entrance (leave) and nectar unloading (store).
+    if (indoors.has(bee.phase)) return null;
     const water = colony.isWaterTarget(bee.target);
     const destination = water ? world.waterSites[bee.target - world.flowers.length] : world.flowers[bee.target]?.bloom;
     if (!destination) return null;
@@ -116,7 +118,7 @@
   function workers(world, bees, frame, limit) {
     const active = [];
     bees.forEach((bee, index) => {
-      if (bee.phase !== "rest" && bee.phase !== "fan" && bee.phase !== "haul") active.push({ bee, index });
+      if (!indoors.has(bee.phase)) active.push({ bee, index });
     });
     const visible = Math.min(limit, active.length);
     return Array.from({ length: visible }, (_, rank) => {

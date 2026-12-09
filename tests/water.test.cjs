@@ -28,6 +28,9 @@ test("water is consumed and a lone worker switches from nectar to shore as the r
   for (let i = 0; i < 100 && !waterWorkers(state).length; i++) colony.advance(state, 1);
   const [bee] = waterWorkers(state);
   assert.ok(bee);
+  // GAME-035: the water carrier first walks to the entrance and goes through it ("leave"), then flies.
+  assert.equal(bee.phase, "leave");
+  colony.advance(state, bee.exit.walk.steps + colony.combMotion.portalTicks - bee.elapsed);
   assert.equal(bee.phase, "outbound");
   colony.advance(state, colony.phaseTicks("outbound", bee.target));
   assert.equal(bee.phase, "gather");
@@ -59,7 +62,7 @@ test("urgent and ordinary water trips reserve supplies without creating workers 
     assert.equal(waterCrew.length, expected);
     if (expected) assert.equal(new Set(waterCrew.map((bee) => bee.target)).size, 3);
     assert.equal(state.bees.length, 42);
-    assert.ok(state.bees.some((bee) => bee.phase === "outbound" && !colony.isWaterTarget(bee.target)));
+    assert.ok(state.bees.some((bee) => bee.phase === "leave" && !colony.isWaterTarget(bee.target)));
     colony.advance(state, 2 * weather.cycle);
     assert.ok(colony.waterStock(state) > 0 && colony.waterStock(state) <= colony.waterCapacity(42));
     assert.ok(state.delivered > 0);
@@ -91,7 +94,7 @@ test("rain recalls outgoing and gathering water carriers, hands off existing car
   assert.equal(stock.summary(state).total, 0);
   assert.equal(state.bees.filter((bee) => bee.phase === "rest").length, 4);
   colony.advance(state, 8);
-  assert.ok(waterWorkers(state).some((bee) => bee.phase === "outbound"));
+  assert.ok(waterWorkers(state).some((bee) => bee.phase === "leave"));
   saves.catchUp(beforeOffline, 1000 + (state.tick - beforeOffline.state.tick) * colony.settings.stepMs);
   assert.deepEqual(beforeOffline.state, state);
 });
@@ -104,7 +107,7 @@ test("v4 rain saves retain weather, shelter records and worker cargo while the c
   assert.equal(upgraded.kind, "ready");
   assert.equal(old.state.nectar, 0);
   const { nectar, ...oldState } = old.state;
-  assert.deepEqual({ ...upgraded.save, state: withoutLife(upgraded.save.state) }, { ...old, saveVersion: 12,
+  assert.deepEqual({ ...upgraded.save, state: withoutLife(upgraded.save.state) }, { ...old, saveVersion: 13,
     state: { ...oldState, queen: { ...oldState.queen, wait: null }, water: colony.initialWater(old.state.bees.length), stores: [null], legacyReserve: 0 } });
   const v5 = upgraded.save.state;
   assert.ok(v5.bees.some((bee) => bee.phase === "shelter"));
@@ -269,7 +272,7 @@ test("the real GAME-026 v9 fixture migrates without losing water or mail in flig
   const old = JSON.parse(raw).state;
   const parsed = saves.read(raw);
   assert.equal(parsed.sourceVersion, 9);
-  assert.equal(parsed.save.saveVersion, 12);
+  assert.equal(parsed.save.saveVersion, 13);
   const { state } = parsed.save;
   const { water, bees, ...core } = old;
   assert.deepEqual(state.bees.map(({ heldWater, ...bee }) => bee), bees);

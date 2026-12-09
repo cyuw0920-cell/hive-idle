@@ -8,7 +8,7 @@
   const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
   const { settings } = colony;
   const key = "hive-idle.save";
-  const saveVersion = 12;
+  const saveVersion = 13;
   const offlineLimitMs = 20 * 60 * 1000;
   const migrations = Object.freeze({
     1(save) {
@@ -100,6 +100,16 @@
           !validFeedingTrips(save.state) || save.state.bees.some((bee) => Object.hasOwn(bee, "rest"))) return null;
       return { ...save, saveVersion: 12, state: save.state };
     },
+    // GAME-035: the vertical seams are replaced by entrances. Bees and the queen on a seam land on its nearer
+    // end and plan again to the same goal. v12 had no leave or store phase; an inbound bee stays inbound with
+    // the same progress and cargo. Loading deducts, stores and records nothing.
+    12(save) {
+      if (!validSnapshot(save, 0, validFanStores, true, true) || !validLife(save.state) || !validFeedingTrips(save.state) ||
+          save.state.bees.some((bee) => bee.phase === "leave" || bee.phase === "store" ||
+            Object.hasOwn(bee, "exit") || Object.hasOwn(bee, "store"))) return null;
+      colony.migrateEntrances(save.state);
+      return { ...save, saveVersion: 13, state: save.state };
+    },
   });
   const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
     Number.isSafeInteger(value) && value >= min && value <= max;
@@ -114,8 +124,13 @@
 
   function validWorker(bee, allowShelter, allowWater) {
     if (!object(bee)) return false;
-    if (bee.pose !== undefined && (bee.phase !== "rest" && bee.phase !== "fan" && bee.phase !== "haul"
+    if (bee.pose !== undefined && (!["rest", "fan", "haul", "leave", "store"].includes(bee.phase)
         || !comb.validPose(bee.pose, colony.maxCells))) return false;
+    if (bee.phase === "leave" || bee.phase === "store") {
+      if (Object.hasOwn(bee, "recall") || Object.hasOwn(bee, "haul") || Object.hasOwn(bee, "cell")) return false;
+      return colony.validTrip(bee, colony.maxCells, Number.MAX_SAFE_INTEGER);
+    }
+    if (Object.hasOwn(bee, "exit") || Object.hasOwn(bee, "store")) return false;
     if (bee.rest !== undefined && (bee.phase !== "rest" || !colony.validRest(bee.rest, colony.maxCells, Number.MAX_SAFE_INTEGER))) return false;
     const targetCount = colony.flowerSites.length + (allowWater ? colony.waterSites.length : 0);
     const validTarget = integer(bee.target, 0, targetCount - 1);
@@ -169,6 +184,7 @@
         (bee.pose === undefined || bee.pose.cell < state.cells.length && (bee.pose.to === undefined || bee.pose.to < state.cells.length) &&
           (bee.pose.fromCell === undefined || bee.pose.fromCell < state.cells.length)) &&
         (bee.rest === undefined || colony.validRest(bee.rest, state.cells.length, state.tick)) &&
+        (bee.phase !== "leave" && bee.phase !== "store" || colony.validTrip(bee, state.cells.length, state.tick)) &&
         (bee.phase !== "haul" || bee.haul.source < state.cells.length && bee.haul.target < state.cells.length &&
           (bee.haul.walk === undefined || comb.validWalk(bee.haul.walk, state.cells.length)))) &&
       integer(state.nextFlower, 0, colony.flowerSites.length - 1) &&
@@ -318,6 +334,15 @@
     return true;
   }
 
+  // GAME-035 (v13): every saved pose and walk crosses layers only between entrances, never on an old seam.
+  function validRoutes(state) {
+    const cells = state.hive3d.cells;
+    const walkOk = (walk) => walk === undefined || comb.routeOk(cells, walk);
+    return state.bees.every((bee) => comb.poseOk(cells, bee.pose) && walkOk(bee.haul?.walk) && walkOk(bee.rest?.walk)
+        && (bee.rest?.spot === undefined || comb.poseOk(cells, bee.rest.spot)) && walkOk(bee.exit?.walk) && walkOk(bee.store?.walk))
+      && (state.queen.crawl === undefined || comb.routeOk(cells, state.queen.crawl));
+  }
+
   function read(raw) {
     if (raw === null) return { kind: "empty" };
     try {
@@ -332,7 +357,7 @@
         if (!object(save) || save.saveVersion !== version + 1) return { kind: "invalid" };
       }
       if (!validSnapshot(save, 0, validFanStores, true, true) || !validLife(save.state) || !validFeedingTrips(save.state) ||
-          save.state.bees.some((bee) => bee.phase === "haul" && bee.haul.stage === undefined)) return { kind: "invalid" };
+          save.state.bees.some((bee) => bee.phase === "haul" && bee.haul.stage === undefined) || !validRoutes(save.state)) return { kind: "invalid" };
       return { kind: "ready", save, sourceVersion };
     } catch {
       return { kind: "invalid" };

@@ -21,8 +21,9 @@ test("water use and flower regrowth are visible to workers departing on the same
 
   assert.equal(colony.waterStock(s), 6);
   assert.equal(s.flowers[3].nectar, 1);
+  // GAME-035: a dispatched bee first walks to the entrance ("leave"); the targets are the same as before.
   assert.deepEqual(s.bees.map(bee => [bee.phase, bee.target]), [
-    ["outbound", colony.flowerSites.length], ["outbound", 3],
+    ["leave", colony.flowerSites.length], ["leave", 3],
   ]);
 });
 
@@ -42,7 +43,7 @@ test("a partial harvest frees reserved space only for workers later in the same 
 
     assert.equal(harvesting.cargo, 2);
     assert.equal(harvesting.phase, "inbound");
-    assert.equal(waiting.phase, harvestFirst ? "outbound" : "rest");
+    assert.equal(waiting.phase, harvestFirst ? "leave" : "rest");
     assert.equal(waiting.target, harvestFirst ? 1 : null);
   }
 });
@@ -62,9 +63,13 @@ test("expansion spends honey before the queen, and arriving nectar cannot make u
 
   colony.advance(s, 1);
 
-  assert.equal(s.delivered, initialStock + cargo);
+  // GAME-035: the arriving bee now carries its nectar in through the entrance instead of storing it on landing,
+  // so on this tick nothing is delivered yet; expansion still spends only the mature honey.
+  assert.equal(s.delivered, initialStock);
+  assert.equal(s.bees[0].phase, "store");
+  assert.equal(s.bees[0].cargo, cargo);
   assert.equal(s.cells.length, 3);
   assert.equal(storage.summary(s).honey, 0);
-  assert.equal(storage.summary(s).fresh, cargo);
+  assert.equal(storage.summary(s).fresh, 0);
   assert.deepEqual(s.brood, []);
 });

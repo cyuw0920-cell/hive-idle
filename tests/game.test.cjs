@@ -5,13 +5,21 @@ const colony = require("../src/colony.js");
 const saves = require("../src/save.js");
 const nursery = require("../src/nursery.js");
 
+// GAME-035: the bee now walks to the entrance and goes through it before flying, and after landing it comes in,
+// walks to a cell and unloads there (old: outbound on the dispatch tick, nectar stored on the landing tick).
 test("a worker flies both ways, collects from a flower, deposits, and departs again", () => {
   const state = colony.initialState();
   const bee = state.bees[0];
+  const motion = colony.combMotion;
   assert.equal(state.cells.length, 1);
   assert.equal(state.bees.length, 1);
   assert.equal(state.flowers.length, 6);
   colony.advance(state, colony.settings.restTicks);
+  assert.equal(bee.phase, "leave");
+  const out = bee.exit.walk.steps + motion.portalTicks;
+  colony.advance(state, out - 1);
+  assert.equal(bee.phase, "leave");
+  colony.advance(state, 1);
   assert.equal(bee.phase, "outbound");
   const target = bee.target;
   const flight = colony.phaseTicks(bee.phase, target);
@@ -25,10 +33,25 @@ test("a worker flies both ways, collects from a flower, deposits, and departs ag
   assert.equal(bee.cargo, 6);
   assert.equal(stock.summary(state).total, 0);
   colony.advance(state, flight);
+  assert.equal(bee.phase, "store");
+  assert.equal(bee.store.stage, "enter");
+  assert.equal(bee.target, null);
+  assert.equal(bee.cargo, 6);
+  assert.equal(stock.summary(state).total, 0);
+  colony.advance(state, motion.portalTicks);
+  assert.equal(bee.store.stage, "walk");
+  colony.advance(state, bee.store.walk.steps);
+  assert.equal(bee.store.stage, "unload");
+  assert.equal(stock.summary(state).total, 0);
+  colony.advance(state, motion.unloadTicks - 1);
+  assert.equal(stock.summary(state).total, 0);
+  colony.advance(state, 1);
   assert.equal(bee.phase, "rest");
+  assert.equal(bee.cargo, 0);
   assert.equal(stock.summary(state).total, 6);
+  assert.equal(state.delivered, 6);
   colony.advance(state, colony.settings.restTicks);
-  assert.equal(bee.phase, "outbound");
+  assert.equal(bee.phase, "leave");
 });
 
 test("flowers recover and workers wait while all flowers are empty", () => {
@@ -37,22 +60,25 @@ test("flowers recover and workers wait while all flowers are empty", () => {
   colony.advance(state, colony.settings.regenTicks - 1);
   assert.equal(state.bees[0].phase, "rest");
   colony.advance(state, colony.settings.restTicks);
-  assert.equal(state.bees[0].phase, "outbound");
+  // GAME-035: dispatched means "leave" (walking to the entrance) instead of "outbound".
+  assert.equal(state.bees[0].phase, "leave");
   assert.ok(state.flowers.every((flower) => flower.nectar === 1));
 });
 
 test("first expansion, timed brood, connected cell growth and long-run foraging", (context) => {
   const state = colony.initialState();
-  while (state.cells.length === 1 && state.tick < 2000) colony.advance(state, 1);
+  // GAME-035: walking, going through the entrance and unloading make each trip longer. Default seed, before → after:
+  // first expansion 1172 → 2501, first egg 1913 → 3136, second worker 7653 → 11790 (Owner: no compensation).
+  while (state.cells.length === 1 && state.tick < 3000) colony.advance(state, 1);
   assert.equal(state.cells.length, 2);
   assert.equal(state.delivered, 36);
   assert.equal(stock.summary(state).honey, 18);
   assert.equal(stock.summary(state).fresh, 0);
   const expansionSeconds = state.tick / 10;
-  while (!state.brood.length && state.tick < 2200) colony.advance(state, 1);
+  while (!state.brood.length && state.tick < 3200) colony.advance(state, 1);
   assert.equal(nursery.stage(state.brood[0], state.tick), "egg");
   const bees = state.bees.length;
-  while (state.bees.length === bees && state.tick < 9000) colony.advance(state, 1);
+  while (state.bees.length === bees && state.tick < 14000) colony.advance(state, 1);
   assert.equal(state.bees.length, bees + 1);
   context.diagnostic("首擴 " + expansionSeconds + " 秒，第二隻工蜂 " + state.tick / 10 + " 秒");
   colony.advance(state, 6 * 60 * 60 * 10);
@@ -77,7 +103,7 @@ test("save restores mid-flight progress and replays elapsed time using the same 
   const raw = saves.write(state, 10_000);
   const result = saves.read(raw);
   assert.equal(result.kind, "ready");
-  assert.equal(result.save.saveVersion, 12);
+  assert.equal(result.save.saveVersion, 13);
   assert.equal(result.save.savedAt, 10_000);
   assert.deepEqual(result.save.state, state);
   const offline = saves.catchUp(result.save, 75_000);
@@ -97,7 +123,7 @@ test("offline replay caps elapsed time and tolerates clock rollback", () => {
 test("empty, malformed or future saves never enter the simulation", () => {
   assert.equal(saves.read(null).kind, "empty");
   assert.equal(saves.read("{").kind, "invalid");
-  assert.equal(saves.read('{"saveVersion":13}').kind, "future");
+  assert.equal(saves.read('{"saveVersion":14}').kind, "future");
   const state = colony.initialState();
   state.cells[0].q = 2;
   assert.equal(saves.read(saves.write(state)).kind, "invalid");

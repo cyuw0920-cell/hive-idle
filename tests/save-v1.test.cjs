@@ -15,7 +15,7 @@ test("migration preserves all GAME-001 state and creates a stable layout", () =>
   const first = saves.read(legacyRaw);
   assert.equal(first.kind, "ready");
   assert.equal(first.sourceVersion, 1);
-  assert.equal(first.save.saveVersion, 12);
+  assert.equal(first.save.saveVersion, 13);
   assert.equal(first.save.savedAt, legacy.savedAt);
   const { hive3d, queen, buildAt, emergence, brood, weatherStart, water, stores, legacyReserve, ...core } = withoutLife(first.save.state);
   const { brood: oldBrood, nectar, ...oldCore } = legacy.state;
@@ -31,7 +31,7 @@ test("migration preserves all GAME-001 state and creates a stable layout", () =>
   assert.ok(space.validLayout(hive3d, core.cells.length));
   assert.deepEqual(saves.read(legacyRaw).save.state.hive3d, hive3d);
   const restored = saves.read(saves.write(first.save.state, legacy.savedAt));
-  assert.equal(restored.sourceVersion, 12);
+  assert.equal(restored.sourceVersion, 13);
   assert.deepEqual(restored.save, first.save);
 });
 
@@ -39,8 +39,10 @@ test("live and offline simulation append exactly one connected slot per expansio
   const offline = saves.read(legacyRaw).save;
   const start = structuredClone(offline.state);
   const live = structuredClone(start);
-  const result = saves.catchUp(offline, legacy.savedAt + 240_000);
-  assert.equal(result.ticks, 2400);
+  // GAME-035: trips now walk through the entrance and unload in a cell, so the first new worker of this fixture
+  // emerges at 2516 ticks (was 2296); the window grows from 2400 to 3000 ticks.
+  const result = saves.catchUp(offline, legacy.savedAt + 300_000);
+  assert.equal(result.ticks, 3000);
   colony.advance(live, result.ticks);
   assert.deepEqual(offline.state, live);
   assert.ok(live.cells.length > start.cells.length);

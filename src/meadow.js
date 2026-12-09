@@ -1,8 +1,24 @@
 (() => {
   "use strict";
 
-  const { settings, flowerSites, waterSites, home, beePosition, isWaterTarget } = Colony;
+  const { settings, flowerSites, waterSites, home, beePosition, isWaterTarget, combMotion } = Colony;
   const entryY = 29;
+  const indoors = new Set(["rest", "fan", "haul", "receive", "leave", "store"]);
+
+  // GAME-035: the surface side of an entrance. Leaving bees fade in here in the second half of going through;
+  // bees bringing nectar fade out here in the first half. Null when the bee is not on this side.
+  function gateSide(bee, fraction) {
+    const portal = combMotion.portalTicks;
+    if (bee.phase === "leave") {
+      const through = (bee.elapsed + fraction - bee.exit.walk.steps) / portal;
+      return through >= .5 ? Math.min(1, (through - .5) * 2) : null;
+    }
+    if (bee.phase === "store" && bee.store.stage === "enter") {
+      const through = (bee.elapsed + fraction) / portal;
+      return through < .5 ? 1 - through * 2 : null;
+    }
+    return null;
+  }
   const palette = [
     ["#e88e3e", "#fff1b7"], ["#8b71b1", "#f6daf6"], ["#c97090", "#fce0dd"],
     ["#6486bc", "#e0ecff"], ["#e88e3e", "#fff1b7"], ["#c97090", "#fce0dd"],
@@ -114,7 +130,12 @@
   function workers(state, fraction, time) {
     const marks = [];
     state.bees.forEach((bee, i) => {
-      if (["rest", "fan", "haul", "receive"].includes(bee.phase)) return;
+      const gate = gateSide(bee, fraction);
+      if (gate !== null) {
+        marks.push({ id: bee.id, x: home.x, y: entryY, left: false, wings: 0, cargo: bee.cargo, water: false, alpha: gate, gate: true });
+        return;
+      }
+      if (indoors.has(bee.phase)) return;
       const pos = beePosition(bee, fraction);
       const y = pos.y + (entryY - home.y) * (1 - pos.progress);
       const sway = 3.2 * Math.sin(time / 170 + i * 1.78);
@@ -133,6 +154,20 @@
       for (let i = 0; i < 3; i++) {
         oval(ctx, home.x, 6 + i * 10, 7 - i, 1.7, "#5575449a");
       }
+      // GAME-035: the hive's surface entrance, where bees go in and come out.
+      ctx.save();
+      ctx.fillStyle = "#3a2410";
+      ctx.beginPath();
+      ctx.arc(home.x, entryY, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = "#f6d58e";
+      ctx.stroke();
+      ctx.fillStyle = "#140a04";
+      ctx.beginPath();
+      ctx.arc(home.x, entryY, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
       flowerSites.forEach((site, i) => drawFlower(ctx, site, state.flowers[i].nectar, palette[i]));
       // GAME-031 R9: the water sites are part of the shared environment, drawn on every floor.
       for (const { x, y } of waterSites) {
@@ -143,10 +178,15 @@
       // Foraging bees belong to the surface only.
       if (!showWorkers) return [];
       const marks = workers(state, fraction, time);
-      for (const mark of marks) drawBee(ctx, mark.x, mark.y, mark.left, mark.wings, mark.cargo, mark.water);
+      for (const mark of marks) {
+        ctx.save();
+        ctx.globalAlpha = mark.alpha ?? 1;
+        drawBee(ctx, mark.x, mark.y, mark.left, mark.wings, mark.cargo, mark.water);
+        ctx.restore();
+      }
       return marks;
     };
   }
 
-  globalThis.Meadow = Object.freeze({ create, workers });
+  globalThis.Meadow = Object.freeze({ create, workers, entryY });
 })();

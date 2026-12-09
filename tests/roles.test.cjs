@@ -49,7 +49,7 @@ test("the same state assigns the same foragers, and one age splits across roles"
   colony.advance(first, 1);
   colony.advance(second, 1);
   assert.deepEqual(first.bees.map((bee) => [bee.id, bee.phase]), second.bees.map((bee) => [bee.id, bee.phase]));
-  const out = first.bees.filter((bee) => bee.phase === "outbound").length;
+  const out = first.bees.filter((bee) => bee.phase === "leave").length;
   const home = first.bees.filter((bee) => bee.phase === "rest").length;
   assert.ok(out > 0 && home > 0);
   assert.equal(out + home, 10);
@@ -77,7 +77,7 @@ test("older cohorts forage more often, and a short crew pulls younger bees out",
   const youngIds = new Set(scarce.bees.slice(2).map((bee) => bee.id));
   const oldIds = new Set(scarce.bees.slice(0, 2).map((bee) => bee.id));
   colony.advance(scarce, 1);
-  const youngOut = scarce.bees.filter((bee) => youngIds.has(bee.id) && bee.phase === "outbound");
+  const youngOut = scarce.bees.filter((bee) => youngIds.has(bee.id) && bee.phase === "leave");
   const oldHome = scarce.bees.filter((bee) => oldIds.has(bee.id) && bee.phase === "rest");
   assert.ok(youngOut.length > 0);
   assert.equal(oldHome.length, 0);
@@ -91,7 +91,7 @@ test("a new adult starts young and stays home while older foragers fill the crew
   assert.ok(colony.foragePreference(0) < colony.foragePreference(20 * day));
   colony.advance(state, 1);
   assert.equal(born.phase, "rest");
-  assert.ok(state.bees.some((bee) => bee !== born && bee.phase === "outbound"));
+  assert.ok(state.bees.some((bee) => bee !== born && bee.phase === "leave"));
 });
 
 test("death keeps survivor ids and the next rest assigns from who remains", () => {
@@ -102,7 +102,7 @@ test("death keeps survivor ids and the next rest assigns from who remains", () =
   colony.advance(state, 1);
   assert.deepEqual(state.bees.map((bee) => bee.id), ids.slice(2));
   colony.advance(state, colony.settings.restTicks);
-  assert.ok(state.bees.some((bee) => bee.phase === "outbound"));
+  assert.ok(state.bees.some((bee) => bee.phase === "leave"));
   assert.ok(state.bees.some((bee) => bee.phase === "rest"));
   assert.deepEqual(saves.read(saves.write(state)).save.state.bees.map((bee) => bee.id), state.bees.map((bee) => bee.id));
 });
@@ -143,7 +143,7 @@ test("a v7 save still loads and a short run keeps the worker cap", () => {
   colony.advance(state, 2 * day);
   const saved = saves.read(saves.write(state));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 12);
+  assert.equal(saved.save.saveVersion, 13);
   assert.ok(saved.save.state.bees.length <= nursery.maxWorkers);
   assert.ok(saved.save.state.cells.length <= colony.maxCells);
 });

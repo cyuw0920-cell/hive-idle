@@ -62,6 +62,58 @@
     return incoming - left;
   }
 
+  // ---- GAME-035: a nectar bee unloads into one cell it walked to ----
+  // nextStore keeps the order deposit() fills in: the earliest store that still has room, then an empty cell
+  // away from the queen (her own cell only in a hive with nothing else). It writes nothing and reserves nothing.
+  function emptyOrder(state) {
+    const queen = state.queen.cell;
+    const brood = new Set(state.brood.map(({ cell }) => cell));
+    const order = [];
+    for (let i = 0; i <= state.stores.length; i++) {
+      const cell = i === state.stores.length ? queen : i;
+      if ((cell === queen && (i < state.stores.length || state.queen.wait)) || state.stores[cell] || brood.has(cell)) continue;
+      order.push(cell);
+    }
+    return order;
+  }
+
+  function freeSlots(state) {
+    let slots = usableSlots(state);
+    for (const room of state.stores) if (room) slots--;
+    return slots;
+  }
+
+  function nextStore(state) {
+    for (let i = 0; i < state.stores.length; i++) {
+      const room = state.stores[i];
+      if (room && amount(room) < cellCapacity) return i;
+    }
+    if (freeSlots(state) <= 0) return null;
+    return emptyOrder(state)[0] ?? null;
+  }
+
+  // How much nectar this cell can take right now. A cell that is no longer usable (brood, the queen moved in,
+  // no free slot for a new store) takes nothing.
+  function roomAt(state, index) {
+    if (!Number.isInteger(index) || index < 0 || index >= state.stores.length) return 0;
+    const room = state.stores[index];
+    if (room) return cellCapacity - amount(room);
+    if (freeSlots(state) <= 0) return 0;
+    return emptyOrder(state).includes(index) ? cellCapacity : 0;
+  }
+
+  // Store min(incoming, room) fresh nectar in this one cell. Returns the amount stored; 0 changes nothing.
+  function depositAt(state, index, incoming) {
+    const stored = Math.min(Math.max(0, incoming | 0), roomAt(state, index));
+    if (stored <= 0) return 0;
+    let room = state.stores[index];
+    if (!room) room = state.stores[index] = { honey: 0, fresh: [] };
+    const previous = room.fresh.at(-1);
+    if (previous?.fan === 0) previous.amount += stored;
+    else room.fresh.push({ amount: stored, fan: 0 });
+    return stored;
+  }
+
   // One arrived bee adds one fan tick to every nectar batch already in this full cell.
   // Wall-clock time never ripens nectar. Batches that reach the threshold become honey immediately.
   function fan(state, index) {
@@ -111,6 +163,7 @@
 
   const storage = Object.freeze({
     cellCapacity, ripenTicks, usableSlots, amount, processable, summary, deposit, fan, spend, takeHoney, restore,
+    nextStore, roomAt, depositAt,
   });
   if (typeof module === "object") module.exports = storage;
   else globalThis.HiveStorage = storage;

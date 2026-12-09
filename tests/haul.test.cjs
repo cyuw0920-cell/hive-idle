@@ -51,7 +51,9 @@ test("the queen waits on one cell and lays only after honey is carried there", (
   honey(state, 3, nursery.cost(state));
   const stock = storage.summary(state).honey;
   let guard = 0;
-  while (!state.brood.length && guard < 400) {
+  // GAME-035: the lone bee's field trips now walk to the entrance and unload in a cell, so the haul starts later
+  // (egg after 346 → 676 ticks on this seed).
+  while (!state.brood.length && guard < 1000) {
     colony.advance(state, 1);
     guard++;
   }
@@ -168,7 +170,7 @@ test("picked-up cargo survives a save and matches a continuous run", () => {
   assert.ok(carrier);
   const saved = saves.read(saves.write(state, 20));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 12);
+  assert.equal(saved.save.saveVersion, 13);
   assert.deepEqual(saved.save.state, state);
   const live = structuredClone(state);
   colony.advance(live, 30);
@@ -229,7 +231,8 @@ test("fanning and brood meals share one indoor crew, and younger bees take the m
   state.queen.layAt = state.tick;
   let fanned = false;
   let fed = false;
-  for (let tick = 0; tick < 500 && (!fanned || !fed); tick++) {
+  // GAME-035: same reason; the egg lands at 707 (was 419).
+  for (let tick = 0; tick < 1000 && (!fanned || !fed); tick++) {
     const before = state.stores[3] && state.stores[3].fresh[0] ? state.stores[3].fresh[0].fan : 300;
     colony.advance(state, 1);
     if (state.stores[3] && state.stores[3].fresh[0] && state.stores[3].fresh[0].fan > before) fanned = true;
@@ -257,7 +260,7 @@ test("a v8 save keeps its honey, credits larva gates already passed, and does no
   const loaded = saves.read(JSON.stringify(raw));
   assert.equal(loaded.kind, "ready");
   assert.equal(loaded.sourceVersion, 8);
-  assert.equal(loaded.save.saveVersion, 12);
+  assert.equal(loaded.save.saveVersion, 13);
   assert.equal(loaded.save.state.queen.wait, null);
   assert.equal(loaded.save.state.brood.length, brood);
   assert.equal(loaded.save.state.brood[0].feeds, 1);
@@ -372,7 +375,7 @@ test("a v10 in-flight haul keeps its cargo and does not take honey while migrati
   const loaded = saves.read(JSON.stringify(raw));
   assert.equal(loaded.kind, "ready");
   assert.equal(loaded.sourceVersion, 10);
-  assert.equal(loaded.save.saveVersion, 12);
+  assert.equal(loaded.save.saveVersion, 13);
   const carrier = loaded.save.state.bees.find((bee) => bee.cargo > 0);
   assert.equal(carrier.haul.stage === "toTarget" || carrier.haul.stage === "feed", true);
   assert.equal(storage.summary(loaded.save.state).honey, storage.summary(state).honey);

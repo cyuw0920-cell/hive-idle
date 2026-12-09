@@ -61,9 +61,22 @@
     const cells = state.hive3d.cells;
     if (!cells.length || !Number.isInteger(cellIndex) || cellIndex < 0 || cellIndex >= cells.length) return 0;
     const anchor = Math.floor(lifeDraw(state.hive3d.seed, id, 0x24c1ab) * cells.length) % cells.length;
-    return Math.max(0, interiorDistance(cells[anchor], cells[cellIndex]) - 1);
+    return Math.max(0, routeDistance(cells, anchor, cellIndex) - 1);
   }
 
+  const hexDistance = (a, b) => Math.max(Math.abs(a.q - b.q), Math.abs(a.r - b.r), Math.abs(a.q + a.r - b.q - b.r));
+  // GAME-035: the old timing in cells crossed a layer in 2 per layer through the vertical seam. Now a bee
+  // walks to its entrance, goes through (2, any distance between layers) and walks on from the other entrance.
+  const portalCost = 2;
+  function routeDistance(cells, from, to) {
+    const gates = comb.entrances(cells).of;
+    const a = cells[from];
+    const b = cells[to];
+    if (gates[from] === gates[to]) return hexDistance(a, b);
+    return hexDistance(a, cells[gates[from]]) + portalCost + hexDistance(cells[gates[to]], b);
+  }
+
+  // GAME-033/034 timing through the vertical seams. Kept only for migrating v10 saves.
   function interiorDistance(homeCell, goal) {
     const hex = Math.max(
       Math.abs(homeCell.q - goal.q),
@@ -80,7 +93,7 @@
     if (haul.stage === "feed") return comb.motion.feedTicks;
     if (haul.walk) return haul.walk.steps;
     if (!haul.picked) return interiorTravel(state, bee.id, haul.source);
-    return Math.max(1, interiorDistance(state.hive3d.cells[haul.source], state.hive3d.cells[haul.target]));
+    return Math.max(1, routeDistance(state.hive3d.cells, haul.source, haul.target));
   }
 
   function entranceIndex(state) {
@@ -104,6 +117,8 @@
     return bee.pose;
   }
   const worker = () => ({ phase: "rest", elapsed: 0, target: null, cargo: 0 });
+  // GAME-035: the most nectar one bee may hold in a save (contract tests unload 8 → 3 → 5).
+  const maxCargo = 12;
   const ticksPerDay = 120_000 / settings.stepMs;
   const minLifeTicks = 30 * ticksPerDay;
   const maxLifeTicks = 60 * ticksPerDay;
@@ -685,6 +700,12 @@
           trips.waterReserved += bee.cargo;
           continue;
         }
+        // GAME-035: a bee bringing nectar indoors (entering, walking to a cell, unloading, looking again or
+        // waiting) counts only what it still holds. Its target is null: no flower claim, no fresh full load.
+        if (bee.phase === "store") {
+          trips.nectarReserved += bee.cargo;
+          continue;
+        }
         if (bee.phase === "rest" || bee.phase === "shelter" || bee.phase === "fan" || bee.phase === "haul" || bee.phase === "receive") continue;
         if (isWaterTarget(bee.target)) {
           trips.waterCrew++;
@@ -718,7 +739,147 @@
       state.nextFlower = (target + 1) % flowerSites.length;
       bee.target = target;
     }
+    startLeave(state, bee);
+  }
+
+  // ---- GAME-035 entrances: leaving for the field ----
+  // A dispatched bee walks to its island's entrance, goes through it (portalTicks) and only then flies.
+  function startLeave(state, bee) {
+    const cells = state.hive3d.cells;
+    ensurePose(state, bee);
+    const goal = comb.entrancePose(cells, currentCell(cells, bee.pose));
+    bee.phase = "leave";
+    bee.elapsed = 0;
+    bee.exit = { walk: comb.plan(cells, bee.pose, goal.cell, goal.k) };
+  }
+
+  // The cell a pose is drawn on: a bee halfway through an entrance already belongs to the far side.
+  function currentCell(cells, pose) {
+    return pose.z !== undefined && pose.z >= comb.motion.portalTicks / 2 ? pose.to : pose.cell;
+  }
+
+  function stepLeave(state, bee, raining) {
+    const cells = state.hive3d.cells;
+    const walk = bee.exit.walk;
+    // Rain: still walking indoors means the trip is off; already in the entrance means it finishes first.
+    if (raining && bee.elapsed < walk.steps) {
+      const pose = comb.clonePose(bee.pose);
+      delete bee.exit;
+      Object.assign(bee, worker());
+      bee.pose = pose;
+      return;
+    }
+    bee.elapsed++;
+    if (bee.elapsed <= walk.steps) bee.pose = comb.poseAlong(cells, walk, bee.elapsed);
+    if (bee.elapsed < walk.steps + comb.motion.portalTicks) return;
+    const back = comb.entrancePose(cells, currentCell(cells, bee.pose));
+    delete bee.exit;
+    if (raining) {
+      Object.assign(bee, worker());
+      bee.pose = back;
+      return;
+    }
+    delete bee.pose;
     bee.phase = "outbound";
+    bee.elapsed = 0;
+  }
+
+  // ---- GAME-035 nectar: home → entrance → cell → unload ----
+  // The bee picks a cell only once it is home, then walks there. A cell is only where it is heading: no
+  // reservation, many bees may pick the same one. The amount is settled when the unload dwell ends.
+  function startStore(state, bee) {
+    const cells = state.hive3d.cells;
+    const cell = storage.nextStore(state);
+    bee.phase = "store";
+    bee.target = null;
+    bee.elapsed = 0;
+    // With nowhere to unload, the bee still comes in, through the founding cell's entrance, and waits there.
+    bee.pose = comb.entrancePose(cells, cell ?? 0);
+    bee.store = { stage: "enter", cell };
+  }
+
+  function storeTo(state, bee, cell, trips) {
+    const cells = state.hive3d.cells;
+    const walk = comb.plan(cells, bee.pose, cell);
+    bee.store = { stage: "walk", cell, walk };
+    bee.elapsed = 0;
+    if (walk.steps <= 0) arriveStore(state, bee, trips);
+  }
+
+  function storeAgain(state, bee, trips) {
+    const cell = storage.nextStore(state);
+    if (cell === null) waitStore(state, bee);
+    else storeTo(state, bee, cell, trips);
+  }
+
+  function waitStore(state, bee) {
+    // One full-hive line per round: only when the first bee starts waiting.
+    const already = state.bees.some((other) => other !== bee && other.phase === "store" && other.store.stage === "wait");
+    bee.store = { stage: "wait", cell: null, since: state.tick };
+    bee.elapsed = 0;
+    if (!already) record(state, "巢房已滿，帶蜜工蜂在巢內等位子。");
+  }
+
+  function arriveStore(state, bee, trips) {
+    const cells = state.hive3d.cells;
+    const { cell, walk } = bee.store;
+    bee.pose = walk && walk.steps ? comb.arrivalPose(cells, cell, walk) : comb.workPose(cell);
+    // Full or no longer usable (the queen moved in, brood): look again at once, no unload dwell.
+    if (storage.roomAt(state, cell) <= 0) {
+      storeAgain(state, bee, trips);
+      return;
+    }
+    bee.store = { stage: "unload", cell };
+    bee.elapsed = 0;
+  }
+
+  // The one place nectar enters a cell: the cell, the bee's cargo, delivered and the trip estimate move together.
+  function unloadNectar(state, bee, trips) {
+    const stored = storage.depositAt(state, bee.store.cell, bee.cargo);
+    if (stored > 0) {
+      bee.cargo -= stored;
+      state.delivered = Math.min(Number.MAX_SAFE_INTEGER, state.delivered + stored);
+      if (trips) {
+        trips.nectarReserved -= stored;
+        trips.room -= stored;
+      }
+      record(state, "工蜂 #" + bee.id + " 在第 " + (bee.store.cell + 1) + " 格存入 " + stored + " 滴花蜜。");
+    }
+    return stored;
+  }
+
+  function stepStore(state, bee, trips) {
+    const cells = state.hive3d.cells;
+    const store = bee.store;
+    bee.elapsed++;
+    if (store.stage === "enter") {
+      if (bee.elapsed < comb.motion.portalTicks) return;
+      if (store.cell === null || storage.roomAt(state, store.cell) <= 0) storeAgain(state, bee, trips);
+      else storeTo(state, bee, store.cell, trips);
+      return;
+    }
+    if (store.stage === "walk") {
+      bee.pose = comb.poseAlong(cells, store.walk, bee.elapsed);
+      if (bee.elapsed >= store.walk.steps) arriveStore(state, bee, trips);
+      return;
+    }
+    if (store.stage === "unload") {
+      if (bee.elapsed < comb.motion.unloadTicks) return;
+      unloadNectar(state, bee, trips);
+      if (bee.cargo > 0) {
+        storeAgain(state, bee, trips);
+        return;
+      }
+      const pose = comb.clonePose(bee.pose);
+      delete bee.store;
+      Object.assign(bee, worker());
+      bee.pose = pose;
+      return;
+    }
+    // Waiting with the nectar still on the bee. Each bee looks again on its own beat, not every tick.
+    if ((state.tick + bee.id) % comb.motion.storeRetryTicks !== 0) return;
+    const cell = storage.nextStore(state);
+    if (cell !== null) storeTo(state, bee, cell, trips);
   }
 
   function gatherCargo(state, bee, trips) {
@@ -733,22 +894,21 @@
     bee.phase = "inbound";
   }
 
-  function deliverCargo(state, bee, trips) {
+  // Water keeps its existing handoff at the old entrance (GAME-035 leaves it for a later round). Nectar now
+  // comes in through an entrance and is unloaded into a cell by the bee itself, never thrown away.
+  function deliverCargo(state, bee) {
     if (isWaterTarget(bee.target)) {
       bee.phase = "unload";
       bee.elapsed = 0;
       return;
-    } else {
-      const stored = storage.deposit(state, bee.cargo);
-      trips.nectarReserved -= bee.cargo;
-      trips.room -= stored;
-      state.delivered = Math.min(Number.MAX_SAFE_INTEGER, state.delivered + stored);
-      if (stored) record(state, "工蜂存入 " + stored + " 滴花蜜。");
-      if (stored < bee.cargo) record(state, "巢房已滿，" + (bee.cargo - stored) + " 滴花蜜未能入庫。");
     }
-    delete bee.cell;
+    if (bee.cargo > 0) {
+      startStore(state, bee);
+      return;
+    }
+    // A flower that had run dry: nothing to unload, the bee just comes in.
     Object.assign(bee, worker());
-    bee.pose = comb.workPose(entranceIndex(state));
+    bee.pose = comb.entrancePose(state.hive3d.cells, 0);
   }
 
   function advanceWorkers(state, workers, room, raining, capacity, water) {
@@ -770,7 +930,8 @@
       if (bee.phase === "rest") resting.add(bee.id);
       else if (bee.phase === "fan") fanning.set(bee.id, bee.cell);
       else if (bee.phase === "haul") hauling.set(bee.id, bee);
-      else if (bee.phase !== "shelter" && bee.phase !== "unload" && bee.phase !== "receive") committed++;
+      // GAME-035: a bee bringing nectar indoors holds no field seat.
+      else if (bee.phase !== "shelter" && bee.phase !== "unload" && bee.phase !== "receive" && bee.phase !== "store") committed++;
     }
     const pool = new Set(resting);
     const fieldNeed = raining ? 0 : Math.max(0, fieldBudget(state, trips, workers, capacity) - committed);
@@ -839,6 +1000,14 @@
     // Later workers in this tick see the reservations and deliveries of earlier workers.
     for (const bee of state.bees) {
       if (bee.phase === "unload" || bee.phase === "receive") continue;
+      if (bee.phase === "store") {
+        stepStore(state, bee, trips);
+        continue;
+      }
+      if (bee.phase === "leave") {
+        stepLeave(state, bee, raining);
+        continue;
+      }
       if (bee.phase === "rest" || bee.phase === "fan" || bee.phase === "haul") ensurePose(state, bee);
       if (receiveAssign.has(bee.id)) {
         if (bee.phase === "fan") releaseFan(state, bee, false);
@@ -904,10 +1073,7 @@
         case "rest":
           if (haulAssign.has(bee.id)) startHaul(state, bee, haulAssign.get(bee.id));
           else if (fanAssign.has(bee.id)) startFan(state, bee, fanAssign.get(bee.id));
-          else if (fieldIds.has(bee.id)) {
-            dispatchWorker(state, bee, trips, workers);
-            if (bee.phase !== "rest") delete bee.pose;
-          }
+          else if (fieldIds.has(bee.id)) dispatchWorker(state, bee, trips, workers);
           break;
         case "outbound":
           bee.phase = "gather";
@@ -918,10 +1084,10 @@
         case "shelter":
           delete bee.recall;
           Object.assign(bee, worker());
-          bee.pose = comb.workPose(entranceIndex(state));
+          bee.pose = comb.entrancePose(state.hive3d.cells, 0);
           break;
         case "inbound":
-          deliverCargo(state, bee, trips);
+          deliverCargo(state, bee);
           break;
       }
     }
@@ -944,7 +1110,7 @@
       restOrders.set(cells, memory);
     }
     if (!memory.orders.has(from)) {
-      const distance = cells.map((cell) => interiorDistance(cells[from], cell));
+      const distance = cells.map((_, index) => routeDistance(cells, from, index));
       const order = cells.map((_, index) => index).sort((a, b) => distance[a] - distance[b] || a - b);
       memory.orders.set(from, { order, distance });
     }
@@ -1064,13 +1230,110 @@
       && Object.keys(rest).every((key) => ["at", "walk", "spot", "cell"].includes(key));
   }
 
+  // ---- GAME-035 save v12 → v13: the vertical seams are gone ----
+  // A bee or the queen on a seam lands on the nearer end; any walk that used a seam is planned again from
+  // where the bee now is, to the same goal. Cells, IDs, cargo, stock and jobs are untouched; nothing settles.
+  function migrateEntrances(state) {
+    const cells = state.hive3d.cells;
+    for (const bee of state.bees) {
+      const seamPose = bee.pose && bee.pose.z !== undefined;
+      if (seamPose) bee.pose = comb.landPose(bee.pose);
+      if (bee.phase === "haul" && bee.haul && bee.haul.walk && (seamPose || comb.hasSeam(bee.haul.walk))) {
+        const goal = bee.haul.stage === "toSource" ? bee.haul.source : bee.haul.target;
+        const walk = comb.plan(cells, bee.pose, goal);
+        bee.elapsed = 0;
+        if (walk.steps > 0) bee.haul.walk = walk;
+        else arriveTravel(state, bee);
+      }
+      if (bee.rest && (seamPose || comb.hasSeam(bee.rest.walk) || bee.rest.spot?.z !== undefined)) delete bee.rest;
+    }
+    const crawl = state.queen.crawl;
+    if (crawl && comb.hasSeam(crawl)) {
+      const at = comb.landPose(comb.poseAlong(cells, crawl, crawl.elapsed));
+      const walk = comb.plan(cells, at, crawl.to);
+      state.queen.crawl = { to: crawl.to, elapsed: 0, from: walk.from, steps: walk.steps, legs: walk.legs };
+    }
+  }
+
+  // After growth removed a temporary entrance: every route that used it is planned again from the bee's current,
+  // legal position to the same goal. A bee standing inside that entrance lands on the nearer end first.
+  function rerouteAfterGrowth(state) {
+    const cells = state.hive3d.cells;
+    const land = (pose) => pose && pose.z !== undefined && !comb.poseOk(cells, pose)
+      ? { cell: pose.z < comb.motion.portalTicks / 2 ? pose.cell : pose.to, k: pose.k, s: 0 } : pose;
+    for (const bee of state.bees) {
+      if (bee.pose) bee.pose = land(bee.pose);
+      if (bee.phase === "haul" && bee.haul.walk && !comb.routeOk(cells, bee.haul.walk)) {
+        const goal = bee.haul.stage === "toSource" ? bee.haul.source : bee.haul.target;
+        const walk = comb.plan(cells, bee.pose, goal);
+        bee.elapsed = 0;
+        if (walk.steps > 0) bee.haul.walk = walk;
+        else arriveTravel(state, bee);
+      } else if (bee.phase === "store" && bee.store.walk && !comb.routeOk(cells, bee.store.walk)) {
+        storeTo(state, bee, bee.store.cell, null);
+      } else if (bee.phase === "leave" && !comb.routeOk(cells, bee.exit.walk)) {
+        const walked = bee.exit.walk.steps;
+        if (bee.elapsed < walked) {
+          const goal = comb.entrancePose(cells, currentCell(cells, bee.pose));
+          bee.exit = { walk: comb.plan(cells, bee.pose, goal.cell, goal.k) };
+          bee.elapsed = 0;
+        } else {
+          // Already inside the entrance: it finishes going through from where it stands.
+          bee.exit = { walk: { from: comb.clonePose(bee.pose), steps: 0, legs: [] } };
+          bee.elapsed -= walked;
+        }
+      }
+      if (bee.rest && (!comb.routeOk(cells, bee.rest.walk) || !comb.poseOk(cells, bee.rest.spot))) delete bee.rest;
+    }
+    const crawl = state.queen.crawl;
+    if (crawl && !comb.routeOk(cells, crawl)) {
+      const at = land(comb.poseAlong(cells, crawl, crawl.elapsed));
+      const walk = comb.plan(cells, at, crawl.to);
+      state.queen.crawl = { to: crawl.to, elapsed: 0, from: walk.from, steps: walk.steps, legs: walk.legs };
+    }
+  }
+
+  // GAME-035 phases for the save check. Cell bounds are checked again against the real cell list by save.js.
+  function validTrip(bee, cellCount, tick) {
+    const index = (value) => Number.isSafeInteger(value) && value >= 0 && value < cellCount;
+    const count = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
+    if (bee.phase === "leave") {
+      const walk = bee.exit && bee.exit.walk;
+      return bee.cargo === 0 && Number.isSafeInteger(bee.target) && bee.target >= 0 && bee.target < tripSites.length
+        && !Object.hasOwn(bee, "store") && Object.keys(bee.exit).length === 1 && comb.validWalk(walk, cellCount)
+        && count(bee.elapsed, 0, walk.steps + comb.motion.portalTicks - 1) && comb.validPose(bee.pose, cellCount);
+    }
+    if (bee.phase !== "store") return false;
+    const store = bee.store;
+    if (!store || typeof store !== "object" || bee.target !== null || !count(bee.cargo, 1, maxCargo)
+        || Object.hasOwn(bee, "exit") || !comb.validPose(bee.pose, cellCount)) return false;
+    const keys = Object.keys(store);
+    if (store.stage === "enter") {
+      return (store.cell === null || index(store.cell)) && keys.length === 2 && count(bee.elapsed, 0, comb.motion.portalTicks - 1);
+    }
+    if (store.stage === "walk") {
+      return index(store.cell) && keys.length === 3 && comb.validWalk(store.walk, cellCount) && store.walk.steps > 0
+        && count(bee.elapsed, 0, store.walk.steps - 1);
+    }
+    if (store.stage === "unload") return index(store.cell) && keys.length === 2 && count(bee.elapsed, 0, comb.motion.unloadTicks - 1);
+    if (store.stage === "wait") {
+      return store.cell === null && keys.length === 3 && count(store.since, 0, tick) && count(bee.elapsed, 0, Number.MAX_SAFE_INTEGER);
+    }
+    return false;
+  }
+
   function expandHive(state) {
     const cost = expansionCost(state);
     if (state.cells.length < maxCells && state.tick >= state.buildAt && storage.spend(state, cost)) {
       const nextCell = sites[state.cells.length];
+      const before = comb.entrances(state.hive3d.cells).temporary;
       space.appendCell(state.hive3d);
+      // A new cell can join an island to its layer. Its temporary entrance then goes away, and anyone whose
+      // route used it plans again from where it is now (GAME-035).
       state.stores.push(null);
       state.cells.push({ ...nextCell });
+      const after = comb.entrances(state.hive3d.cells).set;
+      if (before.some((index) => !after.has(index))) rerouteAfterGrowth(state);
       state.buildAt = state.tick + buildDelay(state.cells.length);
       record(state, "蜂群用 " + cost + " 滴蜂蜜擴建了第 " + state.cells.length + " 格蜂巢。");
     }
@@ -1135,6 +1398,7 @@
     shelterTicks, flightProgress, waterSites, isWaterTarget, waterLoad, waterCapacity, lowWater, initialWater,
     waterStock, seedHeldWater, heldWaterCapacity, receiveTicks, unloadTimeout,
     lifeDraw, foragePreference, fieldBudget, interiorTravel, restingIn, validRest, haulTravel, migrateCombWalk, combMotion: comb.motion, seatQuotas,
+    routeDistance, migrateEntrances, validTrip, maxCargo, unloadNectar, tripSites,
   });
   if (typeof module === "object") module.exports = colony;
   else globalThis.Colony = colony;
