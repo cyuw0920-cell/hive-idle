@@ -294,6 +294,16 @@ test("routes come from the cells alone: same cells, same entrances and walks in 
   const walk = comb.plan(cells, comb.workPose(low), high);
   assert.deepEqual(comb.plan(copy, comb.workPose(low), high), walk);
   assert.ok(comb.routeOk(cells, walk));
+  // Floors that are not next to each other connect directly: one portal from the lowest to the highest floor.
+  const lowest = Math.min(...layers);
+  const highest = Math.max(...layers);
+  assert.ok(highest - lowest >= 2);
+  const bottom = cells.findIndex((cell) => cell.layer === lowest);
+  const top = cells.findIndex((cell) => cell.layer === highest);
+  const direct = comb.plan(cells, comb.workPose(bottom), top).legs.filter((leg) => leg.kind === "portal");
+  assert.equal(direct.length, 1);
+  assert.equal(cells[direct[0].from].layer, lowest);
+  assert.equal(cells[direct[0].to].layer, highest);
 
   const state = colonyOf(4, 6);
   state.bees.forEach((bee) => { bee.elapsed = colony.settings.restTicks - 1; });
