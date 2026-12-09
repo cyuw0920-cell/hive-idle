@@ -11,20 +11,25 @@ const saves = require("../src/save.js");
 
 const loadFixture = () => saves.read(readFileSync(join(__dirname, "fixtures", "game-012-stock-save-v5.json"), "utf8")).save.state;
 
-test("activity summary has eight fixed slots in order and counts every bee exactly once", () => {
+// GAME-036: three states first (they add up to every worker), then the jobs inside 工作中 (they add up to it).
+test("activity summary has fixed slots in order and counts every bee exactly once", () => {
   const state = loadFixture();
   const rows = hud.activity(state);
-  assert.deepEqual(rows.map((row) => row.label), ["巢內", "搧蜜", "搬蜜", "外勤", "避雨", "採水", "卸水", "接水"]);
-  assert.equal(rows.reduce((sum, row) => sum + row.count, 0), state.bees.length);
+  assert.deepEqual(rows.map((row) => row.label), ["工作中", "待命", "睡眠", "搧蜜", "搬蜜", "外勤", "避雨", "採水", "卸水", "接水"]);
+  const sum = (group) => rows.filter((row) => row.group === group).reduce((total, row) => total + row.count, 0);
+  assert.equal(sum("state"), state.bees.length);
+  assert.equal(sum("job"), rows.find((row) => row.key === "work").count);
   // Travel phases are split by target: water trips count as 採水, flower trips as 外勤.
   const flowerTarget = [0, 1, 2, 3, 4, 5].find((target) => !colony.isWaterTarget(target));
   const waterTarget = [...Array(64).keys()].find((target) => colony.isWaterTarget(target));
   const bees = [
     { phase: "outbound", target: flowerTarget }, { phase: "gather", target: flowerTarget }, { phase: "inbound", target: waterTarget },
     { phase: "rest" }, { phase: "unload" }, { phase: "receive" }, { phase: "shelter" },
+    { phase: "sleep", target: null, sleep: { at: 0, outside: false } },
+    { phase: "sleep", target: flowerTarget, sleep: { at: 0, outside: true, resume: { phase: "gather", elapsed: 3 } } },
   ];
   const counts = Object.fromEntries(hud.activity({ bees }).map((row) => [row.key, row.count]));
-  assert.deepEqual(counts, { rest: 1, fan: 0, haul: 0, field: 2, shelter: 1, water: 1, unload: 1, receive: 1 });
+  assert.deepEqual(counts, { work: 6, rest: 1, sleep: 2, fan: 0, haul: 0, field: 2, shelter: 1, water: 1, unload: 1, receive: 1 });
 });
 
 test("floor summary marks the queen's floor and counts brood per floor by live stage", () => {

@@ -136,12 +136,15 @@
         return;
       }
       if (indoors.has(bee.phase)) return;
+      // GAME-036: asleep indoors is not on the surface. Asleep out in the field: where its trip froze, still.
+      const asleep = bee.phase === "sleep";
+      if (asleep && !bee.sleep.outside) return;
       const pos = beePosition(bee, fraction);
       const y = pos.y + (entryY - home.y) * (1 - pos.progress);
-      const sway = 3.2 * Math.sin(time / 170 + i * 1.78);
-      const wings = 2.6 * Math.sin(time / 29 + i);
+      const sway = asleep ? 0 : 3.2 * Math.sin(time / 170 + i * 1.78);
+      const wings = asleep ? 0 : 2.6 * Math.sin(time / 29 + i);
       if (!Number.isFinite(pos.x) || !Number.isFinite(y)) return;
-      marks.push({ id: bee.id, x: pos.x, y: y + sway, left: pos.left, wings, cargo: bee.cargo, water: isWaterTarget(bee.target) });
+      marks.push({ id: bee.id, x: pos.x, y: y + sway, left: pos.left, wings, cargo: bee.cargo, water: isWaterTarget(bee.target), asleep });
     });
     return marks;
   }
@@ -182,6 +185,11 @@
         ctx.save();
         ctx.globalAlpha = mark.alpha ?? 1;
         drawBee(ctx, mark.x, mark.y, mark.left, mark.wings, mark.cargo, mark.water);
+        if (mark.asleep) {
+          ctx.fillStyle = "#3f4a2c";
+          ctx.font = "bold 10px sans-serif";
+          ctx.fillText("Zz", mark.x + 9, mark.y - 12);
+        }
         ctx.restore();
       }
       return marks;

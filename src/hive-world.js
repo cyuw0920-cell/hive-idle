@@ -96,6 +96,8 @@
     if (bee.phase === "unload" || bee.phase === "receive") return null;
     // Indoor phases, including GAME-035's walk to an entrance (leave) and nectar unloading (store).
     if (indoors.has(bee.phase)) return null;
+    // GAME-036: asleep indoors is inside; asleep out in the field is drawn, still, where its trip froze.
+    if (bee.phase === "sleep" && !bee.sleep.outside) return null;
     const water = colony.isWaterTarget(bee.target);
     const destination = water ? world.waterSites[bee.target - world.flowers.length] : world.flowers[bee.target]?.bloom;
     if (!destination) return null;
@@ -118,7 +120,7 @@
   function workers(world, bees, frame, limit) {
     const active = [];
     bees.forEach((bee, index) => {
-      if (!indoors.has(bee.phase)) active.push({ bee, index });
+      if (!indoors.has(bee.phase) && !(bee.phase === "sleep" && !bee.sleep.outside)) active.push({ bee, index });
     });
     const visible = Math.min(limit, active.length);
     return Array.from({ length: visible }, (_, rank) => {

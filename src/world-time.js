@@ -2,7 +2,7 @@
   "use strict";
 
   // GAME-031 R3: the formal game-world calendar. Pure functions of the simulation tick: nothing here is
-  // stored in the state or the save, and the simulation does not read it (yet). Future systems (seasons,
+  // stored in the state or the save. GAME-036: the simulation reads night and the dusk/dawn blend from here. Future systems (seasons,
   // flowering, multi-year events) should derive their dates from here rather than re-deriving them.
   //
   //   1 hour = ticksPerDay / 24 = 50 ticks   1 day = 24 hours (Colony.ticksPerDay = 1,200 ticks)
@@ -40,8 +40,33 @@
     return parts.join(" ");
   }
 
+  // ---- GAME-036 day and night ----
+  // Night is 20:00 (included) to 06:00 (excluded). nightBlend rises 0 → 1 over the first `ramp` ticks after dusk and
+  // falls 1 → 0 over the first `ramp` ticks after dawn: 0 by day, 1 deep in the night. Pure functions of the tick.
+  const nightFrom = 20;
+  const nightTo = 6;
+  const nightTicks = ((nightTo - nightFrom + hoursPerDay) % hoursPerDay) * ticksPerHour;
+
+  // Ticks since the most recent start of the given hour (0 … ticksPerDay − 1).
+  function sinceHour(tick, hour) {
+    const day = ((Math.max(0, tick) - hour * ticksPerHour) % ticksPerDay + ticksPerDay) % ticksPerDay;
+    return day;
+  }
+
+  function isNight(tick) {
+    return sinceHour(tick, nightFrom) < nightTicks;
+  }
+
+  function nightBlend(tick, ramp) {
+    const dusk = sinceHour(tick, nightFrom);
+    if (dusk < nightTicks) return ramp > 0 ? Math.min(1, dusk / ramp) : 1;
+    const dawn = sinceHour(tick, nightTo);
+    return ramp > 0 && dawn < ramp ? 1 - dawn / ramp : 0;
+  }
+
   const worldTime = Object.freeze({
     hoursPerDay, daysPerMonth, monthsPerYear, daysPerYear, ticksPerDay, ticksPerHour, date, label,
+    nightFrom, nightTo, nightTicks, sinceHour, isNight, nightBlend,
   });
   if (typeof module === "object") module.exports = worldTime;
   else globalThis.WorldTime = worldTime;

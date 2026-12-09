@@ -30,6 +30,7 @@ test("water use and flower regrowth are visible to workers departing on the same
 test("a partial harvest frees reserved space only for workers later in the same tick", () => {
   for (const harvestFirst of [false, true]) {
     const s = colony.initialState(425);
+    s.tick = colony.ticksPerDay / 2; // GAME-036: daytime demand (tick 0 is midnight)
     s.delivered = storage.deposit(s, storage.cellCapacity - 3, true);
     s.flowers[0].nectar = 2;
     const harvesting = finishingPhase("gather", 0);

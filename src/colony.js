@@ -7,6 +7,28 @@
   const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
   const comb = typeof module === "object" ? require("./comb-walk.js") : CombWalk;
   const maxCells = 192;
+  // GAME-036 stamina and night (C5, frozen in rounds/GAME-036). Integers only, so replays stay exact.
+  //   work phases −drain a tick (floor 0); idle and sheltering keep their stamina; sleep +recover a tick.
+  //   One threshold `low` gates both taking work and falling asleep. By night it rises to `nightLow` over `ramp`
+  //   ticks after dusk and falls back over `ramp` ticks after dawn. A sleeper wakes at `wake`.
+  const stamina = Object.freeze({
+    max: 1000, drain: 1, recover: 3, low: 300, wake: 900, nightLow: 450, ramp: 200,
+    nectarNight: 0.25, fanNight: 0.5, stuckTicks: 16,
+  });
+  // Night may never make a full or just-woken bee tired.
+  if (stamina.nightLow > Math.min(stamina.wake - 300, stamina.max - 1)) throw new Error("GAME-036 night threshold too high");
+  const workPhases = new Set(["leave", "outbound", "gather", "inbound", "store", "unload", "receive", "fan", "haul"]);
+  const fieldPhases = new Set(["outbound", "gather", "inbound"]);
+  // world-time.js reads Colony.ticksPerDay when it loads, so it is looked up on first use.
+  let worldTime = null;
+  const clock = () => worldTime ??= typeof module === "object" ? require("./world-time.js") : globalThis.WorldTime;
+  const isNight = (tick) => clock().isNight(tick);
+  // The one low-stamina threshold at this tick, shared by taking work and falling asleep.
+  const lowAt = (tick) => Math.round(stamina.low + (stamina.nightLow - stamina.low) * clock().nightBlend(tick, stamina.ramp));
+  const staminaOf = (bee) => bee.stamina ?? stamina.max;
+  // The three player-facing states. Sheltering from rain is part of a job (工作中).
+  const activityState = (bee) => bee.phase === "sleep" ? "sleep" : bee.phase === "rest" ? "idle" : "work";
+  const sleepsOutside = (bee) => bee.phase === "sleep" && !!bee.sleep?.outside;
   const settings = Object.freeze({
     stepMs: 100, width: 900, height: 500, hexRadius: 32, hiveRadius: 8,
     flowerCapacity: 18, regenTicks: 50,
@@ -136,7 +158,7 @@
     const seed = state.hive3d.seed;
     const draw = (lifeDraw(seed, id, 0x61c88647) + lifeDraw(seed, id, 0xb5297a4d)) / 2;
     const lifespanTicks = minLifeTicks + Math.round(draw * (maxLifeTicks - minLifeTicks));
-    return { ...worker(), id, bornAt: state.tick, lifespanTicks };
+    return { ...worker(), id, bornAt: state.tick, lifespanTicks, stamina: stamina.max };
   }
 
   function seedWorkerHistory(state) {
@@ -341,14 +363,24 @@
   // Flower regrowth, not the worker count, limits nectar. Water keeps its existing crew cap.
   // Empty stores call more foragers; a full hive calls fewer. Age never vetoes a short crew.
   function fieldBudget(state, trips, workers, capacity) {
-    if (workers <= 0) return 0;
+    const { waterOpen, nectarCrew } = fieldCrews(trips, workers, capacity);
+    return Math.min(workers, waterOpen + nectarCrew);
+  }
+
+  // The two parts of fieldBudget, unchanged. GAME-036 scales only the nectar part by night.
+  function fieldCrews(trips, workers, capacity) {
+    if (workers <= 0) return { waterOpen: 0, nectarCrew: 0 };
     const waterOpen = (trips.waterStock <= lowWater(workers) || trips.waterCrew > 0) &&
         trips.waterStock + trips.waterReserved < trips.desiredWater
       ? trips.maxWaterCrew : 0;
     const free = capacity > 0 ? Math.min(1, Math.max(0, trips.room) / capacity) : 1;
     const nectarCrew = Math.max(1, Math.round((3 + workers / 24) * (0.55 + 0.9 * free)));
-    return Math.min(workers, waterOpen + nectarCrew);
+    return { waterOpen, nectarCrew };
   }
+
+  // GAME-036: night demand. A base demand of at least one keeps at least one seat by night.
+  const nightNectar = (crew) => crew >= 1 ? Math.max(1, Math.round(crew * stamina.nectarNight)) : 0;
+  const nightFan = (seats) => Math.round(seats * stamina.fanNight);
 
   // Rank is derived from age, so it can be reused for a short, replayable window.
   const rankCache = new WeakMap();
@@ -707,10 +739,14 @@
           continue;
         }
         if (bee.phase === "rest" || bee.phase === "shelter" || bee.phase === "fan" || bee.phase === "haul" || bee.phase === "receive") continue;
+        // GAME-036: a bee asleep indoors holds nothing. One asleep out in the field counts as the trip it froze
+        // (bee.sleep.resume.phase), with its own target and cargo: no second reservation ledger.
+        if (bee.phase === "sleep" && !bee.sleep.outside) continue;
+        const phase = bee.phase === "sleep" ? bee.sleep.resume.phase : bee.phase;
         if (isWaterTarget(bee.target)) {
           trips.waterCrew++;
-          trips.waterReserved += bee.phase === "inbound" ? bee.cargo : waterLoad;
-        } else if (bee.phase === "inbound") trips.nectarReserved += bee.cargo;
+          trips.waterReserved += phase === "inbound" ? bee.cargo : waterLoad;
+        } else if (phase === "inbound") trips.nectarReserved += bee.cargo;
         else {
           trips.claims[bee.target]++;
           trips.nectarReserved += settings.load;
@@ -911,8 +947,59 @@
     bee.pose = comb.entrancePose(state.hive3d.cells, 0);
   }
 
+  // ---- GAME-036 stamina and sleep ----
+  // Runs first in advanceWorkers, so this tick's work offers and falling asleep use the same threshold.
+  // Work costs stamina; idle (rest) and waiting out rain (shelter) keep it; sleeping restores it, at the same rate
+  // indoors and out. An idle bee below the threshold falls asleep where it is (keeping its comb pose, giving up its
+  // idle spot). A bee out in the field that runs out falls asleep on the spot, freezing its trip. Waking restores
+  // the idle state indoors, or the frozen trip outside, which then carries on under the usual rules (rain included).
+  function updateStamina(state) {
+    const low = lowAt(state.tick);
+    for (const bee of state.bees) {
+      // Every bee carries an explicit stamina from its first tick on (save v14 requires one).
+      if (bee.stamina === undefined) bee.stamina = stamina.max;
+      if (bee.phase === "sleep") {
+        bee.stamina = Math.min(stamina.max, staminaOf(bee) + stamina.recover);
+        if (bee.stamina >= stamina.wake) wake(state, bee);
+        continue;
+      }
+      if (workPhases.has(bee.phase)) {
+        bee.stamina = Math.max(0, staminaOf(bee) - stamina.drain);
+        if (bee.stamina === 0 && fieldPhases.has(bee.phase)) {
+          bee.sleep = { at: state.tick, outside: true, resume: { phase: bee.phase, elapsed: bee.elapsed } };
+          bee.phase = "sleep";
+          bee.elapsed = 0;
+        }
+      } else if (bee.phase === "rest" && bee.elapsed >= 0 && staminaOf(bee) < low) {
+        // A receiver finishing its handoff (elapsed −1) is still busy this tick.
+        ensurePose(state, bee);
+        delete bee.rest;
+        bee.sleep = { at: state.tick, outside: false };
+        bee.phase = "sleep";
+        bee.elapsed = 0;
+      }
+    }
+  }
+
+  function wake(state, bee) {
+    const sleep = bee.sleep;
+    delete bee.sleep;
+    bee.elapsed = 0;
+    if (sleep.outside) {
+      bee.phase = sleep.resume.phase;
+      bee.elapsed = sleep.resume.elapsed;
+      return;
+    }
+    bee.phase = "rest";
+    ensurePose(state, bee);
+  }
+
+  const tired = (state, bee) => staminaOf(bee) < lowAt(state.tick);
+
   function advanceWorkers(state, workers, room, raining, capacity, water) {
+    updateStamina(state);
     const trips = planTrips(state, workers, room, raining, water.stock);
+    const night = isNight(state.tick);
     const ranks = roleRanks(state);
     // Every 48 ticks, indoor workers rejoin the same draw as foragers. Between draws they keep their trip.
     const rebalance = state.tick % 48 === 0;
@@ -927,26 +1014,38 @@
     const fanning = new Map();
     const hauling = new Map();
     for (const bee of state.bees) {
-      if (bee.phase === "rest") resting.add(bee.id);
-      else if (bee.phase === "fan") fanning.set(bee.id, bee.cell);
+      // GAME-036: only an awake bee at or above the threshold may take work. Indoor sleepers hold no seat;
+      // a sleeper out in the field still holds its field seat.
+      if (bee.phase === "sleep") {
+        if (bee.sleep.outside) committed++;
+        continue;
+      }
+      if (bee.phase === "rest") {
+        if (!tired(state, bee)) resting.add(bee.id);
+      } else if (bee.phase === "fan") fanning.set(bee.id, bee.cell);
       else if (bee.phase === "haul") hauling.set(bee.id, bee);
       // GAME-035: a bee bringing nectar indoors holds no field seat.
       else if (bee.phase !== "shelter" && bee.phase !== "unload" && bee.phase !== "receive" && bee.phase !== "store") committed++;
     }
     const pool = new Set(resting);
-    const fieldNeed = raining ? 0 : Math.max(0, fieldBudget(state, trips, workers, capacity) - committed);
+    const byId = new Map(state.bees.map((bee) => [bee.id, bee]));
+    const crews = fieldCrews(trips, workers, capacity);
+    const budget = Math.min(workers, crews.waterOpen + (night ? nightNectar(crews.nectarCrew) : crews.nectarCrew));
+    const fieldNeed = raining ? 0 : Math.max(0, budget - committed);
     const taken = new Set();
     const fanAssign = new Map();
     const haulAssign = new Map();
     for (const [id, bee] of hauling) {
       if (!bee.haul.picked && !haulStillOpen(state, bee)) continue;
+      // GAME-036: a tired porter that has not picked up yet is released; one carrying honey delivers first.
+      if (!bee.haul.picked && tired(state, bee)) continue;
       haulAssign.set(id, bee.haul);
     }
-    const byId = new Map(state.bees.map((bee) => [bee.id, bee]));
+    // GAME-036: a tired fanner leaves at once; the ripening count stays on the cell's batches.
     if (rebalance) {
-      for (const id of fanning.keys()) pool.add(id);
+      for (const id of fanning.keys()) if (!tired(state, byId.get(id))) pool.add(id);
     } else {
-      for (const [id, cell] of fanning) if (openSet.has(cell)) fanAssign.set(id, cell);
+      for (const [id, cell] of fanning) if (openSet.has(cell) && !tired(state, byId.get(id))) fanAssign.set(id, cell);
     }
     const fanRank = new Map(ranks.fan.map((id, index) => [id, index]));
     const assignable = (role) => openHaulJobs(state, haulAssign, role);
@@ -960,7 +1059,7 @@
       return ageDistance(a) - ageDistance(b) || fanRank.get(a) - fanRank.get(b);
     }) : [];
     const quotas = seatQuotas(pool.size, [
-      { name: "fan", count: fanSeats },
+      { name: "fan", count: night ? nightFan(fanSeats) : fanSeats },
       { name: "queen", count: assignable("queen").length },
       { name: "larva", count: assignable("larva").length },
       { name: "field", count: fieldNeed },
@@ -971,7 +1070,7 @@
     const fieldIds = new Set(takeIds(ranks.field, pool, quotas.field, taken));
     if (rebalance) {
       // Field demand can pull an unpicked hauler or a fanner. A bee who stays keeps the same trip.
-      const keepers = [...fanning.entries()].filter(([id, cell]) => !fieldIds.has(id) && openSet.has(cell));
+      const keepers = [...fanning.entries()].filter(([id, cell]) => !fieldIds.has(id) && openSet.has(cell) && pool.has(id));
       keepers.sort((a, b) => {
         const aArrived = byId.get(a[0]).elapsed >= interiorTravel(state, a[0], a[1]) ? 0 : 1;
         const bArrived = byId.get(b[0]).elapsed >= interiorTravel(state, b[0], b[1]) ? 0 : 1;
@@ -999,7 +1098,7 @@
     const fanned = new Set();
     // Later workers in this tick see the reservations and deliveries of earlier workers.
     for (const bee of state.bees) {
-      if (bee.phase === "unload" || bee.phase === "receive") continue;
+      if (bee.phase === "unload" || bee.phase === "receive" || bee.phase === "sleep") continue;
       if (bee.phase === "store") {
         stepStore(state, bee, trips);
         continue;
@@ -1366,7 +1465,14 @@
     return elapsed + (phase === "gather" ? flightTicks[bee.target] : 0);
   }
 
-  function flightProgress(bee, frame = 0) {
+  // GAME-036: a bee asleep out in the field is drawn where its trip froze, without moving.
+  function awakeView(bee, frame) {
+    if (bee.phase !== "sleep" || !bee.sleep?.outside) return { bee, frame };
+    return { bee: { ...bee, phase: bee.sleep.resume.phase, elapsed: bee.sleep.resume.elapsed }, frame: 0 };
+  }
+
+  function flightProgress(sleeper, at = 0) {
+    const { bee, frame } = awakeView(sleeper, at);
     const time = bee.elapsed + frame;
     if (bee.phase === "shelter") {
       const { phase, elapsed } = bee.recall;
@@ -1378,8 +1484,9 @@
     return { phase: bee.phase, progress: Math.min(1, time / phaseTicks(bee.phase, bee.target)) };
   }
 
-  function beePosition(bee, frame = 0) {
-    if (bee.target === null || bee.phase === "unload") return { ...home, left: false, progress: 0 };
+  function beePosition(sleeper, at = 0) {
+    const { bee, frame } = awakeView(sleeper, at);
+    if (bee.target === null || bee.phase === "unload" || bee.phase === "sleep") return { ...home, left: false, progress: 0 };
     const { x, y } = tripSites[bee.target];
     const { phase, progress: ratio } = flightProgress(bee, frame);
     const progress = phase === "outbound" ? ratio : phase === "inbound" ? 1 - ratio : 1;
@@ -1399,6 +1506,7 @@
     waterStock, seedHeldWater, heldWaterCapacity, receiveTicks, unloadTimeout,
     lifeDraw, foragePreference, fieldBudget, interiorTravel, restingIn, validRest, haulTravel, migrateCombWalk, combMotion: comb.motion, seatQuotas,
     routeDistance, migrateEntrances, validTrip, maxCargo, unloadNectar, tripSites,
+    stamina, isNight, lowAt, staminaOf, fieldCrews, nightNectar, nightFan, workPhases, activityState, sleepsOutside, planTrips,
   });
   if (typeof module === "object") module.exports = colony;
   else globalThis.Colony = colony;

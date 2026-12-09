@@ -123,6 +123,7 @@
     let entrance;
     const hauling = [];
     const resting = [];
+    const sleeping = [];
     for (const bee of state.bees) {
       if (bee.phase === "unload" || bee.phase === "receive") {
         if (entrance === undefined) {
@@ -176,6 +177,14 @@
         fanning.push(placed(bee, at, {
           cell: bee.cell, fanning: mix >= 1, from: fallbackPose(state, bee).cell, to: bee.cell, still: mix >= 1,
         }));
+      } else if (bee.phase === "sleep") {
+        // GAME-036: asleep indoors, still on its comb pose. It holds no idle spot and no cell. A bee asleep out
+        // in the field is drawn on the surface (meadow.js) and in 3D (hive-world.js).
+        if (bee.sleep.outside) continue;
+        const at = still(cells, fallbackPose(state, bee), radius, centerOf);
+        if (at.layer !== layer) continue;
+        const cell = fallbackPose(state, bee).cell;
+        sleeping.push(placed(bee, at, { cell, fanning: false, from: cell, to: cell, sleeping: true, still: true }));
       } else if (bee.phase === "rest") {
         const idle = restAt(state, bee, frame, radius, centerOf);
         if (idle.at.layer !== layer) continue;
@@ -187,12 +196,13 @@
       }
     }
     const held = new Map(state.bees.filter((bee) => bee.heldWater).map((bee) => [bee.id, bee.heldWater]));
-    for (const mark of [...fanning, ...hauling, ...resting]) mark.heldWater = held.get(mark.id) || 0;
+    for (const mark of [...fanning, ...hauling, ...resting, ...sleeping]) mark.heldWater = held.get(mark.id) || 0;
+    sleeping.sort((a, b) => a.id - b.id);
     fanning.sort((a, b) => a.id - b.id);
     hauling.sort((a, b) => a.id - b.id);
     // Bees inside a borrowed cell are named by the cell info, so they come before bees lying on the rim.
     resting.sort((a, b) => Number(b.inCell || b.startle > 0) - Number(a.inCell || a.startle > 0) || a.id - b.id);
-    const all = [...water, ...fanning, ...hauling, ...resting];
+    const all = [...water, ...fanning, ...hauling, ...resting, ...sleeping];
     // GAME-034: the drawing cap never hides the selected or tracked bee.
     if (!keep.size) return all.slice(0, cap);
     const kept = all.filter((mark) => keep.has(mark.id));
@@ -246,7 +256,8 @@
       return null;
     }
     const bee = state.bees.find((item) => item.id === target);
-    if (!bee || !["rest", "fan", "haul", "unload", "receive", "leave", "store"].includes(bee.phase)) return null;
+    if (!bee || !["rest", "fan", "haul", "unload", "receive", "leave", "store", "sleep"].includes(bee.phase)) return null;
+    if (colony.sleepsOutside(bee)) return null;
     const keep = new Set([target]);
     for (const layer of new Set(state.hive3d.cells.map((cell) => cell.layer))) {
       const mark = present(state, layer, frame, renderCap, keep).find((item) => item.id === target && !item.queen);
@@ -368,6 +379,8 @@
     // GAME-035: once each time a bee starts waiting with nectar it cannot unload. Fixed text, no pool. Drawn after
     // every bee so a neighbour cannot cover it.
     for (const mark of marks) if (mark.noRoom > 0) bubble(ctx, mark.x, mark.y, mark.noRoom, "沒位子!?", 54);
+    // GAME-036: a sleeping bee shows a small fixed "Zz" so sleep reads differently from idle.
+    for (const mark of marks) if (mark.sleeping) bubble(ctx, mark.x, mark.y, .3, "Zz", 20);
     return marks;
   }
 

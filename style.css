@@ -249,11 +249,13 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .log li { padding: 4px 0; font-size: .9rem; line-height: 1.4; font-weight: 600; }
 .log time { font-variant-numeric: tabular-nums; margin-inline-end: 6px; white-space: nowrap; opacity: .8; }
 
-/* Activity: eight fixed slots (R6.4) */
+/* Activity: fixed slots (R6.4). GAME-036: the three states (工作中, 待命, 睡眠) lead, then the jobs. */
 .activity { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .activity li { display: inline-flex; gap: 4px; align-items: baseline; }
 .activity strong { min-width: 2ch; font-variant-numeric: tabular-nums; }
 .bar-activity .activity { flex-wrap: nowrap; overflow: hidden; }
+.activity .activity-state span { font-weight: 600; }
+.activity .activity-state + li:not(.activity-state) { margin-inline-start: 10px; }
 
 /* Information tabs exist only in the compact layout. */
 .info-tabs { display: none; }
@@ -291,6 +293,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 }
 .tab-pane .activity { gap: 4px 0; }
 .tab-pane .activity li { width: 25%; }
+.tab-pane .activity li.activity-state { width: 33.3%; }
+.tab-pane .activity .activity-state + li:not(.activity-state) { margin-inline-start: 0; }
 .tab-pane .cell-info { border-top: 0; padding-top: 0; }
 .game[data-layout="compact"] .system { position: relative; }
 .game[data-layout="compact"] .system-toggle { display: block; width: 40px; height: 40px; }

@@ -250,7 +250,7 @@ test("a v12 save with a bee and the queen on the old vertical seam loads as v13 
   assert.ok(state.bees.every((bee) => !bee.pose || bee.pose.z === undefined));
   assert.ok(state.queen.crawl.legs.every((leg) => leg.kind !== "vert"));
   assert.equal(state.queen.cell, original.state.queen.cell, "the queen's cell changes only on arrival");
-  assert.equal(JSON.parse(saves.write(state)).saveVersion, 13);
+  assert.equal(JSON.parse(saves.write(state)).saveVersion, 14);
   const again = saves.read(saves.write(state)).save.state;
   for (let i = 0; i < 3000; i++) colony.advance(state, 1);
   colony.advance(again, 3000);

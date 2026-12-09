@@ -10,6 +10,8 @@ const day = colony.ticksPerDay;
 
 function stocked(seed, count, ages) {
   const state = colony.initialState(seed);
+  // GAME-036: tick 0 is midnight. These are daytime dispatch rules, so the scene is set at noon.
+  state.tick = colony.ticksPerDay / 2;
   state.bees = ages.map((age) => {
     const bee = colony.newWorker(state);
     bee.bornAt = state.tick - age;
@@ -143,7 +145,7 @@ test("a v7 save still loads and a short run keeps the worker cap", () => {
   colony.advance(state, 2 * day);
   const saved = saves.read(saves.write(state));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 13);
+  assert.equal(saved.save.saveVersion, 14);
   assert.ok(saved.save.state.bees.length <= nursery.maxWorkers);
   assert.ok(saved.save.state.cells.length <= colony.maxCells);
 });

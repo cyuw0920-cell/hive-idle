@@ -180,7 +180,9 @@
     }
     const bee = state.bees.find((item) => item.id === target.id);
     if (!bee) return null;
-    if (["rest", "fan", "haul", "unload", "receive", "leave", "store"].includes(bee.phase)) {
+    // GAME-036: a bee asleep indoors is found in the hive; one asleep out in the field on the surface.
+    const indoorSleep = bee.phase === "sleep" && !Colony.sleepsOutside(bee);
+    if (indoorSleep || ["rest", "fan", "haul", "unload", "receive", "leave", "store"].includes(bee.phase)) {
       const mark = HiveInterior.locate(state, target.id, fraction);
       if (mark) return { level: "hive:" + mark.layer, x: mark.x, y: mark.y };
       // GAME-035: halfway through an entrance the bee is on the surface side; look there before giving up.
@@ -331,7 +333,7 @@
     selectLevel(selectedLevel.id);
   }
 
-  // ---- Activity (8 fixed slots) ----
+  // ---- Activity (fixed slots: three states, then the jobs inside 工作中) ----
 
   const activityCells = new Map();
   ui.activity.replaceChildren(...HudSummary.activitySlots.map(([key, label]) => {
@@ -341,6 +343,7 @@
     name.textContent = label;
     count.textContent = "0";
     item.append(name, count);
+    if (HudSummary.stateSlots.some(([state]) => state === key)) item.className = "activity-state";
     activityCells.set(key, count);
     return item;
   }));

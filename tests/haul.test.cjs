@@ -170,7 +170,7 @@ test("picked-up cargo survives a save and matches a continuous run", () => {
   assert.ok(carrier);
   const saved = saves.read(saves.write(state, 20));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 13);
+  assert.equal(saved.save.saveVersion, 14);
   assert.deepEqual(saved.save.state, state);
   const live = structuredClone(state);
   colony.advance(live, 30);
@@ -250,6 +250,7 @@ test("a v8 save keeps its honey, credits larva gates already passed, and does no
   state.brood = [{ cell: 2, bornAt: state.tick - nursery.times.egg - nursery.feedGap, feeds: 0, paused: 0 }];
   const raw = JSON.parse(saves.write(state, 70));
   raw.saveVersion = 8;
+  for (const bee of raw.state.bees) delete bee.stamina; // GAME-036: stamina arrives in v14
   raw.state.water = colony.waterStock(raw.state);
   for (const bee of raw.state.bees) delete bee.heldWater;
   delete raw.state.queen.wait;
@@ -260,7 +261,7 @@ test("a v8 save keeps its honey, credits larva gates already passed, and does no
   const loaded = saves.read(JSON.stringify(raw));
   assert.equal(loaded.kind, "ready");
   assert.equal(loaded.sourceVersion, 8);
-  assert.equal(loaded.save.saveVersion, 13);
+  assert.equal(loaded.save.saveVersion, 14);
   assert.equal(loaded.save.state.queen.wait, null);
   assert.equal(loaded.save.state.brood.length, brood);
   assert.equal(loaded.save.state.brood[0].feeds, 1);
@@ -367,6 +368,7 @@ test("a v10 in-flight haul keeps its cargo and does not take honey while migrati
   const raw = JSON.parse(saves.write(state, 40));
   raw.saveVersion = 10;
   for (const bee of raw.state.bees) {
+    delete bee.stamina; // GAME-036: stamina arrives in v14
     delete bee.pose;
     if (!bee.haul) continue;
     delete bee.haul.stage;
@@ -375,7 +377,7 @@ test("a v10 in-flight haul keeps its cargo and does not take honey while migrati
   const loaded = saves.read(JSON.stringify(raw));
   assert.equal(loaded.kind, "ready");
   assert.equal(loaded.sourceVersion, 10);
-  assert.equal(loaded.save.saveVersion, 13);
+  assert.equal(loaded.save.saveVersion, 14);
   const carrier = loaded.save.state.bees.find((bee) => bee.cargo > 0);
   assert.equal(carrier.haul.stage === "toTarget" || carrier.haul.stage === "feed", true);
   assert.equal(storage.summary(loaded.save.state).honey, storage.summary(state).honey);
@@ -391,7 +393,7 @@ test("an actual GAME-025 snapshot round-trips through v8 migration", () => {
   const { brood, queen, bees, ...rest } = state;
   const { brood: oldBrood, queen: oldQueen, bees: oldBees, water, ...oldRest } = old;
   assert.deepEqual(rest, oldRest);
-  assert.deepEqual(bees.map(({ heldWater, ...bee }) => bee), oldBees);
+  assert.deepEqual(bees.map(({ heldWater, stamina, ...bee }) => bee), oldBees);
   assert.equal(colony.waterStock(state), water);
   assert.deepEqual(queen, { ...oldQueen, wait: null });
   assert.deepEqual(brood.map(({ feeds, paused, ...young }) => young), oldBrood);

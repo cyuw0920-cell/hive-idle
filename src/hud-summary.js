@@ -8,22 +8,32 @@
   const Nursery = node ? require("./nursery.js") : globalThis.Nursery;
   const HiveStorage = node ? require("./hive-storage.js") : globalThis.HiveStorage;
 
-  // GAME-030 R6.4: eight fixed activity slots in a fixed order.
-  const activitySlots = Object.freeze([
-    ["rest", "巢內"], ["fan", "搧蜜"], ["haul", "搬蜜"], ["field", "外勤"],
+  // GAME-030 R6.4: fixed activity slots in a fixed order. GAME-036: the three states come first (工作中, 待命,
+  // 睡眠; they add up to every worker), then the jobs that make up 工作中 (they add up to the 工作中 count).
+  const stateSlots = Object.freeze([["work", "工作中"], ["rest", "待命"], ["sleep", "睡眠"]]);
+  const jobSlots = Object.freeze([
+    ["fan", "搧蜜"], ["haul", "搬蜜"], ["field", "外勤"],
     ["shelter", "避雨"], ["water", "採水"], ["unload", "卸水"], ["receive", "接水"],
   ]);
+  const activitySlots = Object.freeze([...stateSlots, ...jobSlots]);
+  const stateKeys = new Set(stateSlots.map(([key]) => key));
   // GAME-035: walking out to an entrance is part of the trip; a bee bringing nectar in still counts as field work.
   const travel = new Set(["outbound", "gather", "inbound", "leave"]);
 
   function activity(state) {
     const counts = Object.fromEntries(activitySlots.map(([key]) => [key, 0]));
     for (const bee of state.bees) {
+      const mode = Colony.activityState(bee);
+      if (mode !== "work") {
+        counts[mode === "idle" ? "rest" : "sleep"]++;
+        continue;
+      }
+      counts.work++;
       if (travel.has(bee.phase)) counts[Colony.isWaterTarget(bee.target) ? "water" : "field"]++;
       else if (bee.phase === "store") counts.field++;
       else if (bee.phase in counts) counts[bee.phase]++;
     }
-    return activitySlots.map(([key, label]) => ({ key, label, count: counts[key] }));
+    return activitySlots.map(([key, label]) => ({ key, label, count: counts[key], group: stateKeys.has(key) ? "state" : "job" }));
   }
 
   // Per-floor brood and queen markers for the floor navigator (GAME-030 R4.3/R4.4).
@@ -110,6 +120,8 @@
     const water = Colony.isWaterTarget(bee.target);
     const site = bee.target === null ? null : water ? "水源" : Colony.flowerSites[bee.target]?.name ?? "花朵";
     switch (bee.phase) {
+      case "sleep":
+        return bee.sleep.outside ? "睡著了（體力用盡，原地入睡）" : "睡眠中";
       case "rest": {
         const rest = bee.rest;
         if (!rest) return "閒置待命";
@@ -158,7 +170,9 @@
     // GAME-035: going through an entrance, the bee belongs to the side it is drawn on.
     if (bee.phase === "leave" && bee.elapsed >= bee.exit.walk.steps + Colony.combMotion.portalTicks / 2) return "地表巢口";
     if (bee.phase === "store" && bee.store.stage === "enter" && bee.elapsed < Colony.combMotion.portalTicks / 2) return "地表巢口";
-    if (["rest", "fan", "haul", "leave", "store"].includes(bee.phase)) {
+    // GAME-036: a sleeper is wherever it fell asleep, indoors on its comb pose or out in the field.
+    if (Colony.sleepsOutside(bee)) return "地表（巢外）";
+    if (["rest", "fan", "haul", "leave", "store", "sleep"].includes(bee.phase)) {
       const pose = bee.pose;
       const through = pose && pose.z !== undefined && pose.z >= Colony.combMotion.portalTicks / 2;
       const cell = cells[pose ? (through ? pose.to : pose.cell) : bee.cell];
@@ -173,7 +187,8 @@
     if (!bee) return null;
     return {
       title: beeTag(bee.id) + " 工蜂",
-      details: ["年齡 " + ageText(state, bee), "狀態 " + doing(state, bee), "攜帶 " + carrying(bee), "位置 " + whereIs(state, bee)].join(" · "),
+      details: ["年齡 " + ageText(state, bee), "狀態 " + doing(state, bee), "體力 " + Colony.staminaOf(bee) + "／" + Colony.stamina.max,
+        "攜帶 " + carrying(bee), "位置 " + whereIs(state, bee)].join(" · "),
     };
   }
 
@@ -211,7 +226,7 @@
     return { x: x / entry.cells.length, y: y / entry.cells.length };
   }
 
-  const summary = Object.freeze({ activitySlots, activity, floors, markLabels, marks, cellInfo, floorCenter, selectionInfo, beeTag });
+  const summary = Object.freeze({ activitySlots, stateSlots, jobSlots, activity, floors, markLabels, marks, cellInfo, floorCenter, selectionInfo, beeTag });
   if (node) module.exports = summary;
   else globalThis.HudSummary = summary;
 })();

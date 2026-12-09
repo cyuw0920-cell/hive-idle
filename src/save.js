@@ -8,7 +8,7 @@
   const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
   const { settings } = colony;
   const key = "hive-idle.save";
-  const saveVersion = 13;
+  const saveVersion = 14;
   const offlineLimitMs = 20 * 60 * 1000;
   const migrations = Object.freeze({
     1(save) {
@@ -110,6 +110,15 @@
       colony.migrateEntrances(save.state);
       return { ...save, saveVersion: 13, state: save.state };
     },
+    // GAME-036: every bee starts rested (stamina = max). No one is asleep after loading; each phase, ID, cargo,
+    // trip progress and job stays as it was, and an idle (rest) bee is still awake and idle.
+    13(save) {
+      if (!validSnapshot(save, 0, validFanStores, true, true) || !validLife(save.state) || !validFeedingTrips(save.state) ||
+          !validRoutes(save.state) || save.state.bees.some((bee) => bee.phase === "sleep" ||
+            Object.hasOwn(bee, "sleep") || Object.hasOwn(bee, "stamina"))) return null;
+      for (const bee of save.state.bees) bee.stamina = colony.stamina.max;
+      return { ...save, saveVersion: 14, state: save.state };
+    },
   });
   const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
     Number.isSafeInteger(value) && value >= min && value <= max;
@@ -122,9 +131,30 @@
       && cell.r === colony.hiveSite(index).r);
   }
 
+  // GAME-036 sleep. Indoors: a legal comb pose and nothing else of a job. Out in the field: no pose, and the frozen
+  // trip (resume) must be a valid outbound, gather or inbound bee in its own right.
+  function validSleeper(bee, allowShelter, allowWater) {
+    const sleep = bee.sleep;
+    if (!object(sleep) || !integer(sleep.at, 0) || typeof sleep.outside !== "boolean" || bee.elapsed !== 0 ||
+        Object.hasOwn(bee, "rest") || Object.hasOwn(bee, "haul") || Object.hasOwn(bee, "cell") ||
+        Object.hasOwn(bee, "recall") || Object.hasOwn(bee, "exit") || Object.hasOwn(bee, "store") ||
+        Object.hasOwn(bee, "waterFrom")) return false;
+    if (!sleep.outside) {
+      return Object.keys(sleep).length === 2 && comb.validPose(bee.pose, colony.maxCells) &&
+        bee.target === null && bee.cargo === 0;
+    }
+    const resume = sleep.resume;
+    if (Object.keys(sleep).length !== 3 || bee.pose !== undefined || !object(resume) ||
+        Object.keys(resume).length !== 2 || !["outbound", "gather", "inbound"].includes(resume.phase)) return false;
+    const { sleep: _, ...awake } = bee;
+    return validWorker({ ...awake, phase: resume.phase, elapsed: resume.elapsed }, allowShelter, allowWater);
+  }
+
   function validWorker(bee, allowShelter, allowWater) {
     if (!object(bee)) return false;
-    if (bee.pose !== undefined && (!["rest", "fan", "haul", "leave", "store"].includes(bee.phase)
+    if (bee.phase === "sleep") return validSleeper(bee, allowShelter, allowWater);
+    if (Object.hasOwn(bee, "sleep")) return false;
+    if (bee.pose !== undefined && (!["rest", "fan", "haul", "leave", "store", "sleep"].includes(bee.phase)
         || !comb.validPose(bee.pose, colony.maxCells))) return false;
     if (bee.phase === "leave" || bee.phase === "store") {
       if (Object.hasOwn(bee, "recall") || Object.hasOwn(bee, "haul") || Object.hasOwn(bee, "cell")) return false;
@@ -184,6 +214,7 @@
         (bee.pose === undefined || bee.pose.cell < state.cells.length && (bee.pose.to === undefined || bee.pose.to < state.cells.length) &&
           (bee.pose.fromCell === undefined || bee.pose.fromCell < state.cells.length)) &&
         (bee.rest === undefined || colony.validRest(bee.rest, state.cells.length, state.tick)) &&
+        (bee.sleep === undefined || bee.sleep.at <= state.tick) &&
         (bee.phase !== "leave" && bee.phase !== "store" || colony.validTrip(bee, state.cells.length, state.tick)) &&
         (bee.phase !== "haul" || bee.haul.source < state.cells.length && bee.haul.target < state.cells.length &&
           (bee.haul.walk === undefined || comb.validWalk(bee.haul.walk, state.cells.length)))) &&
@@ -319,6 +350,12 @@
     return true;
   }
 
+  // GAME-036 (v14): every bee carries an integer stamina; a sleeper is below the waking threshold.
+  function validStamina(state) {
+    return state.bees.every((bee) => integer(bee.stamina, 0, colony.stamina.max) &&
+      (bee.phase !== "sleep" || bee.stamina < colony.stamina.wake));
+  }
+
   function validLife(state) {
     if (!colony.speeds.includes(state.speed) ||
         !Number.isFinite(state.pendingMs) || state.pendingMs < 0 || state.pendingMs >= colony.settings.stepMs ||
@@ -357,7 +394,8 @@
         if (!object(save) || save.saveVersion !== version + 1) return { kind: "invalid" };
       }
       if (!validSnapshot(save, 0, validFanStores, true, true) || !validLife(save.state) || !validFeedingTrips(save.state) ||
-          save.state.bees.some((bee) => bee.phase === "haul" && bee.haul.stage === undefined) || !validRoutes(save.state)) return { kind: "invalid" };
+          save.state.bees.some((bee) => bee.phase === "haul" && bee.haul.stage === undefined) || !validRoutes(save.state) ||
+          !validStamina(save.state)) return { kind: "invalid" };
       return { kind: "ready", save, sourceVersion };
     } catch {
       return { kind: "invalid" };

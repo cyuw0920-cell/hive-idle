@@ -154,6 +154,7 @@ test("rain deposits only flower cargo in rooms; offline uses the same maturity, 
   state.queen.layAt = 9000;
   state.bees = [incoming(0, 6), incoming(colony.flowerSites.length, 4)];
   colony.seedWorkerHistory(state);
+  for (const bee of state.bees) bee.stamina = colony.stamina.max; // GAME-036: v14 saves carry stamina
   state.buildAt = state.tick + 360;
   const saved = saves.read(saves.write(state, 1000)).save;
   colony.advance(state, 1);

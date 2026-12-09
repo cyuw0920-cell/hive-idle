@@ -69,16 +69,17 @@ test("first expansion, timed brood, connected cell growth and long-run foraging"
   const state = colony.initialState();
   // GAME-035: walking, going through the entrance and unloading make each trip longer. Default seed, before → after:
   // first expansion 1172 → 2501, first egg 1913 → 3136, second worker 7653 → 11790 (Owner: no compensation).
-  while (state.cells.length === 1 && state.tick < 3000) colony.advance(state, 1);
+  // GAME-036: the lone bee now sleeps after about 700 ticks of work. 2501 → 2985, 3136 → 3684, 11790 → 15840.
+  while (state.cells.length === 1 && state.tick < 3600) colony.advance(state, 1);
   assert.equal(state.cells.length, 2);
   assert.equal(state.delivered, 36);
   assert.equal(stock.summary(state).honey, 18);
   assert.equal(stock.summary(state).fresh, 0);
   const expansionSeconds = state.tick / 10;
-  while (!state.brood.length && state.tick < 3200) colony.advance(state, 1);
+  while (!state.brood.length && state.tick < 4400) colony.advance(state, 1);
   assert.equal(nursery.stage(state.brood[0], state.tick), "egg");
   const bees = state.bees.length;
-  while (state.bees.length === bees && state.tick < 14000) colony.advance(state, 1);
+  while (state.bees.length === bees && state.tick < 18000) colony.advance(state, 1);
   assert.equal(state.bees.length, bees + 1);
   context.diagnostic("首擴 " + expansionSeconds + " 秒，第二隻工蜂 " + state.tick / 10 + " 秒");
   colony.advance(state, 6 * 60 * 60 * 10);
@@ -103,7 +104,7 @@ test("save restores mid-flight progress and replays elapsed time using the same 
   const raw = saves.write(state, 10_000);
   const result = saves.read(raw);
   assert.equal(result.kind, "ready");
-  assert.equal(result.save.saveVersion, 13);
+  assert.equal(result.save.saveVersion, 14);
   assert.equal(result.save.savedAt, 10_000);
   assert.deepEqual(result.save.state, state);
   const offline = saves.catchUp(result.save, 75_000);
@@ -123,7 +124,7 @@ test("offline replay caps elapsed time and tolerates clock rollback", () => {
 test("empty, malformed or future saves never enter the simulation", () => {
   assert.equal(saves.read(null).kind, "empty");
   assert.equal(saves.read("{").kind, "invalid");
-  assert.equal(saves.read('{"saveVersion":14}').kind, "future");
+  assert.equal(saves.read('{"saveVersion":15}').kind, "future");
   const state = colony.initialState();
   state.cells[0].q = 2;
   assert.equal(saves.read(saves.write(state)).kind, "invalid");
