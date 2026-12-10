@@ -4,7 +4,7 @@
 "use strict";
 const { sleep } = require("./cdp.cjs");
 
-const key = "hive-idle.save";
+const key = "hive-idle.save.1";
 const reloads = 5;
 const reopens = 3;
 const settleMs = 1500;

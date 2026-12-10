@@ -144,24 +144,56 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .speed-group { display: flex; gap: 4px; }
 .speed-group .icon-btn { width: 34px; height: 34px; }
 /* Save status (GAME-031 R4): 已存檔 line always; 無法存檔 + reload only while saving is locked. Same on every layout. */
-.save-block { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
-.save-status { font-size: .82rem; opacity: .9; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.save-block { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.save-slot-name { font-size: .88rem; font-weight: 700; white-space: nowrap; }
+.save-status { font-size: .8rem; opacity: .9; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .save-alert {
-  display: inline-flex; align-items: center; gap: 4px; padding: 0 0 0 8px; border-radius: 8px;
-  background: rgba(255, 248, 232, .95); color: #c0271b; font-size: .95rem; font-weight: 800; text-shadow: none; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 4px; padding: 0 0 0 6px; border-radius: 8px;
+  background: rgba(255, 248, 232, .95); color: #c0271b; font-size: .9rem; font-weight: 800; text-shadow: none; white-space: nowrap;
 }
 .save-alert[hidden] { display: none; }
-.save-reload { width: 32px; height: 32px; border: 0; background: none; color: #c0271b; }
+.save-reload { width: 30px; height: 30px; border: 0; background: none; color: #c0271b; }
 .save-reload::before { inset: 16%; }
 .save-reload:hover:not(:disabled) { background: rgba(192, 39, 27, .12); }
 .save-dock:empty { display: none; }
-/* Under the 2D／3D／centre buttons on every layout (GAME-032 R3). */
+/* Top-left save dock with gear and status */
 .save-dock {
-  position: absolute; z-index: 10; left: var(--gap); top: calc(var(--gap) + var(--button) + 6px);
-  padding: 4px 6px; border-radius: 10px; background: var(--hud-bg); color: var(--hud-ink); text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+  position: absolute; z-index: 10; left: var(--gap); top: var(--gap);
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: 12px; background: var(--hud-bg); color: var(--hud-ink); text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
 }
+.slot-gear-btn { width: 34px; height: 34px; flex-shrink: 0; }
 /* The arrow stays in place but is not available yet, like the pause button (GAME-031 R5). */
 .bar-toggle { width: 30px; height: 30px; margin-left: auto; }
+
+/* Game Records Modal */
+.records-modal {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 50;
+  width: min(520px, calc(100vw - 2 * var(--gap))); max-height: calc(100vh - 4 * var(--gap));
+  display: grid; gap: 12px; background: rgba(30, 24, 12, .95); font-size: .9rem;
+  padding: 16px; border-radius: 14px; box-shadow: 0 8px 32px rgba(0,0,0,.6);
+  overflow-y: auto; color: #fdf6e2;
+}
+.records-modal[hidden] { display: none; }
+.records-header { display: flex; align-items: center; justify-content: space-between; }
+.records-header h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+.records-list { display: grid; gap: 10px; }
+.slot-card {
+  display: grid; gap: 8px; padding: 12px; border-radius: 10px;
+  background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .15);
+}
+.slot-card.active { background: rgba(243, 215, 122, .2); border-color: #f3d77a; }
+.slot-card-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.slot-title { font-weight: 700; font-size: .95rem; }
+.slot-meta { font-size: .82rem; opacity: .85; }
+.slot-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.slot-actions button, .slot-actions label {
+  padding: .35rem .65rem; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .3);
+  background: rgba(255, 255, 255, .1); cursor: pointer; font-size: .82rem; font-weight: 600; color: inherit;
+}
+.slot-actions button:hover, .slot-actions label:hover { background: rgba(255, 255, 255, .22); }
+.slot-name-input { font: inherit; padding: .2rem .4rem; border-radius: 4px; border: 1px solid rgba(255,255,255,.3); background: rgba(0,0,0,.3); color: inherit; width: 130px; }
+.slot-file-input { display: none; }
 
 /* System (save / import / export) */
 .system { display: flex; align-items: center; gap: 4px; }

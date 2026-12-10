@@ -415,7 +415,98 @@
     return { ticks, delivered: save.state.delivered - previous, capped: elapsed > offlineLimitMs };
   }
 
-  const saves = Object.freeze({ key, saveVersion, offlineLimitMs, read, write, catchUp });
+  const activeSlotKey = "hive-idle.activeSlot";
+  const slotNamesKey = "hive-idle.slotNames";
+  const slotKey = (slot) => "hive-idle.save." + slot;
+
+  function getActiveSlot() {
+    try {
+      const v = localStorage.getItem(activeSlotKey);
+      if (v === "1" || v === "2" || v === "3") return parseInt(v, 10);
+    } catch {}
+    return 1;
+  }
+
+  function setActiveSlot(slot) {
+    try {
+      localStorage.setItem(activeSlotKey, String(slot));
+    } catch {}
+  }
+
+  function getSlotNames() {
+    try {
+      const raw = localStorage.getItem(slotNamesKey);
+      if (raw) {
+        const obj = JSON.parse(raw);
+        if (object(obj)) {
+          return {
+            1: typeof obj[1] === "string" ? obj[1] : "遊戲紀錄 1",
+            2: typeof obj[2] === "string" ? obj[2] : "遊戲紀錄 2",
+            3: typeof obj[3] === "string" ? obj[3] : "遊戲紀錄 3",
+          };
+        }
+      }
+    } catch {}
+    return { 1: "遊戲紀錄 1", 2: "遊戲紀錄 2", 3: "遊戲紀錄 3" };
+  }
+
+  function setSlotName(slot, name) {
+    const names = getSlotNames();
+    names[slot] = String(name || "").trim() || ("遊戲紀錄 " + slot);
+    try {
+      localStorage.setItem(slotNamesKey, JSON.stringify(names));
+    } catch {}
+    return names[slot];
+  }
+
+  function migrateLegacyIfNeeded() {
+    try {
+      const s1 = localStorage.getItem(slotKey(1));
+      if (!s1) {
+        const legacy = localStorage.getItem(key);
+        if (legacy !== null) {
+          const res = read(legacy);
+          if (res.kind === "ready") {
+            const raw = write(res.save.state, res.save.savedAt);
+            localStorage.setItem(slotKey(1), raw);
+          }
+        }
+      }
+    } catch {}
+  }
+
+  function readSlot(slot) {
+    migrateLegacyIfNeeded();
+    try {
+      const raw = localStorage.getItem(slotKey(slot));
+      return read(raw);
+    } catch {
+      return { kind: "invalid" };
+    }
+  }
+
+  function writeSlot(slot, state, now = Date.now()) {
+    const raw = write(state, now);
+    try {
+      localStorage.setItem(slotKey(slot), raw);
+    } catch {}
+    return raw;
+  }
+
+  function deleteSlot(slot) {
+    try {
+      localStorage.removeItem(slotKey(slot));
+      const names = getSlotNames();
+      names[slot] = "遊戲紀錄 " + slot;
+      localStorage.setItem(slotNamesKey, JSON.stringify(names));
+    } catch {}
+  }
+
+  const saves = Object.freeze({
+    key, saveVersion, offlineLimitMs, read, write, catchUp,
+    getActiveSlot, setActiveSlot, getSlotNames, setSlotName,
+    readSlot, writeSlot, deleteSlot, slotKey, activeSlotKey
+  });
   if (typeof module === "object") module.exports = saves;
   else globalThis.HiveSaves = saves;
 })();

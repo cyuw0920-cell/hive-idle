@@ -54,9 +54,11 @@
       <button id="view-3d" class="icon-btn icon-view-3d" type="button" aria-pressed="true" aria-label="3D 世界" title="3D 世界"></button>
       <button id="center-view" class="icon-btn icon-center" type="button" aria-label="置中／回到預設視角" title="置中／回到預設視角"></button>
     </nav>
-    <!-- The save status sits under the view buttons on every layout (GAME-031 R4.6, GAME-032 R3). -->
+    <!-- Top-left save dock: gear button + current record name + save status -->
     <div class="save-dock" id="save-dock">
+      <button id="records-open" class="icon-btn icon-gear slot-gear-btn" type="button" aria-label="遊戲紀錄" title="遊戲紀錄"></button>
       <div class="save-block" id="save-block">
+        <span id="save-slot-name" class="save-slot-name">遊戲紀錄 1</span>
         <span id="save-status" class="save-status" role="status">已存檔 無</span>
         <span id="save-alert" class="save-alert" role="alert" hidden><span>無法存檔</span><button id="save-reload" class="icon-btn icon-reload save-reload" type="button" aria-label="重新整理頁面" title="重新整理頁面"></button></span>
       </div>
@@ -75,17 +77,25 @@
       </div>
       <div class="bar-extra bar-system" id="system-home">
         <div class="system" id="system">
-          <button id="system-toggle" class="icon-btn icon-gear system-toggle" type="button" aria-expanded="false" aria-controls="system-menu" aria-label="系統：存檔、匯入、匯出" title="系統"></button>
-          <div class="system-menu" id="system-menu" role="group" aria-label="存檔與備份">
-            <button id="save-now" class="icon-btn icon-save" type="button" aria-label="立即存檔" title="立即存檔"></button>
-            <button id="import-open" class="icon-btn icon-import" type="button" aria-expanded="false" aria-controls="import-panel" aria-label="匯入存檔" title="匯入存檔"></button>
-            <button id="export-save" class="icon-btn icon-export" type="button" aria-label="匯出目前進度" title="匯出目前進度"></button>
-          </div>
+          <button id="system-toggle" class="icon-btn icon-gear system-toggle" type="button" aria-expanded="false" aria-controls="system-menu" aria-label="系統" title="系統" style="display:none;"></button>
+          <div class="system-menu" id="system-menu" role="group" aria-label="系統選單" hidden></div>
         </div>
       </div>
       <!-- Kept in place for future secondary information; not available yet (GAME-031 R5). -->
       <button id="topbar-toggle" class="icon-btn icon-chevron-up bar-toggle" type="button" disabled aria-label="尚未開放" title="尚未開放"></button>
     </header>
+
+    <!-- Game Records Modal: managing 3 save slots -->
+    <section class="hud-panel records-modal" id="records-modal" aria-label="遊戲紀錄管理" hidden>
+      <div class="records-header">
+        <h2>遊戲紀錄</h2>
+        <button id="records-close" class="icon-btn icon-close" type="button" aria-label="關閉" title="關閉">×</button>
+      </div>
+      <div class="records-list" id="records-list"></div>
+      <div class="records-footer">
+        <p id="records-status" role="status"></p>
+      </div>
+    </section>
 
     <!-- Import: choose file → preview → confirm → write. -->
     <section class="hud-panel import-panel" id="import-panel" aria-label="匯入存檔" hidden>
@@ -134,6 +144,7 @@
 
     <!-- Shared components. app.js places each one in the desktop or narrow-screen slot. -->
     <div class="component-store" hidden>
+      <button id="save-now" type="button" hidden>立即存檔</button>
       <section class="hive-info" id="hive-info" aria-label="蜂巢資訊">
         <p class="hive-line">
           <span>巢房 <strong id="nectar">0</strong></span>

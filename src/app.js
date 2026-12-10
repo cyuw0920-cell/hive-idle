@@ -67,20 +67,26 @@
 
   function lockSave(message) {
     writable = false;
-    ui.save.disabled = true;
-    ui.importFile.disabled = true;
-    ui.applyImport.hidden = true;
-    // GAME-031 R4: the 已存檔 line keeps the last successful save; a second line says 無法存檔 with a
-    // reload button. The specific reason stays available to assistive technology and as a tooltip.
+    if (ui.save) ui.save.disabled = true;
+    if (ui.importFile) ui.importFile.disabled = true;
+    if (ui.applyImport) ui.applyImport.hidden = true;
     ui.alert.hidden = false;
     ui.alert.title = message;
     ui.reload.setAttribute("aria-label", "重新整理頁面（" + message + "）");
     ui.reload.title = "重新整理頁面：" + message;
   }
 
+  let activeSlot = saves.getActiveSlot();
+  const currentSlotKey = () => saves.slotKey(activeSlot);
+
+  function updateSlotNameDisplay() {
+    const names = saves.getSlotNames();
+    const nameEl = byId("save-slot-name");
+    if (nameEl) nameEl.textContent = names[activeSlot] || ("遊戲紀錄 " + activeSlot);
+  }
+
   try {
-    savedRaw = localStorage.getItem(saves.key);
-    const load = saves.read(savedRaw);
+    const load = saves.readSlot(activeSlot);
     if (load.kind === "ready") {
       state = load.save.state;
       const offline = saves.catchUp(load.save, Date.now(), load.sourceVersion);
@@ -88,23 +94,31 @@
         offlineNote = "離開期間帶回 " + offline.delivered + " 滴花蜜" +
           (offline.capped ? "（最多計算 20 分鐘）。" : "。");
       }
+      if (load.save.savedAt) {
+        ui.status.textContent = "已存檔 " + clock.format(load.save.savedAt);
+      }
+    } else if (load.kind === "empty") {
+      state = initialState(crypto.getRandomValues(new Uint32Array(1))[0]);
+      ui.status.textContent = "已存檔 無";
     } else if (load.kind !== "empty") {
       lockSave(load.kind === "future" ? "存檔來自較新版本，已保留舊資料" : "存檔無法讀取，已保留原始資料");
     }
+    savedRaw = localStorage.getItem(currentSlotKey());
   } catch {
     lockSave("瀏覽器儲存不可用");
   }
+  updateSlotNameDisplay();
 
   function persist(snapshot = state) {
     if (!writable) return false;
     try {
-      if (localStorage.getItem(saves.key) !== savedRaw) {
+      const sKey = currentSlotKey();
+      if (localStorage.getItem(sKey) !== savedRaw) {
         lockSave("另一分頁更新了存檔，請重新整理");
         return false;
       }
       const now = Date.now();
-      const raw = saves.write(snapshot, now);
-      localStorage.setItem(saves.key, raw);
+      const raw = saves.writeSlot(activeSlot, snapshot, now);
       savedRaw = raw;
       ui.status.textContent = "已存檔 " + clock.format(now);
       return true;
@@ -112,6 +126,173 @@
       lockSave("存檔失敗，請檢查瀏覽器儲存設定");
       return false;
     }
+  }
+
+  window.addEventListener("storage", (event) => {
+    if (!writable) return;
+    if (event.key === currentSlotKey() || event.key === saves.activeSlotKey) {
+      if (localStorage.getItem(currentSlotKey()) !== savedRaw) {
+        lockSave("另一分頁更新了存檔，請重新整理");
+      }
+    }
+  });
+
+  // ---- Game Records Modal Management ----
+  const recordsModal = byId("records-modal");
+  const recordsOpen = byId("records-open");
+  const recordsClose = byId("records-close");
+  const recordsList = byId("records-list");
+
+  function renderRecordsModal() {
+    if (!recordsList) return;
+    const names = saves.getSlotNames();
+    let html = "";
+    for (let slot = 1; slot <= 3; slot++) {
+      const load = saves.readSlot(slot);
+      const isActive = slot === activeSlot;
+      const name = names[slot] || ("遊戲紀錄 " + slot);
+      let statusDesc = "空白槽";
+      let metaDesc = "";
+      if (load.kind === "ready") {
+        const beesCount = load.save.state.bees.length;
+        const cellsCount = load.save.state.cells.length;
+        const timeStr = load.save.savedAt ? clock.format(load.save.savedAt) : "";
+        statusDesc = isActive ? "目前使用中" : "已有存檔";
+        metaDesc = `工蜂 ${beesCount} · 巢格 ${cellsCount} · ${timeStr}`;
+      } else if (load.kind === "invalid") {
+        statusDesc = "存檔無法讀取";
+      } else if (load.kind === "future") {
+        statusDesc = "存檔版本較新";
+      }
+
+      html += `
+        <div class="slot-card ${isActive ? "active" : ""}" data-slot="${slot}">
+          <div class="slot-card-header">
+            <div>
+              <span class="slot-title">槽位 ${slot}：<input type="text" class="slot-name-input" data-rename-slot="${slot}" value="${escapeHtml(name)}"></span>
+              <div class="slot-meta">${statusDesc} ${metaDesc ? "｜ " + metaDesc : ""}</div>
+            </div>
+            <div class="slot-actions">
+              <button type="button" data-action="rename" data-slot="${slot}">改名</button>
+              ${load.kind === "ready" ? `<button type="button" data-action="export" data-slot="${slot}">匯出</button>` : ""}
+              ${!isActive && load.kind === "ready" ? `<button type="button" data-action="switch" data-slot="${slot}">切換</button>` : ""}
+              ${load.kind === "empty" ? `<button type="button" data-action="new" data-slot="${slot}">新遊戲</button>` : ""}
+              ${load.kind === "empty" ? `<label class="slot-import-label" style="display:inline-block;">匯入<input type="file" class="slot-file-input" data-import-slot="${slot}" accept=".json,application/json"></label>` : ""}
+              ${load.kind !== "empty" ? `<button type="button" data-action="delete" data-slot="${slot}">刪除</button>` : ""}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    recordsList.innerHTML = html;
+  }
+
+  function escapeHtml(str) {
+    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  if (recordsOpen) {
+    recordsOpen.addEventListener("click", () => {
+      persist();
+      renderRecordsModal();
+      if (recordsModal) recordsModal.hidden = false;
+    });
+  }
+
+  if (recordsClose) {
+    recordsClose.addEventListener("click", () => {
+      if (recordsModal) recordsModal.hidden = true;
+    });
+  }
+
+  if (recordsList) {
+    recordsList.addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      const action = btn.getAttribute("data-action");
+      const slot = parseInt(btn.getAttribute("data-slot"), 10);
+      if (!slot) return;
+
+      if (action === "rename") {
+        const input = recordsList.querySelector(`input[data-rename-slot="${slot}"]`);
+        if (input) {
+          saves.setSlotName(slot, input.value);
+          updateSlotNameDisplay();
+          renderRecordsModal();
+        }
+      } else if (action === "switch") {
+        persist();
+        saves.setActiveSlot(slot);
+        activeSlot = slot;
+        updateSlotNameDisplay();
+        const load = saves.readSlot(slot);
+        if (load.kind === "ready") {
+          state = load.save.state;
+          savedRaw = localStorage.getItem(currentSlotKey());
+          ui.status.textContent = load.save.savedAt ? "已存檔 " + clock.format(load.save.savedAt) : "已存檔";
+        }
+        if (recordsModal) recordsModal.hidden = true;
+      } else if (action === "new") {
+        persist();
+        saves.setActiveSlot(slot);
+        activeSlot = slot;
+        updateSlotNameDisplay();
+        state = initialState(crypto.getRandomValues(new Uint32Array(1))[0]);
+        persist(state);
+        savedRaw = localStorage.getItem(currentSlotKey());
+        if (recordsModal) recordsModal.hidden = true;
+      } else if (action === "export") {
+        const load = saves.readSlot(slot);
+        if (load.kind === "ready") {
+          const names = saves.getSlotNames();
+          const slotName = names[slot] || ("hive-idle-slot-" + slot);
+          const blob = new Blob([saves.write(load.save.state, load.save.savedAt)], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = slotName + ".json";
+          a.click();
+          URL.revokeObjectURL(url);
+        }
+      } else if (action === "delete") {
+        if (confirm("確認刪除此遊戲紀錄？刪除後無法復原。")) {
+          saves.deleteSlot(slot);
+          if (slot === activeSlot) {
+            state = initialState(crypto.getRandomValues(new Uint32Array(1))[0]);
+            ui.status.textContent = "已存檔 無";
+            savedRaw = null;
+          }
+          renderRecordsModal();
+          updateSlotNameDisplay();
+        }
+      }
+    });
+
+    recordsList.addEventListener("change", (e) => {
+      const input = e.target.closest("input[type=file]");
+      if (!input) return;
+      const slot = parseInt(input.getAttribute("data-import-slot"), 10);
+      if (!slot) return;
+      const file = input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        const raw = evt.target.result;
+        const load = saves.read(raw);
+        if (load.kind === "ready") {
+          const currentCheck = saves.readSlot(slot);
+          if (currentCheck.kind === "empty") {
+            saves.writeSlot(slot, load.save.state, load.save.savedAt || Date.now());
+            renderRecordsModal();
+          } else {
+            alert("目標槽位已被占用，無法匯入");
+          }
+        } else {
+          alert("匯入失敗：存檔無效或格式不支援");
+        }
+      };
+      reader.readAsText(file);
+    });
   }
 
   // ---- Selection details (GAME-034「選取詳情」; GAME-031 R8 cell text comes from HudSummary.cellInfo) ----
@@ -694,12 +875,6 @@
   }
   // GAME-031 R4.4: reload straight away. Progress after the last successful save is lost (accepted by the owner).
   ui.reload.addEventListener("click", () => location.reload());
-  byId("system-toggle").addEventListener("click", () => setSystemOpen(!byId("system").classList.contains("open")));
-  byId("import-open").addEventListener("click", () => setImportOpen(byId("import-panel").hidden));
-  byId("import-close").addEventListener("click", () => {
-    setImportOpen(false);
-    byId("import-open").focus({ preventScroll: true });
-  });
   for (const tab of tabs) byId("tab-" + tab).addEventListener("click", () => selectTab(tab));
   byId("info-tabs").querySelector(".tab-list").addEventListener("keydown", (event) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
@@ -709,10 +884,9 @@
     event.preventDefault();
   });
   compactQuery.addEventListener("change", placeComponents);
-  ui.save.addEventListener("click", saveNow);
-  ui.exportSave.addEventListener("click", exportSave);
-  ui.importFile.addEventListener("change", previewImport);
-  ui.applyImport.addEventListener("click", applyImport);
+  if (ui.save) {
+    ui.save.addEventListener("click", saveNow);
+  }
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) saveNow();
   });
