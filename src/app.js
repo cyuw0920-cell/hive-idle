@@ -57,8 +57,7 @@
   let hiveView;
   let hiveAvailable = true;
   const clock = new Intl.DateTimeFormat("zh-TW", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-  let savedRaw = null;
-  let writable = true;
+  const session = saves.createSlotSession();
   let state = initialState(crypto.getRandomValues(new Uint32Array(1))[0]);
   let offlineNote = "";
   let lastEvent;
@@ -66,7 +65,7 @@
   const glideMs = reducedMotion ? 0 : 400;
 
   function lockSave(message) {
-    writable = false;
+    session.lock(message);
     if (ui.save) ui.save.disabled = true;
     if (ui.importFile) ui.importFile.disabled = true;
     if (ui.applyImport) ui.applyImport.hidden = true;
@@ -76,66 +75,52 @@
     ui.reload.title = "重新整理頁面：" + message;
   }
 
-  let activeSlot = saves.getActiveSlot();
-  const currentSlotKey = () => saves.slotKey(activeSlot);
-
   function updateSlotNameDisplay() {
-    const names = saves.getSlotNames();
     const nameEl = byId("save-slot-name");
-    if (nameEl) nameEl.textContent = names[activeSlot] || ("遊戲紀錄 " + activeSlot);
+    if (!nameEl) return;
+    if (session.activeSlot == null) {
+      nameEl.textContent = "尚未選擇";
+      return;
+    }
+    const names = saves.getSlotNames();
+    nameEl.textContent = names[session.activeSlot] || ("遊戲紀錄 " + session.activeSlot);
   }
 
+  function refreshSaveChrome() {
+    if (ui.save) ui.save.disabled = !(session.writable && session.activeSlot != null);
+    updateSlotNameDisplay();
+  }
+
+  let bootResult = null;
   try {
-    const load = saves.readSlot(activeSlot);
-    if (load.kind === "ready") {
-      state = load.save.state;
-      const offline = saves.catchUp(load.save, Date.now(), load.sourceVersion);
+    bootResult = session.boot();
+    if (bootResult.kind === "ready") {
+      state = bootResult.save.state;
+      const offline = saves.catchUp(bootResult.save, Date.now(), bootResult.sourceVersion);
       if (offline.ticks * settings.stepMs >= 10_000) {
         offlineNote = "離開期間帶回 " + offline.delivered + " 滴花蜜" +
           (offline.capped ? "（最多計算 20 分鐘）。" : "。");
       }
-      if (load.save.savedAt) {
-        ui.status.textContent = "已存檔 " + clock.format(load.save.savedAt);
-      }
-    } else if (load.kind === "empty") {
-      state = initialState(crypto.getRandomValues(new Uint32Array(1))[0]);
-      ui.status.textContent = "已存檔 無";
-    } else if (load.kind !== "empty") {
-      lockSave(load.kind === "future" ? "存檔來自較新版本，已保留舊資料" : "存檔無法讀取，已保留原始資料");
+      if (bootResult.save.savedAt) ui.status.textContent = "已存檔 " + clock.format(bootResult.save.savedAt);
+    } else if (!session.writable) {
+      lockSave(session.lockReason || "存檔無法讀取，已保留原始資料");
+    } else {
+      ui.status.textContent = "尚未選擇紀錄";
     }
-    savedRaw = localStorage.getItem(currentSlotKey());
   } catch {
+    bootResult = { kind: "unavailable" };
     lockSave("瀏覽器儲存不可用");
   }
-  updateSlotNameDisplay();
+  refreshSaveChrome();
 
   function persist(snapshot = state) {
-    if (!writable) return false;
-    try {
-      const sKey = currentSlotKey();
-      if (localStorage.getItem(sKey) !== savedRaw) {
-        lockSave("另一分頁更新了存檔，請重新整理");
-        return false;
-      }
-      const now = Date.now();
-      const raw = saves.writeSlot(activeSlot, snapshot, now);
-      savedRaw = raw;
-      ui.status.textContent = "已存檔 " + clock.format(now);
-      return true;
-    } catch {
-      lockSave("存檔失敗，請檢查瀏覽器儲存設定");
-      return false;
-    }
+    const now = Date.now();
+    const ok = session.persist(snapshot, now);
+    if (!session.writable && session.lockReason) lockSave(session.lockReason);
+    else if (ok) ui.status.textContent = "已存檔 " + clock.format(now);
+    refreshSaveChrome();
+    return ok;
   }
-
-  window.addEventListener("storage", (event) => {
-    if (!writable) return;
-    if (event.key === currentSlotKey() || event.key === saves.activeSlotKey) {
-      if (localStorage.getItem(currentSlotKey()) !== savedRaw) {
-        lockSave("另一分頁更新了存檔，請重新整理");
-      }
-    }
-  });
 
   // ---- Game Records Modal Management ----
   const recordsModal = byId("records-modal");
@@ -143,43 +128,55 @@
   const recordsClose = byId("records-close");
   const recordsList = byId("records-list");
 
+  function setRecordsMessage(text) {
+    const el = byId("records-status");
+    if (el) el.textContent = text || "";
+  }
+
   function renderRecordsModal() {
     if (!recordsList) return;
     const names = saves.getSlotNames();
     let html = "";
     for (let slot = 1; slot <= 3; slot++) {
       const load = saves.readSlot(slot);
-      const isActive = slot === activeSlot;
+      const controls = saves.slotControls(load.kind);
+      const isActive = slot === session.activeSlot;
       const name = names[slot] || ("遊戲紀錄 " + slot);
+      const allowWrite = session.writable;
+      const stored = localStorage.getItem(saves.slotKey(slot));
       let statusDesc = "空白槽";
       let metaDesc = "";
       if (load.kind === "ready") {
-        const beesCount = load.save.state.bees.length;
-        const cellsCount = load.save.state.cells.length;
         const timeStr = load.save.savedAt ? clock.format(load.save.savedAt) : "";
         statusDesc = isActive ? "目前使用中" : "已有存檔";
-        metaDesc = `工蜂 ${beesCount} · 巢格 ${cellsCount} · ${timeStr}`;
+        metaDesc = `工蜂 ${load.save.state.bees.length} · 巢格 ${load.save.state.cells.length} · ${timeStr}`;
       } else if (load.kind === "invalid") {
         statusDesc = "存檔無法讀取";
       } else if (load.kind === "future") {
         statusDesc = "存檔版本較新";
       }
-
+      const title = controls.rename
+        ? `槽位 ${slot}：<input type="text" class="slot-name-input" data-rename-slot="${slot}" value="${escapeHtml(name)}"${allowWrite ? "" : " disabled"}>`
+        : `槽位 ${slot}`;
+      const button = (action, label, enabled) =>
+        `<button type="button" data-action="${action}" data-slot="${slot}"${enabled ? "" : " disabled"}>${label}</button>`;
+      const actions = [];
+      if (controls.rename) actions.push(button("rename", "改名", allowWrite));
+      if (controls.export) actions.push(button("export", "匯出", true));
+      if (controls.switch && !isActive) actions.push(button("switch", "切換", allowWrite));
+      if (controls.newGame) actions.push(button("new", "新遊戲", allowWrite));
+      if (controls.import) {
+        actions.push(`<label class="slot-import-label">匯入<input type="file" class="slot-file-input" data-import-slot="${slot}" accept=".json,application/json"${allowWrite ? "" : " disabled"}></label>`);
+      }
+      if (controls.delete && stored !== null) actions.push(button("delete", "刪除", allowWrite));
       html += `
         <div class="slot-card ${isActive ? "active" : ""}" data-slot="${slot}">
           <div class="slot-card-header">
             <div>
-              <span class="slot-title">槽位 ${slot}：<input type="text" class="slot-name-input" data-rename-slot="${slot}" value="${escapeHtml(name)}"></span>
-              <div class="slot-meta">${statusDesc} ${metaDesc ? "｜ " + metaDesc : ""}</div>
+              <span class="slot-title">${title}</span>
+              <div class="slot-meta">${statusDesc}${metaDesc ? "｜ " + metaDesc : ""}</div>
             </div>
-            <div class="slot-actions">
-              <button type="button" data-action="rename" data-slot="${slot}">改名</button>
-              ${load.kind === "ready" ? `<button type="button" data-action="export" data-slot="${slot}">匯出</button>` : ""}
-              ${!isActive && load.kind === "ready" ? `<button type="button" data-action="switch" data-slot="${slot}">切換</button>` : ""}
-              ${load.kind === "empty" ? `<button type="button" data-action="new" data-slot="${slot}">新遊戲</button>` : ""}
-              ${load.kind === "empty" ? `<label class="slot-import-label" style="display:inline-block;">匯入<input type="file" class="slot-file-input" data-import-slot="${slot}" accept=".json,application/json"></label>` : ""}
-              ${load.kind !== "empty" ? `<button type="button" data-action="delete" data-slot="${slot}">刪除</button>` : ""}
-            </div>
+            <div class="slot-actions">${actions.join("")}</div>
           </div>
         </div>
       `;
@@ -191,9 +188,86 @@
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
+  function showRecordGate(openModal) {
+    game.classList.add("no-record");
+    const gate = byId("no-record");
+    if (gate) gate.hidden = false;
+    refreshSaveChrome();
+    if (openModal && recordsModal) {
+      renderRecordsModal();
+      recordsModal.hidden = false;
+    }
+  }
+
+  function hideRecordGate() {
+    game.classList.remove("no-record");
+    const gate = byId("no-record");
+    if (gate) gate.hidden = true;
+  }
+
+  function beginPlaying(next) {
+    state = next;
+    offlineNote = "";
+    selection = null;
+    stopTracking();
+    lastEvent = undefined;
+    lastFrame = performance.now();
+    hideRecordGate();
+    refreshSaveChrome();
+    refreshPanel();
+  }
+
+  function enterLoaded(save, sourceVersion) {
+    state = save.state;
+    const offline = saves.catchUp(save, Date.now(), sourceVersion);
+    offlineNote = "";
+    if (offline.ticks * settings.stepMs >= 10_000) {
+      offlineNote = "離開期間帶回 " + offline.delivered + " 滴花蜜" +
+        (offline.capped ? "（最多計算 20 分鐘）。" : "。");
+    }
+    selection = null;
+    stopTracking();
+    lastEvent = undefined;
+    lastFrame = performance.now();
+    hideRecordGate();
+    persist(state);
+    refreshPanel();
+  }
+
+  function switchSlot(slot) {
+    if (slot === session.activeSlot) return;
+    if (session.activeSlot != null && !persist(state)) {
+      renderRecordsModal();
+      return;
+    }
+    const result = session.switchTo(slot);
+    if (!result.ok || result.same) {
+      setRecordsMessage("無法切換到這個紀錄。");
+      renderRecordsModal();
+      return;
+    }
+    enterLoaded(result.save, result.sourceVersion);
+    if (recordsModal) recordsModal.hidden = true;
+  }
+
+  function startSlot(slot) {
+    const next = initialState(crypto.getRandomValues(new Uint32Array(1))[0]);
+    const result = session.newGame(slot, state, next, Date.now());
+    if (!result.ok) {
+      if (!session.writable && session.lockReason) lockSave(session.lockReason);
+      setRecordsMessage(result.reason === "occupied" ? "這個紀錄槽已經有進度，未建立新遊戲。" : "新遊戲沒有建立。");
+      renderRecordsModal();
+      return;
+    }
+    beginPlaying(next);
+    ui.status.textContent = "已存檔 " + clock.format(result.savedAt);
+    if (recordsModal) recordsModal.hidden = true;
+  }
+
   if (recordsOpen) {
     recordsOpen.addEventListener("click", () => {
-      persist();
+      if (session.activeSlot != null) persist();
+      setRecordsMessage("");
       renderRecordsModal();
       if (recordsModal) recordsModal.hidden = false;
     });
@@ -211,36 +285,18 @@
       if (!btn) return;
       const action = btn.getAttribute("data-action");
       const slot = parseInt(btn.getAttribute("data-slot"), 10);
-      if (!slot) return;
+      if (!slot || btn.disabled) return;
 
       if (action === "rename") {
         const input = recordsList.querySelector(`input[data-rename-slot="${slot}"]`);
-        if (input) {
-          saves.setSlotName(slot, input.value);
-          updateSlotNameDisplay();
-          renderRecordsModal();
-        }
+        const renamed = input && session.rename(slot, input.value);
+        if (!renamed || !renamed.ok) setRecordsMessage("這個紀錄不能改名。");
+        updateSlotNameDisplay();
+        renderRecordsModal();
       } else if (action === "switch") {
-        persist();
-        saves.setActiveSlot(slot);
-        activeSlot = slot;
-        updateSlotNameDisplay();
-        const load = saves.readSlot(slot);
-        if (load.kind === "ready") {
-          state = load.save.state;
-          savedRaw = localStorage.getItem(currentSlotKey());
-          ui.status.textContent = load.save.savedAt ? "已存檔 " + clock.format(load.save.savedAt) : "已存檔";
-        }
-        if (recordsModal) recordsModal.hidden = true;
+        switchSlot(slot);
       } else if (action === "new") {
-        persist();
-        saves.setActiveSlot(slot);
-        activeSlot = slot;
-        updateSlotNameDisplay();
-        state = initialState(crypto.getRandomValues(new Uint32Array(1))[0]);
-        persist(state);
-        savedRaw = localStorage.getItem(currentSlotKey());
-        if (recordsModal) recordsModal.hidden = true;
+        startSlot(slot);
       } else if (action === "export") {
         const load = saves.readSlot(slot);
         if (load.kind === "ready") {
@@ -255,16 +311,23 @@
           URL.revokeObjectURL(url);
         }
       } else if (action === "delete") {
-        if (confirm("確認刪除此遊戲紀錄？刪除後無法復原。")) {
-          saves.deleteSlot(slot);
-          if (slot === activeSlot) {
-            state = initialState(crypto.getRandomValues(new Uint32Array(1))[0]);
-            ui.status.textContent = "已存檔 無";
-            savedRaw = null;
-          }
+        const names = saves.getSlotNames();
+        const label = names[slot] || ("遊戲紀錄 " + slot);
+        const expected = localStorage.getItem(saves.slotKey(slot));
+        if (!confirm("確認刪除「" + label + "」？刪除後無法復原。")) return;
+        const result = session.deleteRecord(slot, expected);
+        if (!result.ok) {
+          setRecordsMessage("這份紀錄剛剛改變了，未刪除。");
           renderRecordsModal();
-          updateSlotNameDisplay();
+          return;
         }
+        if (result.clearedActive) {
+          ui.status.textContent = "尚未選擇紀錄";
+          showRecordGate(false);
+        }
+        refreshSaveChrome();
+        setRecordsMessage("已刪除「" + label + "」。請選擇其他紀錄，或在空槽建立、匯入。");
+        renderRecordsModal();
       }
     });
 
@@ -280,20 +343,32 @@
         const raw = evt.target.result;
         const load = saves.read(raw);
         if (load.kind === "ready") {
-          const currentCheck = saves.readSlot(slot);
-          if (currentCheck.kind === "empty") {
-            saves.writeSlot(slot, load.save.state, load.save.savedAt || Date.now());
+          const imported = session.importToEmpty(slot, load.save.state, load.save.savedAt || Date.now());
+          if (imported.ok) {
+            setRecordsMessage("已匯入這個空槽。目前遊玩的紀錄沒有切換。");
             renderRecordsModal();
           } else {
             alert("目標槽位已被占用，無法匯入");
+            renderRecordsModal();
           }
         } else {
           alert("匯入失敗：存檔無效或格式不支援");
         }
+        input.value = "";
       };
       reader.readAsText(file);
     });
   }
+
+  if (byId("no-record-open")) {
+    byId("no-record-open").addEventListener("click", () => {
+      setRecordsMessage("");
+      renderRecordsModal();
+      if (recordsModal) recordsModal.hidden = false;
+    });
+  }
+
+  if (bootResult && bootResult.kind === "none") showRecordGate(true);
 
   // ---- Selection details (GAME-034「選取詳情」; GAME-031 R8 cell text comes from HudSummary.cellInfo) ----
 
@@ -586,6 +661,7 @@
   function update(now) {
     const elapsed = Math.min(Math.max(0, now - lastFrame), saves.offlineLimitMs);
     lastFrame = Math.max(lastFrame, now);
+    if (session.activeSlot == null) return;
     if (advanceElapsed(state, elapsed)) refreshPanel();
   }
 
@@ -617,14 +693,14 @@
     stagedSave = null;
     ui.applyImport.hidden = true;
     ui.importStatus.textContent = "";
-    if (!file || !writable) return;
+    if (!file || !session.writable) return;
     if (file.size > maxImportBytes) {
       ui.importStatus.textContent = "檔案超過 256 KB，請選擇蜂巢放置匯出的存檔。";
       return;
     }
     try {
       const raw = await file.text();
-      if (selection !== importSelection || !writable) return;
+      if (selection !== importSelection || !session.writable) return;
       const result = saves.read(raw);
       if (result.kind !== "ready") {
         ui.importStatus.textContent = result.kind === "future" || result.kind === "unsupported"
@@ -642,12 +718,12 @@
         + (legacyReserve ? "、舊檔待搬 " + legacyReserve + " 滴" : "") + "。確認後將替換目前進度。";
       ui.applyImport.hidden = false;
     } catch {
-      if (selection === importSelection && writable) ui.importStatus.textContent = "無法讀取所選檔案。";
+      if (selection === importSelection && session.writable) ui.importStatus.textContent = "無法讀取所選檔案。";
     }
   }
 
   function applyImport() {
-    if (!stagedSave || !writable) return;
+    if (!stagedSave || !session.writable) return;
     // Commit the validated snapshot through the same storage guard before changing the live colony.
     if (!persist(stagedSave.state)) {
       ui.importStatus.textContent = "匯入未完成，原有進度已保留。";
@@ -891,19 +967,12 @@
     if (document.hidden) saveNow();
   });
   window.addEventListener("pagehide", saveNow);
-  // Another tab wrote the save: lock. Compare what storage holds now, not the event's own value (GAME-032 R6):
-  // after a reload, the previous page's last writes can reach the new page late, when storage already holds the
-  // new page's own save. Those stale events are not a conflict; a real other tab leaves a different value.
+  // Another tab wrote this slot: lock. Compare what storage holds now, not the event's own value (GAME-032 R6).
+  // A late pagehide from this same document is not a conflict. Another tab's slot pointer, name list or legacy
+  // key is not this tab's save, so those events must not lock it.
   window.addEventListener("storage", (event) => {
-    if (!writable || (event.key !== saves.key && event.key !== null)) return;
-    let current;
-    try {
-      current = localStorage.getItem(saves.key);
-    } catch {
-      lockSave("瀏覽器儲存不可用");
-      return;
-    }
-    if (current !== savedRaw) lockSave("另一分頁更新了存檔，請重新整理");
+    session.noteExternal(event.key);
+    if (!session.writable && session.lockReason) lockSave(session.lockReason);
   });
 
   placeComponents();
@@ -911,7 +980,7 @@
   refreshPanel();
   // GAME-030 R7.1: every load starts in 3D with its default camera; 2D keeps its own camera for the session.
   selectView("hive");
-  persist();
+  if (bootResult && bootResult.kind === "ready") persist();
   setInterval(saveNow, 5000);
   requestAnimationFrame(frame);
 })();

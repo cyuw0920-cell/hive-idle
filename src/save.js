@@ -417,19 +417,26 @@
 
   const activeSlotKey = "hive-idle.activeSlot";
   const slotNamesKey = "hive-idle.slotNames";
+  const legacyBackupKey = "hive-idle.save.legacy";
+  const legacyDoneKey = "hive-idle.legacyMigrated";
   const slotKey = (slot) => "hive-idle.save." + slot;
+  const slotIds = Object.freeze([1, 2, 3]);
+
+  function isSlot(slot) {
+    return slot === 1 || slot === 2 || slot === 3;
+  }
 
   function getActiveSlot() {
     try {
       const v = localStorage.getItem(activeSlotKey);
       if (v === "1" || v === "2" || v === "3") return parseInt(v, 10);
     } catch {}
-    return 1;
+    return null;
   }
 
   function setActiveSlot(slot) {
     try {
-      localStorage.setItem(activeSlotKey, String(slot));
+      localStorage.setItem(activeSlotKey, isSlot(slot) ? String(slot) : "none");
     } catch {}
   }
 
@@ -451,27 +458,60 @@
   }
 
   function setSlotName(slot, name) {
-    const names = getSlotNames();
-    names[slot] = String(name || "").trim() || ("遊戲紀錄 " + slot);
+    const nextName = String(name || "").trim() || ("遊戲紀錄 " + slot);
     try {
-      localStorage.setItem(slotNamesKey, JSON.stringify(names));
+      const names = getSlotNames();
+      names[slot] = nextName;
+      const raw = JSON.stringify(names);
+      localStorage.setItem(slotNamesKey, raw);
+      if (localStorage.getItem(slotNamesKey) !== raw) {
+        const merged = getSlotNames();
+        merged[slot] = nextName;
+        localStorage.setItem(slotNamesKey, JSON.stringify(merged));
+      }
     } catch {}
-    return names[slot];
+    return getSlotNames()[slot];
   }
 
+  // A slot system that has already been used must not treat a leftover hive-idle.save as a new slot 1.
+  function slotsTouched() {
+    if (localStorage.getItem(activeSlotKey) !== null) return true;
+    if (localStorage.getItem(slotNamesKey) !== null) return true;
+    if (localStorage.getItem(legacyBackupKey) !== null) return true;
+    for (const slot of slotIds) if (slot !== 1 && localStorage.getItem(slotKey(slot)) !== null) return true;
+    return false;
+  }
+
+  function archiveLegacy(legacy) {
+    localStorage.setItem(legacyBackupKey, legacy);
+    if (localStorage.getItem(legacyBackupKey) !== legacy) return false;
+    localStorage.removeItem(key);
+    localStorage.setItem(legacyDoneKey, "1");
+    return localStorage.getItem(legacyDoneKey) === "1" && localStorage.getItem(key) === null;
+  }
+
+  // Copies a valid single-file save into slot 1 once, then keeps the original bytes under the backup key.
+  // Repeating this, or deleting slot 1 afterwards, must not put that colony back.
   function migrateLegacyIfNeeded() {
     try {
-      const s1 = localStorage.getItem(slotKey(1));
-      if (!s1) {
-        const legacy = localStorage.getItem(key);
-        if (legacy !== null) {
-          const res = read(legacy);
-          if (res.kind === "ready") {
-            const raw = write(res.save.state, res.save.savedAt);
-            localStorage.setItem(slotKey(1), raw);
-          }
-        }
+      if (localStorage.getItem(legacyDoneKey) === "1") return;
+      const legacy = localStorage.getItem(key);
+      if (legacy === null) return;
+      const res = read(legacy);
+      const slot1 = localStorage.getItem(slotKey(1));
+      if (slot1 !== null || slotsTouched()) {
+        archiveLegacy(legacy);
+        return;
       }
+      if (res.kind !== "ready") return;
+      const raw = write(res.save.state, res.save.savedAt);
+      if (localStorage.getItem(slotKey(1)) !== null) {
+        archiveLegacy(legacy);
+        return;
+      }
+      localStorage.setItem(slotKey(1), raw);
+      if (localStorage.getItem(slotKey(1)) !== raw) return;
+      archiveLegacy(legacy);
     } catch {}
   }
 
@@ -479,6 +519,14 @@
     migrateLegacyIfNeeded();
     try {
       const raw = localStorage.getItem(slotKey(slot));
+      // A damaged single-file save is not an empty slot, and it is not copied over a slot either.
+      if (raw === null && slot === 1 && localStorage.getItem(legacyDoneKey) !== "1") {
+        const legacy = localStorage.getItem(key);
+        if (legacy !== null) {
+          const held = read(legacy);
+          if (held.kind !== "ready" && held.kind !== "empty") return held;
+        }
+      }
       return read(raw);
     } catch {
       return { kind: "invalid" };
@@ -493,6 +541,190 @@
     return raw;
   }
 
+  // Writes only when the slot still holds expectedRaw. A new slot passes null; a previous slot's raw must not.
+  function commitSlot(slot, state, now, expectedRaw) {
+    if (!isSlot(slot)) return null;
+    const storageKey = slotKey(slot);
+    try {
+      if (localStorage.getItem(storageKey) !== expectedRaw) return null;
+      const raw = write(state, now);
+      localStorage.setItem(storageKey, raw);
+      if (localStorage.getItem(storageKey) !== raw) return null;
+      return raw;
+    } catch {
+      return null;
+    }
+  }
+
+  function slotControls(kind) {
+    if (kind === "empty") return { rename: false, export: false, delete: false, newGame: true, import: true, switch: false };
+    if (kind === "ready") return { rename: true, export: true, delete: true, newGame: false, import: false, switch: true };
+    if (kind === "invalid" || kind === "future") return { rename: false, export: false, delete: true, newGame: false, import: false, switch: false };
+    return { rename: false, export: false, delete: false, newGame: false, import: false, switch: false };
+  }
+
+  function resolveStartupSlot() {
+    migrateLegacyIfNeeded();
+    const mark = localStorage.getItem(activeSlotKey);
+    if (mark === "none") return null;
+    if (mark === "1" || mark === "2" || mark === "3") {
+      const slot = parseInt(mark, 10);
+      if (readSlot(slot).kind === "empty") {
+        setActiveSlot(null);
+        return null;
+      }
+      return slot;
+    }
+    if (readSlot(1).kind === "ready") return 1;
+    return null;
+  }
+
+  function createSlotSession() {
+    let activeSlot = null;
+    let savedRaw = null;
+    let writable = true;
+    let lockReason = null;
+
+    function lock(message) {
+      writable = false;
+      lockReason = message;
+    }
+
+    function rawOf(slot) {
+      return localStorage.getItem(slotKey(slot));
+    }
+
+    function persist(state, now = Date.now()) {
+      if (!writable || !isSlot(activeSlot)) return false;
+      try {
+        const raw = commitSlot(activeSlot, state, now, savedRaw);
+        if (raw == null) {
+          let current = null;
+          try { current = rawOf(activeSlot); } catch { lock("瀏覽器儲存不可用"); return false; }
+          lock(current !== savedRaw ? "另一分頁更新了存檔，請重新整理" : "存檔失敗，請檢查瀏覽器儲存設定");
+          return false;
+        }
+        savedRaw = raw;
+        return true;
+      } catch {
+        lock("存檔失敗，請檢查瀏覽器儲存設定");
+        return false;
+      }
+    }
+
+    function boot() {
+      try {
+        const slot = resolveStartupSlot();
+        if (slot == null) {
+          activeSlot = null;
+          savedRaw = null;
+          return { kind: "none" };
+        }
+        const load = readSlot(slot);
+        activeSlot = slot;
+        savedRaw = rawOf(slot);
+        if (load.kind === "ready") return { kind: "ready", slot, save: load.save, sourceVersion: load.sourceVersion };
+        if (load.kind === "empty") {
+          activeSlot = null;
+          savedRaw = null;
+          setActiveSlot(null);
+          return { kind: "none" };
+        }
+        lock(load.kind === "future" ? "存檔來自較新版本，已保留舊資料" : "存檔無法讀取，已保留原始資料");
+        return { kind: load.kind, slot };
+      } catch {
+        lock("瀏覽器儲存不可用");
+        return { kind: "unavailable" };
+      }
+    }
+
+    function newGame(slot, sourceState, nextState, now = Date.now()) {
+      if (!writable) return { ok: false, reason: "locked" };
+      if (!isSlot(slot)) return { ok: false, reason: "slot" };
+      if (isSlot(activeSlot) && activeSlot !== slot) {
+        if (!persist(sourceState, now)) return { ok: false, reason: "source" };
+      }
+      // Compare the destination's own bytes. The source slot's savedRaw is a different record.
+      if (rawOf(slot) !== null || readSlot(slot).kind !== "empty") return { ok: false, reason: "occupied" };
+      const raw = commitSlot(slot, nextState, now, null);
+      if (raw == null) return { ok: false, reason: rawOf(slot) !== null ? "occupied" : "failed" };
+      setActiveSlot(slot);
+      activeSlot = slot;
+      savedRaw = raw;
+      return { ok: true, savedAt: now };
+    }
+
+    function switchTo(slot) {
+      if (!writable) return { ok: false, reason: "locked" };
+      if (!isSlot(slot)) return { ok: false, reason: "slot" };
+      if (slot === activeSlot) return { ok: true, same: true };
+      const load = readSlot(slot);
+      if (load.kind !== "ready") return { ok: false, reason: load.kind };
+      const raw = rawOf(slot);
+      setActiveSlot(slot);
+      activeSlot = slot;
+      savedRaw = raw;
+      return { ok: true, save: load.save, sourceVersion: load.sourceVersion };
+    }
+
+    function deleteRecord(slot, expectedRaw) {
+      if (!isSlot(slot)) return { ok: false, reason: "slot" };
+      try {
+        if (rawOf(slot) !== expectedRaw) return { ok: false, reason: "changed" };
+      } catch {
+        return { ok: false, reason: "failed" };
+      }
+      const clearedActive = activeSlot === slot;
+      if (clearedActive) {
+        activeSlot = null;
+        savedRaw = null;
+        setActiveSlot(null);
+      }
+      deleteSlot(slot);
+      try {
+        if (rawOf(slot) !== null) return { ok: false, reason: "failed" };
+      } catch {
+        return { ok: false, reason: "failed" };
+      }
+      return { ok: true, clearedActive };
+    }
+
+    function importToEmpty(slot, state, savedAt = Date.now()) {
+      if (!writable) return { ok: false, reason: "locked" };
+      if (!isSlot(slot)) return { ok: false, reason: "slot" };
+      if (readSlot(slot).kind !== "empty" || rawOf(slot) !== null) return { ok: false, reason: "occupied" };
+      const raw = commitSlot(slot, state, savedAt, null);
+      if (raw == null) return { ok: false, reason: "occupied" };
+      if (activeSlot === slot) savedRaw = raw;
+      return { ok: true };
+    }
+
+    function rename(slot, name) {
+      if (!isSlot(slot)) return { ok: false, reason: "slot" };
+      const kind = readSlot(slot).kind;
+      if (!slotControls(kind).rename) return { ok: false, reason: kind };
+      return { ok: true, name: setSlotName(slot, name) };
+    }
+
+    function noteExternal(changedKey) {
+      if (!writable || !isSlot(activeSlot)) return;
+      if (changedKey !== slotKey(activeSlot) && changedKey !== null) return;
+      try {
+        if (rawOf(activeSlot) !== savedRaw) lock("另一分頁更新了存檔，請重新整理");
+      } catch {
+        lock("瀏覽器儲存不可用");
+      }
+    }
+
+    return {
+      boot, persist, newGame, switchTo, deleteRecord, importToEmpty, rename, noteExternal, lock,
+      get activeSlot() { return activeSlot; },
+      get savedRaw() { return savedRaw; },
+      get writable() { return writable; },
+      get lockReason() { return lockReason; },
+    };
+  }
+
   function deleteSlot(slot) {
     try {
       localStorage.removeItem(slotKey(slot));
@@ -505,7 +737,8 @@
   const saves = Object.freeze({
     key, saveVersion, offlineLimitMs, read, write, catchUp,
     getActiveSlot, setActiveSlot, getSlotNames, setSlotName,
-    readSlot, writeSlot, deleteSlot, slotKey, activeSlotKey
+    readSlot, writeSlot, commitSlot, deleteSlot, slotKey, activeSlotKey, slotNamesKey,
+    legacyBackupKey, legacyDoneKey, slotControls, resolveStartupSlot, createSlotSession
   });
   if (typeof module === "object") module.exports = saves;
   else globalThis.HiveSaves = saves;

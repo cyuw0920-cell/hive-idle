@@ -57,6 +57,23 @@ body { margin: 0; overflow: hidden; }
    cannot scroll the world and HUD sideways. `hidden` stays as the fallback for browsers without clip. */
 .game { position: fixed; inset: 0; overflow: hidden; overflow: clip; }
 .world, .field { position: absolute; inset: 0; margin: 0; }
+.no-record-screen {
+  display: none; position: absolute; inset: 0; z-index: 4; place-items: center;
+  padding: 24px; text-align: center; color: #f4ead2;
+  background: #1c241c;
+}
+.no-record-screen p { margin: 0 auto 8px; max-width: 28rem; line-height: 1.5; }
+.no-record-title { font-size: 1.35rem; font-weight: 800; }
+.no-record-screen button {
+  margin-top: 8px; padding: .5rem 1rem; border-radius: 999px; border: 1px solid rgba(255, 248, 225, .55);
+  background: rgba(255, 248, 225, .14); color: inherit; font: inherit; font-weight: 800; cursor: pointer;
+}
+.game.no-record .world,
+.game.no-record .side,
+.game.no-record .reopen,
+.game.no-record .info-tabs { visibility: hidden; }
+.game.no-record .no-record-screen { display: grid; }
+.no-record-screen[hidden] { display: none; }
 .world canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 #meadow { background: #edf0d8; cursor: grab; }
 .hive-field { background: linear-gradient(#f0f5dc 2%, #d8e8bd 73%); }
@@ -144,9 +161,18 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .speed-group { display: flex; gap: 4px; }
 .speed-group .icon-btn { width: 34px; height: 34px; }
 /* Save status (GAME-031 R4): 已存檔 line always; 無法存檔 + reload only while saving is locked. Same on every layout. */
-.save-block { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-.save-slot-name { font-size: .88rem; font-weight: 700; white-space: nowrap; }
-.save-status { font-size: .8rem; opacity: .9; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.save-block { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.save-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-width: 0; max-width: 100%; }
+.save-slot-name, .save-status {
+  display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.save-slot-name { font-size: .88rem; font-weight: 700; }
+.save-status { font-size: .8rem; opacity: .9; font-variant-numeric: tabular-nums; }
+#save-now {
+  flex: none; padding: 2px 8px; border-radius: 8px; border: 1px solid rgba(255, 248, 225, .55);
+  background: rgba(255, 248, 225, .16); color: inherit; font: inherit; font-size: .78rem; font-weight: 800; cursor: pointer;
+}
+#save-now:disabled { opacity: .45; cursor: default; }
 .save-alert {
   display: inline-flex; align-items: center; gap: 4px; padding: 0 0 0 6px; border-radius: 8px;
   background: rgba(255, 248, 232, .95); color: #c0271b; font-size: .9rem; font-weight: 800; text-shadow: none; white-space: nowrap;
@@ -157,10 +183,17 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .save-reload:hover:not(:disabled) { background: rgba(192, 39, 27, .12); }
 .save-dock:empty { display: none; }
 /* Top-left save dock with gear and status */
+/* Below the view buttons. Wide screens drop it under the whole top bar so the name and 儲存 fit.
+   Narrow screens keep it in the left column, beside the wrapped top bar. */
 .save-dock {
-  position: absolute; z-index: 10; left: var(--gap); top: var(--gap);
-  display: flex; align-items: center; gap: 8px;
-  padding: 6px 10px; border-radius: 12px; background: var(--hud-bg); color: var(--hud-ink); text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+  position: absolute; z-index: 12; left: var(--gap); top: calc(var(--gap) + var(--button) + 6px);
+  display: flex; align-items: flex-start; gap: 8px; box-sizing: border-box; overflow: hidden;
+  width: calc(3 * var(--button) + 12px); max-width: calc(100vw - 2 * var(--gap));
+  padding: 6px 8px; border-radius: 12px; background: var(--hud-bg); color: var(--hud-ink); text-shadow: 0 1px 2px rgba(0, 0, 0, .45);
+}
+.game[data-layout="wide"] .save-dock {
+  top: calc(var(--topbar-height, 64px) + var(--gap));
+  width: min(300px, calc(100vw - 2 * var(--gap)));
 }
 .slot-gear-btn { width: 34px; height: 34px; flex-shrink: 0; }
 /* The arrow stays in place but is not available yet, like the pause button (GAME-031 R5). */

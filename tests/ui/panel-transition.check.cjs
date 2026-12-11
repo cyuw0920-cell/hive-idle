@@ -90,6 +90,11 @@ module.exports = async function panelTransition({ page, origin, root }) {
     for (const view of views) {
       await page.goto(origin + "/index.html");
       await sleep(800);
+      const picking = await page.eval(`!document.getElementById("records-modal").hidden`);
+      if (picking) {
+        await page.eval(`document.querySelector('#records-list [data-action="new"]').click()`);
+        await sleep(300);
+      }
       await page.click(view.button);
       await sleep(400);
       const active = await page.eval(`document.getElementById("game").dataset.layout + "/" + document.getElementById("game").dataset.view`);

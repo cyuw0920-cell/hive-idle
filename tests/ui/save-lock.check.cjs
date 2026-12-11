@@ -37,6 +37,19 @@ const saveNow = `(() => {
   return { wrote: globalThis.__saveWrites.length > before, stored: !!last && localStorage.getItem(${JSON.stringify(key)}) === last.value };
 })()`;
 
+async function ensurePlaying(page) {
+  const picking = await page.eval(`!document.getElementById("records-modal").hidden`);
+  if (!picking) return;
+  await page.eval(`document.querySelector('#records-list [data-action="new"]').click()`);
+  await sleep(300);
+}
+
+function overlap(a, b) {
+  const w = Math.min(a.r, b.r) - Math.max(a.x, b.x);
+  const h = Math.min(a.b, b.b) - Math.max(a.y, b.y);
+  return w > 0.5 && h > 0.5;
+}
+
 module.exports = async function saveLock({ page, origin }) {
   const passed = [];
   const failed = [];
@@ -48,6 +61,7 @@ module.exports = async function saveLock({ page, origin }) {
     await page.viewport(layout.width, layout.height, layout.mobile);
     await page.goto(url);
     await sleep(settleMs);
+    await ensurePlaying(page);
     const steps = [...Array(reloads)].map((_, i) => ["重新整理", i + 1]).concat([...Array(reopens)].map((_, i) => ["重新開啟", i + 1]));
     for (const [kind, round] of steps) {
       if (kind === "重新整理") await page.reload();
@@ -60,6 +74,18 @@ module.exports = async function saveLock({ page, origin }) {
       const save = await page.eval(saveNow);
       if (!save.wrote || !save.stored) problems.push("立即存檔沒有寫入儲存區");
       if (!/^已存檔 \d\d:\d\d:\d\d$/.test(await page.eval(`document.getElementById("save-status").textContent`))) problems.push("存檔狀態不是「已存檔 HH:MM:SS」");
+      if (round === 1 && kind === "重新整理") {
+        const boxes = await page.eval(`(() => {
+          const r = (sel) => { const b = document.querySelector(sel).getBoundingClientRect(); return { x: b.x, y: b.y, r: b.right, b: b.bottom }; };
+          return { view: r(".view-dock"), save: r("#save-dock"), top: r("#topbar"), left: r("#left-panel"),
+            label: document.getElementById("save-now").textContent, gear: document.getElementById("records-open").getAttribute("aria-label") };
+        })()`);
+        if (overlap(boxes.view, boxes.save)) problems.push("存檔區與視角按鈕重疊");
+        if (overlap(boxes.top, boxes.save)) problems.push("存檔區與頂欄重疊");
+        if (overlap(boxes.left, boxes.save)) problems.push("存檔區與樓層面板重疊");
+        if (boxes.label !== "儲存") problems.push("手動儲存按鈕不是「儲存」");
+        if (boxes.gear !== "遊戲紀錄") problems.push("齒輪不是遊戲紀錄入口");
+      }
       (problems.length ? failed : passed).push(label + (problems.length ? "：" + problems.join("；") : ""));
     }
   }

@@ -48,6 +48,14 @@
       </section>
     </div>
 
+    <div class="no-record-screen" id="no-record" hidden>
+      <div>
+        <p class="no-record-title">尚未選擇紀錄</p>
+        <p>請建立新遊戲、匯入，或選擇既有紀錄。在那之前不會模擬，也不會存檔。</p>
+        <button id="no-record-open" type="button">遊戲紀錄</button>
+      </div>
+    </div>
+
     <!-- 2D / 3D / centre -->
     <nav class="view-dock" role="group" aria-label="觀察視角">
       <button id="view-2d" class="icon-btn icon-view-2d" type="button" aria-pressed="false" aria-label="2D 分層" title="2D 分層"></button>
@@ -58,8 +66,11 @@
     <div class="save-dock" id="save-dock">
       <button id="records-open" class="icon-btn icon-gear slot-gear-btn" type="button" aria-label="遊戲紀錄" title="遊戲紀錄"></button>
       <div class="save-block" id="save-block">
-        <span id="save-slot-name" class="save-slot-name">遊戲紀錄 1</span>
-        <span id="save-status" class="save-status" role="status">已存檔 無</span>
+        <span id="save-slot-name" class="save-slot-name">尚未選擇</span>
+        <span class="save-line">
+          <span id="save-status" class="save-status" role="status">尚未選擇紀錄</span>
+          <button id="save-now" type="button">儲存</button>
+        </span>
         <span id="save-alert" class="save-alert" role="alert" hidden><span>無法存檔</span><button id="save-reload" class="icon-btn icon-reload save-reload" type="button" aria-label="重新整理頁面" title="重新整理頁面"></button></span>
       </div>
     </div>
@@ -144,7 +155,6 @@
 
     <!-- Shared components. app.js places each one in the desktop or narrow-screen slot. -->
     <div class="component-store" hidden>
-      <button id="save-now" type="button" hidden>立即存檔</button>
       <section class="hive-info" id="hive-info" aria-label="蜂巢資訊">
         <p class="hive-line">
           <span>巢房 <strong id="nectar">0</strong></span>
