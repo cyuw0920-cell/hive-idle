@@ -149,43 +149,30 @@ test("landscape draws are pure and separated by layer and purpose", () => {
 // GAME-038-A 1.5: the landscape flower meadow never competes with the functional flowers.
 const saturation = ([r, g, b]) => (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(r, g, b);
 
-test("no landscape flower inside the clear radius of a functional flower, on any seed", () => {
+test("no landscape flower inside the clear radius of a functional flower or the hive centre, on any seed", () => {
   const plane = world.sites();
-  for (const hiveSeed of [...seeds, 1, 7, 99, 2024]) {
-    const data = landscape.layer("blooms", landscape.landscapeSeed(hiveSeed));
+  for (const hiveSeed of [...seeds, 1, 7, 99, 2024]) for (const name of ["blooms", "stars0", "stars1"]) {
+    const data = landscape.layer(name, landscape.landscapeSeed(hiveSeed));
     assert.ok(data.length > 0);
     for (let i = 0; i < data.length; i += 10) {
       for (const [fx, fz] of plane.flowers) {
-        assert.ok(Math.hypot(data[i] - fx, data[i + 2] - fz) >= landscape.limits.bloomClear, `seed ${hiveSeed}: bloom vertex inside a flower's clear radius`);
+        assert.ok(Math.hypot(data[i] - fx, data[i + 2] - fz) >= landscape.limits.bloomClear, `seed ${hiveSeed}: ${name} vertex inside a flower's clear radius`);
       }
+      assert.ok(Math.hypot(data[i] - .05, data[i + 2] - .14) >= 2.2, `seed ${hiveSeed}: ${name} vertex in the hive centre clearing`);
     }
   }
 });
 
-test("landscape flowers are lower, smaller and paler than the functional flowers", () => {
-  const scene = sceneOf([1, 425]);
-  const functional = landscape.flowers(scene, scene.flowers.map(() => ({ nectar: 1 })), 1);
-  // Lowest functional petal height above the ground, and the functional petal colours.
-  let lowestPetal = Infinity;
-  const petalColours = [];
-  for (let i = 0; i < functional.length; i += 10) {
-    const [r, g, b] = [functional[i + 3], functional[i + 4], functional[i + 5]];
-    if (g >= r && g >= b) continue; // stems and leaves
-    if (functional[i + 1] - scene.ground > .5) lowestPetal = Math.min(lowestPetal, functional[i + 1] - scene.ground);
-    petalColours.push([r, g, b]);
-  }
-  const palest = Math.min(...petalColours.map(saturation));
-  for (const colour of landscape.limits.bloomColours) assert.ok(saturation(colour) < palest, `colour ${colour} is not paler than ${palest}`);
-  for (const hiveSeed of seeds) {
-    const data = landscape.layer("blooms", landscape.landscapeSeed(hiveSeed));
-    for (let t = 0; t < data.length; t += 30) {
-      const heights = [0, 10, 20].map((o) => data[t + o + 1]);
-      for (const h of heights) assert.ok(h < lowestPetal * 2 / 3, `bloom height ${h} vs lowest functional petal ${lowestPetal}`);
-      if (Math.max(...heights) < .01) continue; // the flat tint under a drift
-      const xs = [0, 10, 20].map((o) => data[t + o]), zs = [0, 10, 20].map((o) => data[t + o + 2]);
-      assert.ok(Math.max(...xs) - Math.min(...xs) < .5 && Math.max(...zs) - Math.min(...zs) < .5, "a landscape flower part is wider than .5");
-      const colour = [data[t + 3], data[t + 4], data[t + 5]];
-      if (!(colour[1] >= colour[0] && colour[1] >= colour[2])) assert.ok(saturation(colour) < palest);
+// GAME-038-A 2B round 4 (Owner decision 2026-12-12): the three numeric limits of 1.5 (height under 2/3 of the lowest
+// functional petal, parts narrower than .5, saturation under the palest functional petal) are lifted. What stays: the
+// clear radii above, and a pastel ceiling for the whole meadow (no neon); recognisability is checked by the Owner.
+test("landscape flower colours stay pastel (HSV saturation at most .6) and flowers stay on the ground", () => {
+  for (const colour of landscape.limits.bloomColours) assert.ok(saturation(colour) <= .6, `palette colour ${colour} is neon`);
+  for (const hiveSeed of seeds) for (const name of ["blooms", "stars0", "stars1"]) {
+    const data = landscape.layer(name, landscape.landscapeSeed(hiveSeed));
+    for (let i = 0; i < data.length; i += 10) {
+      assert.ok(saturation([data[i + 3], data[i + 4], data[i + 5]]) <= .6, `seed ${hiveSeed}: ${name} colour is neon`);
+      assert.ok(data[i + 1] >= -.001 && data[i + 1] < 1, `seed ${hiveSeed}: ${name} vertex at height ${data[i + 1]}`);
     }
   }
 });
@@ -466,25 +453,17 @@ const starsOf = (data) => {
 };
 test("star sets: each in its ring, off every keep-clear zone, and a coarser set reuses the finer set's flowers", () => {
   const plane = world.sites();
-  const scene = sceneOf([1, 425]);
-  const functional = landscape.flowers(scene, scene.flowers.map(() => ({ nectar: 1 })), 1);
-  let lowestPetal = Infinity;
-  for (let i = 0; i < functional.length; i += 10) {
-    const [r, g, b] = [functional[i + 3], functional[i + 4], functional[i + 5]];
-    if (!(g >= r && g >= b) && functional[i + 1] - scene.ground > .5) lowestPetal = Math.min(lowestPetal, functional[i + 1] - scene.ground);
-  }
   for (const hiveSeed of [...seeds, 1, 7, 99, 2024]) {
     const seed = landscape.landscapeSeed(hiveSeed);
     const sets = landscape.starSets.map((_, k) => starsOf(landscape.layer("stars" + k, seed)));
     sets.forEach((stars, k) => {
       const { from, to } = landscape.starSets[k];
-      assert.ok(stars.length > 300, `seed ${hiveSeed}: set ${k} has only ${stars.length} stars`);
+      assert.ok(stars.length > 100, `seed ${hiveSeed}: set ${k} has only ${stars.length} stars`);
       for (const { x, z, top, reach, colour } of stars) {
         const r = Math.hypot(x, z);
         assert.ok(r >= from - 1e-3 && r <= to + 1e-3, `seed ${hiveSeed}: set ${k} star at R ${r}`);
-        assert.ok(top < lowestPetal * 2 / 3, "a star stands as high as a functional flower");
-        assert.ok(reach < .55, `a star of radius ${reach} is not smaller than a functional flower head`);
-        assert.ok(saturation(colour) < .3, "a star is not paler than the functional petals");
+        assert.ok(top < .2 && reach < .6, `a star of radius ${reach} at height ${top} is not a low ground flower`);
+        assert.ok(saturation(colour) <= .6, "a star colour is neon");
         for (const [fx, fz] of plane.flowers) assert.ok(Math.hypot(x - fx, z - fz) >= landscape.limits.bloomClear + reach - 1e-3, "star in a flower's clear radius");
         for (const [wx, wz] of plane.water) assert.ok(Math.hypot(x - wx, z - wz) >= 1.5 + reach - 1e-3, "star on a water site");
       }

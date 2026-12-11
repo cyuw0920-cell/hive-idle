@@ -2,9 +2,9 @@
  "base": {
   "425": {
    "meadow": {
-    "version": 3,
+    "version": 4,
     "vertices": 2904,
-    "hash": "4a3eea87"
+    "hash": "c95023bb"
    },
    "rim": {
     "version": 2,
@@ -22,19 +22,19 @@
     "hash": "c3f2277d"
    },
    "blooms": {
-    "version": 4,
-    "vertices": 13020,
-    "hash": "7751897b"
+    "version": 5,
+    "vertices": 16332,
+    "hash": "68668de8"
    },
    "stars0": {
-    "version": 1,
-    "vertices": 5976,
-    "hash": "e251ad8e"
+    "version": 2,
+    "vertices": 1974,
+    "hash": "362fa1c1"
    },
    "stars1": {
-    "version": 1,
-    "vertices": 5148,
-    "hash": "d36af4e4"
+    "version": 2,
+    "vertices": 1734,
+    "hash": "b13f9763"
    },
    "riverbank": {
     "version": 1,
@@ -64,9 +64,9 @@
   },
   "424242": {
    "meadow": {
-    "version": 3,
+    "version": 4,
     "vertices": 2904,
-    "hash": "129ef58c"
+    "hash": "c240743b"
    },
    "rim": {
     "version": 2,
@@ -84,19 +84,19 @@
     "hash": "c3f2277d"
    },
    "blooms": {
-    "version": 4,
-    "vertices": 14898,
-    "hash": "d6a4dab8"
+    "version": 5,
+    "vertices": 19911,
+    "hash": "7cf483ff"
    },
    "stars0": {
-    "version": 1,
-    "vertices": 5640,
-    "hash": "67f43810"
+    "version": 2,
+    "vertices": 1980,
+    "hash": "22c7fb87"
    },
    "stars1": {
-    "version": 1,
-    "vertices": 5094,
-    "hash": "704a963e"
+    "version": 2,
+    "vertices": 1860,
+    "hash": "49ae5eea"
    },
    "riverbank": {
     "version": 1,
@@ -126,9 +126,9 @@
   },
   "644649": {
    "meadow": {
-    "version": 3,
+    "version": 4,
     "vertices": 2904,
-    "hash": "2d5535b5"
+    "hash": "a8c83992"
    },
    "rim": {
     "version": 2,
@@ -146,19 +146,19 @@
     "hash": "c3f2277d"
    },
    "blooms": {
-    "version": 4,
-    "vertices": 13551,
-    "hash": "9be566d0"
+    "version": 5,
+    "vertices": 19602,
+    "hash": "2dc84faf"
    },
    "stars0": {
-    "version": 1,
-    "vertices": 5304,
-    "hash": "a747ed27"
+    "version": 2,
+    "vertices": 1662,
+    "hash": "d4108c0a"
    },
    "stars1": {
-    "version": 1,
-    "vertices": 5016,
-    "hash": "b6cbe531"
+    "version": 2,
+    "vertices": 1644,
+    "hash": "1434ccf3"
    },
    "riverbank": {
     "version": 1,

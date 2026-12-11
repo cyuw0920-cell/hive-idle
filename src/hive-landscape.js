@@ -45,7 +45,7 @@
   // rebuilds them. The near layer (support tree, trunk patch, grass, side trees, patches, reeds, stones) depends on the
   // hive and is rebuilt on every expansion. Bump a layer's version whenever its output changes on purpose, and refresh
   // its golden snapshot in tests/fixtures/landscape-golden.json; a new layer must leave every other snapshot untouched.
-  const layerVersions = Object.freeze({ meadow: 3, rim: 2, mountains: 1, river: 1, clearings: 1, blooms: 4, stars0: 1, stars1: 1, riverbank: 1, stones: 1, logs: 1, groves: 1, near: 2 });
+  const layerVersions = Object.freeze({ meadow: 4, rim: 2, mountains: 1, river: 1, clearings: 1, blooms: 5, stars0: 2, stars1: 2, riverbank: 1, stones: 1, logs: 1, groves: 1, near: 2 });
   // Closed solids (landscape trees, far mountains) come last: the renderer draws them with back-face culling, so their
   // hidden back halves are not rasterized, and a camera that drifts into a trunk or crown sees through it instead of a
   // wall. Moving them after the flat layers changes no pixel (nothing is coplanar). Every face must be wound outward.
@@ -60,6 +60,10 @@
   // HSV saturation of every landscape flower colour stays below the palest functional petal (lilac, 0.30).
   const bloomPalette = [[.95, .94, .89], [.96, .91, .71], [.94, .75, .80], [.81, .73, .90], [.70, .74, .93], [.96, .83, .71]];
   const bloomCentre = [.94, .88, .69];
+  // GAME-038-A 2B round 4 (Owner decision 2026-12-12): the landscape flowers no longer have to be paler than the
+  // functional flowers. The meadow uses this stronger pastel palette (low-poly pastel, never neon: HSV saturation at most
+  // .6); the functional flowers stay recognisable by their clear discs, checked by the Owner on screenshots.
+  const meadowPalette = [[.78, .66, .95], [.97, .66, .80], [.98, .89, .55], [.62, .73, .97], [.98, .96, .86], [.98, .77, .62], [.70, .58, .92]];
   const trunkZone = { x0: -11, x1: -2.5, z0: -5.2, z1: -.4 };
 
   // split: ovals (closed, wound outward) go to a second segment after everything else, drawn with back-face culling.
@@ -319,7 +323,7 @@
     return (node(gx, gz) * (1 - u) + node(gx + 1, gz) * u) * (1 - v) + (node(gx, gz + 1) * (1 - u) + node(gx + 1, gz + 1) * u) * v;
   };
   const patchHues = (seed) => {
-    const order = bloomPalette.map((_, k) => k).sort((a, b) => draw(seed, "patchHues", a, 0) - draw(seed, "patchHues", b, 0));
+    const order = meadowPalette.map((_, k) => k).sort((a, b) => draw(seed, "patchHues", a, 0) - draw(seed, "patchHues", b, 0));
     return order.slice(0, 3);
   };
   // The flower claim on a ground point: { hue (bloomPalette index), amount (0 = plain grass), bed (0..1: how deep inside
@@ -340,13 +344,15 @@
     const radius = (.6 + .16 * draw(seed, "patch", cell, 2)) * patchCell;
     const q = best / radius + .5 * (valueNoise(seed, "patchEdge", 7, x, z) - .5);
     let hue = near[0].hue;
-    let bed = smooth(clamp01((1 - q) / .3)) * clamp01((other - best) / 6), amount = fieldStrength * clamp01((r - 10) / 22) * bed;
+    // Near the hive the patches only tint the grass (the real flowers carry the colour there); full strength from R 62.
+    let bed = smooth(clamp01((1 - q) / .25)) * clamp01((other - best) / 4);
+    let amount = fieldStrength * clamp01((r - 10) / 14) * (.55 + .45 * clamp01((r - 32) / 30)) * bed;
     for (const { cx, cz, size, stretch, turn, colours } of drifts) {
       const dx = x - cx, dz = z - cz;
       if (Math.abs(dx) > size * 1.7 || Math.abs(dz) > size * 1.7) continue;
       const k = Math.hypot((dx * Math.cos(turn) + dz * Math.sin(turn)) / size, (dz * Math.cos(turn) - dx * Math.sin(turn)) / (size * stretch));
       const own = k < 1.4 ? .3 * (1 - k / 1.4) : 0;
-      if (own > amount) { amount = own; bed = own / .3; hue = bloomPalette.indexOf(colours[0]); }
+      if (own > amount) { amount = own; bed = own / .3; hue = meadowPalette.indexOf(colours[0]); }
     }
     let keep = 1;
     for (const [fx, fz] of sites.flowers) keep *= clamp01((Math.hypot(x - fx, z - fz) - bloomClear) / 1.5);
@@ -354,8 +360,16 @@
     return { hue, amount: amount * keep, bed: bed * keep };
   }
   // The flower colour of a claimed point: its one hue, lighter or darker with a small noise.
-  const claimTint = (seed, hue, x, z) => shade(bloomPalette[hue], .86 + .2 * valueNoise(seed, "patchLight", 6, x, z));
-  const fieldStrength = .9;
+  // The fog washes far colours toward the sky: far patches are drawn a little more saturated to make up for it.
+  // Never past HSV saturation .58 (pastel, not neon).
+  const saturate = (colour, amount) => {
+    const l = (colour[0] + colour[1] + colour[2]) / 3, out = colour.map((c) => Math.min(1, Math.max(0, l + (c - l) * (1 + amount))));
+    const top = Math.max(...out), sat = top ? (top - Math.min(...out)) / top : 0;
+    return sat > .58 ? out.map((c) => top - (top - c) * .58 / sat) : out;
+  };
+  const claimTint = (seed, hue, x, z) => shade(saturate(meadowPalette[hue], .3 * clamp01((Math.hypot(x, z) - 25) / 60)),
+    .8 + .26 * valueNoise(seed, "patchLight", 6, x, z));
+  const fieldStrength = .95;
   // The ground grid's claims, with every clash resolved: a vertex next to (8 neighbours, which covers both diagonals)
   // a stronger vertex of another hue falls back to grass.
   const fieldCache = new Map();
@@ -445,22 +459,16 @@
       const cx = Math.cos(angle) * radius, cz = Math.sin(angle) * radius;
       const far = Math.min(1, Math.max(0, (radius - 18) / 24));
       const size = (1.4 + 2.0 * pick(d, 2)) * (1 + .5 * far), stretch = .55 + .4 * pick(d, 3), turn = pick(d, 4) * tau;
-      const colours = [0, 1, 2].map((k) => bloomPalette[Math.floor(pick(d, 5 + k) * bloomPalette.length)]);
+      const colours = [0, 1, 2].map((k) => meadowPalette[Math.floor(pick(d, 5 + k) * meadowPalette.length)]);
       drifts.push(Object.freeze({ d, cx, cz, far, size, stretch, turn, colours }));
     }
     if (driftCache.size > 2) driftCache.clear();
     driftCache.set(seed, drifts);
     return drifts;
   }
-  const headCap = 4400;
-  function blooms(y, { triangle }, seed) {
+  function blooms(y, { triangle, faded }, seed) {
     const pick = (item, purpose) => draw(seed, "blooms", item, purpose);
     const stem = [.40, .58, .33];
-    // Near heads per drift; a seed whose near drifts would carry more than headCap heads in all thins every drift by the
-    // same factor (about one seed in ten), which keeps the stored vertices inside the GAME-038-A budget on every seed.
-    const planned = (size, stretch, cx, cz) => Math.hypot(cx, cz) > 18 ? 0 : Math.round(Math.PI * size * size * stretch * 18);
-    const plannedTotal = driftsOf(seed).reduce((total, { size, stretch, cx, cz }) => total + planned(size, stretch, cx, cz), 0);
-    const thin = Math.min(1, headCap / plannedTotal);
     for (const { d, cx, cz, far, size, stretch, turn, colours } of driftsOf(seed)) {
       const bloomFree = bloomArea(cx, cz, size * 1.3 + .4);
       const local = (u, v) => [cx + u * Math.cos(turn) - v * Math.sin(turn), cz + u * Math.sin(turn) + v * Math.cos(turn)];
@@ -470,7 +478,7 @@
       // Flower heads, for drifts in the near field only (centre within R 18). The middle distance is carried by the star
       // sets (see stars), the far field by the ground colour.
       const area = Math.PI * size * size * stretch;
-      const heads = Math.round(planned(size, stretch, cx, cz) * thin);
+      const heads = Math.hypot(cx, cz) > 18 ? 0 : Math.round(area * 18);
       for (let h = 0; h < heads; h++) {
         const item = d * 8192 + h, lobe = lobes[Math.floor(pick(item, 40) * 3)];
         const a = pick(item, 41) * tau, t = pick(item, 42) ** .75 * lobe[2];
@@ -478,20 +486,33 @@
         const r = (.07 + .05 * pick(item, 43)) * (1 + .9 * far);
         if (!bloomFree(x, z, r)) continue;
         const roll = pick(item, 44);
-        const colour = roll < .5 ? colours[0] : roll < .75 ? colours[1] : roll < .9 ? colours[2] : bloomPalette[0];
-        const spin = pick(item, 45) * tau, lift = y + .03 + .11 * pick(item, 46) * (1 - far), tilt = (pick(item, 47) - .5) * .5 * r;
+        const colour = roll < .5 ? colours[0] : roll < .75 ? colours[1] : roll < .9 ? colours[2] : meadowPalette[4];
+        const spin = pick(item, 45) * tau, lift = y + .04 + .2 * pick(item, 46) * (1 - far), tilt = (pick(item, 47) - .5) * .5 * r;
         const corner = (k) => [x + Math.cos(spin + k * tau / 3) * r, lift + (k === 0 ? tilt : -tilt * .5), z + Math.sin(spin + k * tau / 3) * r];
         const look = shade(colour, .93 + .12 * pick(item, 48));
         triangle(corner(0), corner(1), corner(2), look);
       }
       if (far > .4) continue;
+      // GAME-038-A 2B round 4 (trial): flower spikes, one tall thin triangle each, green at the foot and coloured at the
+      // tip (per-vertex colour), for height and density near the hive at 3 vertices a flower.
+      const spikes = Math.hypot(cx, cz) > 18 ? 0 : Math.round(area * spikeDensity);
+      for (let k = 0; k < spikes; k++) {
+        const item = d * 8192 + 4096 + k, lobe = lobes[Math.floor(pick(item, 60) * 3)];
+        const a = pick(item, 61) * tau, t = pick(item, 62) ** .7 * lobe[2];
+        const [x, z] = local(lobe[0] + Math.cos(a) * size * t, lobe[1] + Math.sin(a) * size * stretch * t);
+        const w = .035 + .025 * pick(item, 63), h = .35 + .4 * pick(item, 64);
+        if (!bloomFree(x, z, w + .06)) continue;
+        const colour = shade(saturate(colours[pick(item, 65) < .6 ? 0 : 1], .15), .9 + .15 * pick(item, 66));
+        const turn = pick(item, 67) * Math.PI, dx = Math.cos(turn) * w, dz = Math.sin(turn) * w, lean = (pick(item, 68) - .5) * .12;
+        faded([[x - dx, y, z - dz], [x + dx, y, z + dz], [x + lean, y + h, z + lean * .5]], [0, 0, 0], [stem, shade(stem, 1.05), colour]);
+      }
       // Full flowers, spikes and grass standing out of the heads.
       const plants = Math.round(area * .8 * (1 - far));
       for (let p = 0; p < plants; p++) {
         const item = d * 8192 + 6144 + p, lobe = lobes[Math.floor(pick(item, 19) * 3)];
         const a = pick(item, 20) * tau, t = pick(item, 21) ** .7 * lobe[2];
         const [x, z] = local(lobe[0] + Math.cos(a) * size * .9 * t, lobe[1] + Math.sin(a) * size * stretch * .9 * t);
-        const kind = pick(item, 22), tall = .2 + .16 * pick(item, 23), head = .1 + .05 * pick(item, 24);
+        const kind = pick(item, 22), tall = .28 + .24 * pick(item, 23), head = .11 + .06 * pick(item, 24);
         // Reach: petal tips (1.1 head) plus the stem's lean (grass blades lean twice as far).
         if (!bloomFree(x, z, head * 1.15 + .13)) continue;
         const colour = shade(colours[pick(item, 25) < .6 ? 0 : pick(item, 26) < .6 ? 1 : 2], .92 + .14 * pick(item, 27));
@@ -525,7 +546,7 @@
   // same in every set. A coarser set takes one fine cell out of each group of fine cells (a subset of the finer set
   // where both reach) and draws it larger, further out. Each set overlaps the near drifts and the next set. Stars
   // grow only inside flower patches and drifts, never inside a keep-clear zone or the river.
-  const starCell = 1.3, starBed = .6, starKeep = .62;
+  const starCell = 1.3, starBed = .78, starKeep = .2;
   const starSets = Object.freeze([
     Object.freeze({ group: 1, from: 14, to: 40, size: 1 }),
     Object.freeze({ group: 2, from: 18, to: 72, size: 1.5 }),
@@ -533,6 +554,7 @@
   // Camera distances where the renderer moves to the next set; it moves back only below switchAt * hold (hysteresis).
   const starSwitch = Object.freeze({ at: Object.freeze([42]), hold: .92 });
   const starFree = bloomArea(0, 0, 200);
+  const spikeDensity = 4.5;
   function stars(set) {
     return (y, { triangle }, seed) => {
       const { group, from, to, size } = starSets[set], drifts = driftsOf(seed), cell = starCell * group;
@@ -544,11 +566,12 @@
         const reach = Math.hypot(x, z);
         if (reach < from || reach > to) continue;
         const { hue, bed } = groundClaim(seed, drifts, x, z);
-        if (draw(seed, "stars", id, 2) >= starKeep * smooth(clamp01((bed - starBed) / .3))) continue;
+        if (draw(seed, "stars", id, 2) >= starKeep * smooth(clamp01((bed - starBed) / .2))) continue;
         const r = (.16 + .08 * draw(seed, "stars", id, 3)) * (1 + .4 * clamp01((reach - 14) / 30)) * size;
         if (!starFree(x, z, r)) continue;
         const roll = draw(seed, "stars", id, 4);
-        const colour = roll < .82 ? claimTint(seed, hue, x, z).map((c) => c + (1 - c) * .3) : bloomPalette[0];
+        // The patch's own hue, half a shade deeper and half lighter: texture on the patch, not white dots.
+        const base = claimTint(seed, hue, x, z), colour = roll < .5 ? shade(saturate(base, .25), .84) : base.map((c) => c + (1 - c) * .35);
         const spin = draw(seed, "stars", id, 5) * tau, lift = y + .04 + .05 * draw(seed, "stars", id, 6);
         const look = shade(colour, .95 + .08 * draw(seed, "stars", id, 7));
         const point = (k, turn, rise) => [x + Math.cos(spin + turn + k * tau / 3) * r, lift + rise, z + Math.sin(spin + turn + k * tau / 3) * r];
@@ -872,7 +895,7 @@
 
   const landscape = Object.freeze({ terrain, groundField, starSets, starSwitch, starCell, base, baseParts, shapes, groveTrees, groveRange, bankRange, logSpots, near, nearParts, layer, layerVersions, baseOrder, closedSolids, flowers, clouds, rain, landscapeSeed, draw,
     limits: Object.freeze({ plateInner, rimStart, plateRadius, mountainReach, mountainSink, bloomClear,
-      bloomColours: Object.freeze([...bloomPalette, bloomCentre]) }) });
+      bloomColours: Object.freeze([...bloomPalette, ...meadowPalette, bloomCentre]) }) });
   if (typeof module === "object") module.exports = landscape;
   else globalThis.HiveLandscape = landscape;
 })();
