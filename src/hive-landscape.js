@@ -16,6 +16,25 @@
   const unit = (point) => point.map((v) => v / length(point));
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
+  // GAME-038-A: stateless draws. Every landscape property is hash(landscape seed, layer, item, purpose), never a shared
+  // sequence, so removing one item cannot move or recolour another. Same mixer as Colony's lifeDraw.
+  const layerSalt = (name) => [...name].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193), 0x811c9dc5) >>> 0;
+  function draw(seed, layer, item, purpose) {
+    let value = (seed ^ layerSalt(layer) ^ Math.imul(item + 1, 0x9e3779b9) ^ Math.imul(purpose + 1, 0x85ebca6b)) >>> 0;
+    value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
+    value = Math.imul(value ^ (value >>> 15), 0x846ca68b);
+    return ((value ^ (value >>> 16)) >>> 0) / 0x100000000;
+  }
+  // The landscape seed comes from the saved hive seed plus a fixed salt: no new save field.
+  const landscapeSeed = (hiveSeed) => draw(hiveSeed >>> 0, "landscape", 0, 0) * 0x100000000 >>> 0;
+
+  // Ground disc: the meadow tiles end at ±90 and a ring reaches R 130. From R 112 outwards the ground fades into the fog
+  // colour (vertex "fade" read by the shader), so no clear-colour edge can show at any zoom or pitch.
+  const plateInner = 90, rimStart = 112, plateRadius = 130;
+  // Far mountains: every vertex stays within R 112 (inside the far plane at any camera), bases sink below the ground.
+  const mountainReach = 112, mountainSink = 3;
+  const mountainTints = [[.63, .69, .76], [.69, .71, .81], [.60, .71, .67], [.74, .71, .80], [.66, .74, .72]];
+
   function shapes() {
     const data = [];
     function triangle(a, b, c, tint, water = 0) {
@@ -63,7 +82,11 @@
       const point = (i) => [x + rx * Math.cos(i / sides * tau), y, z + rz * Math.sin(i / sides * tau)];
       for (let i = 0; i < sides; i++) triangle([x, y, z], point(i), point(i + 1), tint);
     }
-    return { triangle, quad, tube, oval, disk, finish: () => new Float32Array(data) };
+    // Per-vertex fog fade (0 = normal, 1 = fog colour); only the terrain draw reads it.
+    function faded(points, fades, tints) {
+      points.forEach((point, i) => data.push(...point, ...tints[i], 0, 0, fades[i], 0));
+    }
+    return { triangle, quad, tube, oval, disk, faded, finish: () => new Float32Array(data) };
   }
 
   function river(world, { quad, disk, oval }) {
@@ -99,7 +122,75 @@
     }
   }
 
-  function terrain(world) {
+  // Ring from the square meadow (±90) to the disc edge. Inner vertices are exactly the band corners on the square, so
+  // the ring shares edges with the tiles (no T-junction cracks).
+  function groundRing(y, { faded }, bands) {
+    const grass = [.61, .74, .43], far = [.79, .86, .64];
+    const tint = grass.map((value, i) => value + (far[i] - value) * .63);
+    const edge = [];
+    for (const t of bands.slice(0, -1)) edge.push([t, -plateInner]);
+    for (const t of bands.slice(0, -1)) edge.push([plateInner, t]);
+    for (const t of bands.slice(0, -1)) edge.push([-t, plateInner]);
+    for (const t of bands.slice(0, -1)) edge.push([-plateInner, -t]);
+    const rings = [[rimStart, 0], [121, .62], [plateRadius, 1]];
+    const at = ([x, z], radius) => { const r = Math.hypot(x, z); return [x / r * radius, y, z / r * radius]; };
+    edge.forEach((a, i) => {
+      const b = edge[(i + 1) % edge.length];
+      const look = (k) => shade(tint, .97 + draw(0, "groundRing", i, k) * .06);
+      faded([[a[0], y, a[1]], [b[0], y, b[1]], at(b, rimStart)], [0, 0, 0], [look(0), look(0), look(0)]);
+      faded([[a[0], y, a[1]], at(b, rimStart), at(a, rimStart)], [0, 0, 0], [look(0), look(0), look(0)]);
+      for (let k = 1; k < rings.length; k++) {
+        const [r0, f0] = rings[k - 1], [r1, f1] = rings[k];
+        faded([at(a, r0), at(b, r0), at(b, r1)], [f0, f0, f1], [tint, tint, tint]);
+        faded([at(a, r0), at(b, r1), at(a, r1)], [f0, f1, f1], [tint, tint, tint]);
+      }
+    });
+  }
+
+  // Low-poly peaks in a ring. Two peaks sit where the river meets the ring so the water runs out under a mountain foot.
+  function mountains(y, { faded }, seed) {
+    const sun = unit([-.45, .78, .42]);
+    const river = [Math.atan2(-11.8, 103), Math.atan2(-11.8, -103)];
+    const count = 34;
+    const peaks = [];
+    for (let k = 0; k < count; k++) {
+      const angle = (k + .45 * draw(seed, "mountains", k, 0)) / count * tau;
+      peaks.push({ angle, reach: .55 + .45 * draw(seed, "mountains", k, 1) });
+    }
+    river.forEach((angle) => peaks.push({ angle, reach: .75 }));
+    peaks.forEach(({ angle, reach }, k) => {
+      const centre = 96 + 4 * draw(seed, "mountains", k, 2);
+      const base = 9 + 6 * reach;
+      const height = 8 + 15 * reach * (.7 + .3 * draw(seed, "mountains", k, 3));
+      const cx = Math.cos(angle) * centre, cz = Math.sin(angle) * centre;
+      const sides = 7, turn = draw(seed, "mountains", k, 4) * tau;
+      const tint = mountainTints[Math.floor(draw(seed, "mountains", k, 5) * mountainTints.length)];
+      const clampReach = (x, z) => { const r = Math.hypot(x, z); return r > mountainReach ? [x / r * mountainReach, z / r * mountainReach] : [x, z]; };
+      const ring = (radius, h, wobble) => Array.from({ length: sides }, (_, i) => {
+        const a = turn + i / sides * tau;
+        const r = radius * (1 - wobble + 2 * wobble * draw(seed, "mountains", k * 16 + i, 6 + h));
+        const [x, z] = clampReach(cx + Math.cos(a) * r, cz + Math.sin(a) * r);
+        return [x, y + (h === 0 ? -mountainSink : height * (.42 + .12 * draw(seed, "mountains", k * 16 + i, 9))), z];
+      });
+      const foot = ring(base, 0, .18), waist = ring(base * .55, 1, .2);
+      const top = [...clampReach(cx + (draw(seed, "mountains", k, 7) - .5) * base * .3, cz + (draw(seed, "mountains", k, 8) - .5) * base * .3)];
+      const apex = [top[0], y + height, top[1]];
+      const face = (a, b, c) => {
+        const normal = unit(cross(b.map((v, i) => v - a[i]), c.map((v, i) => v - a[i])));
+        const lightness = .80 + .26 * Math.max(0, Math.abs(normal[0] * sun[0] + normal[1] * sun[1] + normal[2] * sun[2]));
+        const t = shade(tint, lightness);
+        faded([a, b, c], [0, 0, 0], [t, t, t]);
+      };
+      for (let i = 0; i < sides; i++) {
+        const j = (i + 1) % sides;
+        face(foot[i], foot[j], waist[j]);
+        face(foot[i], waist[j], waist[i]);
+        face(waist[i], waist[j], apex);
+      }
+    });
+  }
+
+  function terrain(world, worldSeed = landscapeSeed(0)) {
     const { ground: y, trunk: [tx, tz], tree, flowers } = world;
     const terrainMesh = shapes();
     const { triangle, tube, oval, disk, finish } = terrainMesh;
@@ -107,7 +198,7 @@
     const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     const grass = [.61, .74, .43];
     // Continue the meadow far beyond the playing clearing. There is no visible raised island edge.
-    const bands = [-110, -54, -30, -20, -12, -7, 0, 7, 12, 20, 30, 54, 110];
+    const bands = [-plateInner, -54, -30, -20, -12, -7, 0, 7, 12, 20, 30, 54, plateInner];
     for (let zi = 1; zi < bands.length; zi++) {
       for (let xi = 1; xi < bands.length; xi++) {
         const x0 = bands[xi - 1], x1 = bands[xi], z0 = bands[zi - 1], z1 = bands[zi];
@@ -118,6 +209,8 @@
         corners.forEach((p, i) => triangle(middle, p, corners[(i + 1) % 4], shade(tint, .96 + random() * .08)));
       }
     }
+    groundRing(y, terrainMesh, bands);
+    mountains(y, terrainMesh, worldSeed);
     river(world, terrainMesh);
     disk(tx + .25, y + .007, tz + .32, 1.44, .92, [.47, .60, .33]);
     disk(.05, y + .011, .14, 1.44, 1.12, [.51, .65, .35]);
@@ -214,7 +307,8 @@
     return { data, ceiling: world.sky + 4.4 };
   }
 
-  const landscape = Object.freeze({ terrain, flowers, clouds, rain });
+  const landscape = Object.freeze({ terrain, flowers, clouds, rain, landscapeSeed, draw,
+    limits: Object.freeze({ plateInner, rimStart, plateRadius, mountainReach, mountainSink }) });
   if (typeof module === "object") module.exports = landscape;
   else globalThis.HiveLandscape = landscape;
 })();

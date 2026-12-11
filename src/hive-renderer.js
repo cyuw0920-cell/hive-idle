@@ -1,7 +1,6 @@
 (() => {
   "use strict";
 
-  const fieldOfView = 43 * Math.PI / 180;
   const floatsPerVertex = 10;
 
   function create(canvas) {
@@ -17,16 +16,17 @@
     const vertexShader = compile(gl.VERTEX_SHADER, `
       attribute vec3 position;
       attribute vec3 color;
-      attribute float growing, dropTip, waterSurface;
+      attribute float growing, dropTip, waterSurface, fade;
       uniform vec3 center, right, up, towardEye;
       uniform vec4 projection;
-      uniform float distance, growth, pointSize, rainClock, rainCeiling, riverTime;
+      uniform float distance, growth, pointSize, rainClock, rainCeiling, riverTime, rimMode;
       uniform mediump float weatherMode;
       uniform vec3 cloudOffset;
       varying vec3 tint;
-      varying float eyeDepth;
+      varying float eyeDepth, rim;
       void main() {
         vec3 point = position;
+        rim = fade * rimMode;
         if (weatherMode > 1.5) {
           point.y += .85 + dropTip + fract(growing - rainClock) * (rainCeiling - position.y - .85);
         } else if (weatherMode > .5) {
@@ -45,8 +45,10 @@
     const fragmentShader = compile(gl.FRAGMENT_SHADER, `
       precision mediump float;
       varying vec3 tint;
-      varying float eyeDepth;
+      varying float eyeDepth, rim;
       uniform float beeMode, haze, cloudCover, opacity;
+      uniform vec3 fogColor, light;
+      uniform vec2 fogRange;
       uniform mediump float weatherMode;
       void main() {
         if (weatherMode > .5) {
@@ -55,9 +57,9 @@
           return;
         }
         if (beeMode < .5) {
-          vec3 mist = mix(vec3(.847, .910, .741), vec3(.59, .67, .70), cloudCover);
-          vec3 lit = tint * mix(vec3(1.), vec3(.70, .75, .85), cloudCover);
-          gl_FragColor = vec4(mix(lit, mist, haze * smoothstep(42., 87., eyeDepth)), 1.0);
+          // GAME-038-A: fog colour, fog range and light come from HiveEnvironment; the ground rim fades fully into it.
+          float fog = haze * max(smoothstep(fogRange.x, fogRange.y, eyeDepth), rim);
+          gl_FragColor = vec4(mix(tint * light, fogColor, fog), 1.0);
           return;
         }
         vec2 p = (gl_PointCoord - .5) * 2.0;
@@ -94,7 +96,7 @@
     gl.deleteShader(fragmentShader);
     gl.useProgram(program);
     const uniforms = Object.fromEntries(["center", "right", "up", "towardEye", "projection", "distance", "growth", "pointSize", "beeMode", "haze",
-      "weatherMode", "rainClock", "rainCeiling", "cloudOffset", "opacity", "cloudCover", "riverTime"]
+      "weatherMode", "rainClock", "rainCeiling", "cloudOffset", "opacity", "cloudCover", "riverTime", "rimMode", "fogColor", "fogRange", "light"]
       .map((name) => [name, gl.getUniformLocation(program, name)]));
     const buffer = gl.createBuffer();
     const beeBuffer = gl.createBuffer();
@@ -103,7 +105,7 @@
     const flowerBuffer = gl.createBuffer();
     const cloudBuffers = [gl.createBuffer(), gl.createBuffer()];
     const rainBuffer = gl.createBuffer();
-    const attributes = [["position", 3, 0], ["color", 3, 12], ["dropTip", 1, 24], ["waterSurface", 1, 28], ["growing", 1, 36]]
+    const attributes = [["position", 3, 0], ["color", 3, 12], ["dropTip", 1, 24], ["waterSurface", 1, 28], ["growing", 1, 36], ["fade", 1, 32]]
       .map(([name, size, offset]) => ({ location: gl.getAttribLocation(program, name), size, offset }));
     for (const { location } of attributes) gl.enableVertexAttribArray(location);
 
@@ -207,21 +209,22 @@
       }
       gl.viewport(0, 0, width, height);
       const aspect = width / height;
-      const halfAngle = fieldOfView / 2;
-      const narrowAngle = Math.min(halfAngle, Math.atan(Math.tan(halfAngle) * aspect));
       const framing = overview && worldBounds ? worldBounds : bounds;
-      const distance = framing.radius * Math.max(1.28, (overview ? 1.07 : 1.15) / Math.sin(narrowAngle) / zoom);
-      const near = worldBounds ? .07 : Math.max(.02, distance - framing.radius * 1.15);
-      const far = distance + (worldBounds ? 120 : framing.radius * 1.15);
-      // Allow an upward-looking view at the shell while keeping the camera above the meadow.
-      if (worldBounds) pitch = Math.max(pitch, Math.asin(Math.max(-1,
-        Math.min(1, (worldBounds.ground + .36 - framing.center[1]) / distance))));
+      // Allow an upward-looking view at the shell while keeping the camera above the meadow (HiveEnvironment).
+      const view = HiveEnvironment.projection(framing, { pitch, zoom }, aspect, { overview, world: Boolean(worldBounds) });
+      const { distance, near, far, halfAngle } = view;
+      pitch = view.pitch;
       const cover = weather?.cover ?? 0;
+      const env = HiveEnvironment.environment({ cover, distance });
+      gl.uniform3fv(uniforms.fogColor, env.fog);
+      gl.uniform2f(uniforms.fogRange, env.fogStart, env.fogEnd);
+      gl.uniform3fv(uniforms.light, env.light);
+      gl.uniform1f(uniforms.rimMode, 0);
       gl.uniform1f(uniforms.haze, worldBounds ? 1 : 0);
       gl.uniform1f(uniforms.cloudCover, cover);
       gl.uniform1f(uniforms.riverTime, ((weather?.motion ?? 0) * 2.2) % (2 * Math.PI));
       gl.uniform1f(uniforms.weatherMode, 0);
-      if (weather) gl.clearColor(.86 - cover * .31, .93 - cover * .30, .91 - cover * .22, 1);
+      if (weather) gl.clearColor(...env.clear, 1);
       const f = 1 / Math.tan(halfAngle);
       const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
       gl.uniform3fv(uniforms.center, framing.center);
@@ -236,7 +239,9 @@
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       if (terrainVertices) {
         bind(terrainBuffer);
+        gl.uniform1f(uniforms.rimMode, 1);
         gl.drawArrays(gl.TRIANGLES, 0, terrainVertices);
+        gl.uniform1f(uniforms.rimMode, 0);
       }
       if (flowerVertices) {
         bind(flowerBuffer);

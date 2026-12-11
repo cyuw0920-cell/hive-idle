@@ -50,7 +50,7 @@
         const animate = layout === state.hive3d && cells.length > shownCount;
         scene = HiveWorld.create(cells);
         renderer.setCells(cells, animate && duration ? shownCount : cells.length, scene.portal);
-        renderer.setTerrain(HiveLandscape.terrain(scene), scene.camera);
+        renderer.setTerrain(HiveLandscape.terrain(scene, HiveLandscape.landscapeSeed(state.hive3d.seed)), scene.camera);
         renderer.setAtmosphere([HiveLandscape.clouds(scene, false), HiveLandscape.clouds(scene, true)], HiveLandscape.rain(scene));
         nectarSignature = undefined;
         layout = state.hive3d;
