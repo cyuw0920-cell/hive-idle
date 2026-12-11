@@ -392,3 +392,28 @@ test("fallen logs and mushrooms appear by seed, off every target, route, river, 
   }
   assert.ok(withLogs >= 30, `only ${withLogs} of 40 seeds have a fallen log`);
 });
+
+// GAME-038-A 2B: the far flower fields are the ground's own vertex colour. Ground at a functional flower or a water
+// site stays plain grass; past R 40 a good share of the ground carries a flower colour, out to the mountains.
+test("ground flower fields: plain grass at functional flowers and water sites, coloured far out", () => {
+  const plane = world.sites();
+  const grassy = ([r, g, b]) => g > r && g > b && (g - Math.min(r, g, b)) / g > .25;
+  for (const hiveSeed of [...seeds, 1, 7, 99, 2024]) {
+    const data = landscape.layer("meadow", landscape.landscapeSeed(hiveSeed));
+    let close = 0, far = 0, coloured = 0, outer = 0;
+    for (let i = 0; i < data.length; i += 10) {
+      const x = data[i], z = data[i + 2], colour = [data[i + 3], data[i + 4], data[i + 5]];
+      if (plane.flowers.some(([fx, fz]) => Math.hypot(x - fx, z - fz) < landscape.limits.bloomClear) ||
+        plane.water.some(([wx, wz]) => Math.hypot(x - wx, z - wz) < 2)) {
+        close++;
+        assert.ok(grassy(colour), `seed ${hiveSeed}: flower colour on the ground at a functional flower or water site`);
+      }
+      const r = Math.hypot(x, z);
+      if (r > 40) { far++; if (!grassy(colour)) coloured++; }
+      if (r > 75 && !grassy(colour)) outer++;
+    }
+    assert.ok(close > 0, "the check reached ground near the sites");
+    assert.ok(coloured / far > .4, `seed ${hiveSeed}: only ${(coloured / far).toFixed(2)} of the far ground carries flowers`);
+    assert.ok(outer > 0, `seed ${hiveSeed}: no flower colour near the foot of the mountains`);
+  }
+});
