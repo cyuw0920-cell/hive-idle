@@ -45,7 +45,7 @@
   // rebuilds them. The near layer (support tree, trunk patch, grass, side trees, patches, reeds, stones) depends on the
   // hive and is rebuilt on every expansion. Bump a layer's version whenever its output changes on purpose, and refresh
   // its golden snapshot in tests/fixtures/landscape-golden.json; a new layer must leave every other snapshot untouched.
-  const layerVersions = Object.freeze({ meadow: 4, rim: 2, mountains: 1, river: 1, clearings: 1, blooms: 5, stars0: 2, stars1: 2, riverbank: 1, stones: 1, logs: 1, groves: 1, near: 2 });
+  const layerVersions = Object.freeze({ meadow: 5, rim: 2, mountains: 1, river: 1, clearings: 1, blooms: 6, stars0: 3, stars1: 3, riverbank: 1, stones: 1, logs: 1, groves: 1, near: 2 });
   // Closed solids (landscape trees, far mountains) come last: the renderer draws them with back-face culling, so their
   // hidden back halves are not rasterized, and a camera that drifts into a trunk or crown sees through it instead of a
   // wall. Moving them after the flat layers changes no pixel (nothing is coplanar). Every face must be wound outward.
@@ -163,8 +163,8 @@
       for (let i = 0; i < sides; i++) triangle([x, y, z], point(i), point(i + 1), tint);
     }
     // Per-vertex fog fade (0 = normal, 1 = fog colour); only the terrain draw reads it.
-    function faded(points, fades, tints) {
-      points.forEach((point, i) => vertex(point, tints[i], 0, 0, fades[i]));
+    function faded(points, fades, tints, marks) {
+      points.forEach((point, i) => vertex(point, tints[i], 0, marks ? marks[i] : 0, fades[i]));
     }
     // A mountain face: slot 6 carries the peak's direction, slot 8 the negated camera reach at which the renderer sinks it.
     function peak(points, tint, angle, reach) {
@@ -341,7 +341,7 @@
     }
     near.sort((a, b) => a.d - b.d);
     const { id: cell, d: best } = near[0], other = near.find((p) => p.hue !== near[0].hue)?.d ?? Infinity;
-    const radius = (.6 + .16 * draw(seed, "patch", cell, 2)) * patchCell;
+    const radius = (.46 + .14 * draw(seed, "patch", cell, 2)) * patchCell;
     const q = best / radius + .5 * (valueNoise(seed, "patchEdge", 7, x, z) - .5);
     let hue = near[0].hue;
     // Near the hive the patches only tint the grass (the real flowers carry the colour there); full strength from R 62.
@@ -367,9 +367,10 @@
     const top = Math.max(...out), sat = top ? (top - Math.min(...out)) / top : 0;
     return sat > .58 ? out.map((c) => top - (top - c) * .58 / sat) : out;
   };
-  const claimTint = (seed, hue, x, z) => shade(saturate(meadowPalette[hue], .3 * clamp01((Math.hypot(x, z) - 25) / 60)),
-    .8 + .26 * valueNoise(seed, "patchLight", 6, x, z));
-  const fieldStrength = .95;
+  // GAME-038-A 2B rescue: the ground patches are paler and smaller than the flowers' own colours (not an aurora); the
+  // real flowers near the hive and in the middle distance carry the strong colour.
+  const claimTint = (seed, hue, x, z) => shade(saturate(meadowPalette[hue], -.18), .84 + .2 * valueNoise(seed, "patchLight", 6, x, z));
+  const fieldStrength = .72;
   // The ground grid's claims, with every clash resolved: a vertex next to (8 neighbours, which covers both diagonals)
   // a stronger vertex of another hue falls back to grass.
   const fieldCache = new Map();
@@ -407,7 +408,10 @@
       return grass.map((c, k) => c + (tint[k] - c) * amount);
     }));
     const corner = (i, j) => [lines[i], y, lines[j]];
-    const tri = (a, b, c) => faded([corner(...a), corner(...b), corner(...c)], [0, 0, 0], [colours[a[1]][a[0]], colours[b[1]][b[0]], colours[c[1]][c[0]]]);
+    // Slot 7 = -1 on a vertex that carries a flower tint: a camera down at the grass turns the ground around itself back
+    // to grass (renderer), so a patch under a low camera is never a flat coloured floor.
+    const mark = (p) => claims[p[1]][p[0]].amount ? -1 : 0;
+    const tri = (a, b, c) => faded([corner(...a), corner(...b), corner(...c)], [0, 0, 0], [colours[a[1]][a[0]], colours[b[1]][b[0]], colours[c[1]][c[0]]], [mark(a), mark(b), mark(c)]);
     for (let j = 1; j < n; j++) {
       for (let i = 1; i < n; i++) {
         if ((i + j) % 2) { tri([i - 1, j - 1], [i, j - 1], [i, j]); tri([i - 1, j - 1], [i, j], [i - 1, j]); }
@@ -466,79 +470,69 @@
     driftCache.set(seed, drifts);
     return drifts;
   }
-  function blooms(y, { triangle, faded }, seed) {
-    const pick = (item, purpose) => draw(seed, "blooms", item, purpose);
-    const stem = [.40, .58, .33];
-    for (const { d, cx, cz, far, size, stretch, turn, colours } of driftsOf(seed)) {
-      const bloomFree = bloomArea(cx, cz, size * 1.3 + .4);
-      const local = (u, v) => [cx + u * Math.cos(turn) - v * Math.sin(turn), cz + u * Math.sin(turn) + v * Math.cos(turn)];
-      const lobes = [0, 1, 2].map((k) => k === 0 ? [0, 0, 1] :
-        [(pick(d, 10 + k) - .5) * size * 1.1, (pick(d, 13 + k) - .5) * size * stretch * 1.1, .55 + .3 * pick(d, 16 + k)]);
-      // (GAME-038-A 2B: the faint tint under the heads is the ground's own vertex colour, see groundClaim.)
-      // Flower heads, for drifts in the near field only (centre within R 18). The middle distance is carried by the star
-      // sets (see stars), the far field by the ground colour.
-      const area = Math.PI * size * size * stretch;
-      const heads = Math.hypot(cx, cz) > 18 ? 0 : Math.round(area * 18);
-      for (let h = 0; h < heads; h++) {
-        const item = d * 8192 + h, lobe = lobes[Math.floor(pick(item, 40) * 3)];
-        const a = pick(item, 41) * tau, t = pick(item, 42) ** .75 * lobe[2];
-        const [x, z] = local(lobe[0] + Math.cos(a) * size * t, lobe[1] + Math.sin(a) * size * stretch * t);
-        const r = (.07 + .05 * pick(item, 43)) * (1 + .9 * far);
-        if (!bloomFree(x, z, r)) continue;
-        const roll = pick(item, 44);
-        const colour = roll < .5 ? colours[0] : roll < .75 ? colours[1] : roll < .9 ? colours[2] : meadowPalette[4];
-        const spin = pick(item, 45) * tau, lift = y + .04 + .2 * pick(item, 46) * (1 - far), tilt = (pick(item, 47) - .5) * .5 * r;
-        const corner = (k) => [x + Math.cos(spin + k * tau / 3) * r, lift + (k === 0 ? tilt : -tilt * .5), z + Math.sin(spin + k * tau / 3) * r];
-        const look = shade(colour, .93 + .12 * pick(item, 48));
-        triangle(corner(0), corner(1), corner(2), look);
-      }
-      if (far > .4) continue;
-      // GAME-038-A 2B round 4 (trial): flower spikes, one tall thin triangle each, green at the foot and coloured at the
-      // tip (per-vertex colour), for height and density near the hive at 3 vertices a flower.
-      const spikes = Math.hypot(cx, cz) > 18 ? 0 : Math.round(area * spikeDensity);
-      for (let k = 0; k < spikes; k++) {
-        const item = d * 8192 + 4096 + k, lobe = lobes[Math.floor(pick(item, 60) * 3)];
-        const a = pick(item, 61) * tau, t = pick(item, 62) ** .7 * lobe[2];
-        const [x, z] = local(lobe[0] + Math.cos(a) * size * t, lobe[1] + Math.sin(a) * size * stretch * t);
-        const w = .035 + .025 * pick(item, 63), h = .35 + .4 * pick(item, 64);
-        if (!bloomFree(x, z, w + .06)) continue;
-        const colour = shade(saturate(colours[pick(item, 65) < .6 ? 0 : 1], .15), .9 + .15 * pick(item, 66));
-        const turn = pick(item, 67) * Math.PI, dx = Math.cos(turn) * w, dz = Math.sin(turn) * w, lean = (pick(item, 68) - .5) * .12;
-        faded([[x - dx, y, z - dz], [x + dx, y, z + dz], [x + lean, y + h, z + lean * .5]], [0, 0, 0], [stem, shade(stem, 1.05), colour]);
-      }
-      // Full flowers, spikes and grass standing out of the heads.
-      const plants = Math.round(area * .8 * (1 - far));
-      for (let p = 0; p < plants; p++) {
-        const item = d * 8192 + 6144 + p, lobe = lobes[Math.floor(pick(item, 19) * 3)];
-        const a = pick(item, 20) * tau, t = pick(item, 21) ** .7 * lobe[2];
-        const [x, z] = local(lobe[0] + Math.cos(a) * size * .9 * t, lobe[1] + Math.sin(a) * size * stretch * .9 * t);
-        const kind = pick(item, 22), tall = .28 + .24 * pick(item, 23), head = .11 + .06 * pick(item, 24);
-        // Reach: petal tips (1.1 head) plus the stem's lean (grass blades lean twice as far).
-        if (!bloomFree(x, z, head * 1.15 + .13)) continue;
-        const colour = shade(colours[pick(item, 25) < .6 ? 0 : pick(item, 26) < .6 ? 1 : 2], .92 + .14 * pick(item, 27));
-        const lean = (pick(item, 28) - .5) * .12, top = [x + lean, y + tall, z];
-        if (kind < .14) {
-          triangle([x - .04, y, z], [x + .04, y, z], [x + lean * 2, y + tall * 1.25, z + .03], shade(stem, 1.1));
-          continue;
-        }
-        triangle([x - .018, y, z], [x + .018, y, z], top, stem);
-        if (kind < .34) {
-          for (let k = 0; k < 3; k++) {
-            const cy = y + tall * (.62 + .2 * k), w = head * (.55 - .1 * k);
-            triangle([top[0] - w, cy, z], [top[0] + w, cy, z], [top[0], cy + w * 1.6, z], colour);
-          }
-          continue;
-        }
-        const spin = pick(item, 29) * tau;
-        for (let k = 0; k < 5; k++) {
-          const a0 = spin + k * tau / 5, dx = Math.cos(a0) * head, dz = Math.sin(a0) * head;
-          triangle(top, [top[0] + dx - dz * .45, top[1] + .02, top[2] + dz + dx * .45],
-            [top[0] + dx + dz * .45, top[1] + .02, top[2] + dz - dx * .45], colour);
-        }
-        triangle([top[0] - .03, top[1] + .012, top[2]], [top[0] + .03, top[1] + .012, top[2]], [top[0], top[1] + .014, top[2] + .035], bloomCentre);
-      }
+  // GAME-038-A 2B rescue: the near field (R 2.6-15) is carried by a few large, very low-poly flowers of one mother type,
+  // the Owner's pink reference: five broad petals, a centre, three stamens, a stem and two leaves; 16 triangles, 48
+  // vertices. They stand on a jittered grid, more of them where the ground clumps (noise) or a patch or drift lies.
+  // Variation is free (each flower has its own vertices): height, size, turn, head tilt and colour. The leaf count is
+  // fixed when the flower is built. The old rice-grain heads, spikes and small plants are gone.
+  const nearBloom = Object.freeze({ cell: 1.7, from: 2.6, to: 15 });
+  const leafBase = [.45, .63, .29], leafTip = [.66, .79, .40], stemGreen = [.42, .60, .32], stamenTip = [1, .88, .47];
+  // Slot 7 = -2: a landscape flower, which the renderer sinks under the meadow right next to a camera down at the grass.
+  const flowerMark = Object.freeze([-2, -2, -2]);
+  const lighten = (colour, amount) => colour.map((c) => c + (1 - c) * amount);
+  // A frame on the tilted head: point(radius, angle, rise) around top, rise along the head's normal.
+  function headFrame(top, tiltX, tiltZ) {
+    const n = unit([tiltX, 1, tiltZ]), u = unit(cross(n, [0, 0, 1])), v = cross(u, n);
+    return (radius, angle, rise) => top.map((t, i) => t + (u[i] * Math.cos(angle) + v[i] * Math.sin(angle)) * radius + n[i] * rise);
+  }
+  function bigFlower(faded, y, x, z, { height, petal, leaf, spin, leanX, leanZ, tiltX, tiltZ, colour, leafTurn }) {
+    const top = [x + leanX, y + height, z + leanZ], at = headFrame(top, tiltX, tiltZ), none = [0, 0, 0];
+    const deep = shade(colour, .84), tip = lighten(colour, .16);
+    // Stem: two thin crossed triangles, so it never vanishes edge-on.
+    for (let k = 0; k < 2; k++) {
+      const a = spin + k * Math.PI / 2, w = .045 * petal / .32, dx = Math.cos(a) * w, dz = Math.sin(a) * w;
+      faded([[x - dx, y, z - dz], [x + dx, y, z + dz], at(0, 0, -.02)], none, [shade(stemGreen, .9), stemGreen, shade(stemGreen, 1.08)], flowerMark);
+    }
+    // Two broad leaves low on the stem, lying out over the grass.
+    for (let k = 0; k < 2; k++) {
+      const a = spin + leafTurn + k * (Math.PI + .5), h = y + .12 * height, w = .2 * leaf;
+      const px = -Math.sin(a) * w, pz = Math.cos(a) * w;
+      faded([[x + px, h, z + pz], [x - px, h + .03, z - pz], [x + Math.cos(a) * leaf, h + .1 * leaf, z + Math.sin(a) * leaf]], none, [leafBase, shade(leafBase, 1.06), leafTip], flowerMark);
+    }
+    // Five petals: a broad base around the centre, a pointed tip.
+    for (let k = 0; k < 5; k++) {
+      const a = spin + k * tau / 5;
+      faded([at(.36 * petal, a - .7, .03 * petal), at(.36 * petal, a + .7, .03 * petal), at(petal, a, .16 * petal)], none, [deep, deep, tip], flowerMark);
+    }
+    // Centre: a low four-sided cap.
+    const apex = at(0, 0, .3 * petal);
+    for (let k = 0; k < 4; k++) {
+      const a = spin + .4 + k * tau / 4;
+      faded([at(.3 * petal, a, .04 * petal), at(.3 * petal, a + tau / 4, .04 * petal), apex], none, [shade(colour, .92), shade(colour, .92), lighten(colour, k % 2 ? .1 : .22)], flowerMark);
+    }
+    // Three stamens: thin wedges from the centre, yellow at the top.
+    for (let k = 0; k < 3; k++) {
+      const a = spin + .5 + k * tau / 3;
+      faded([at(.05 * petal, a, .26 * petal), at(.55 * petal, a - .13, .8 * petal), at(.55 * petal, a + .13, .8 * petal)], none, [colour, stamenTip, shade(stamenTip, .94)], flowerMark);
     }
   }
+  function blooms(y, { faded }, seed) {
+    const { cell, from, to } = nearBloom, n = Math.ceil(to / cell), drifts = driftsOf(seed);
+    for (let gj = -n; gj < n; gj++) for (let gi = -n; gi < n; gi++) {
+      const id = (gi + 100) * 211 + gj + 100, pick = (purpose) => draw(seed, "bigBloom", id, purpose);
+      const x = (gi + .15 + .7 * pick(0)) * cell, z = (gj + .15 + .7 * pick(1)) * cell, r = Math.hypot(x, z);
+      if (r < from || r > to) continue;
+      const { hue, bed } = groundClaim(seed, drifts, x, z);
+      if (pick(2) >= nearKeep + .5 * valueNoise(seed, "bigBloomClump", 5, x, z) + .3 * Math.min(1, bed)) continue;
+      const size = .9 + .6 * pick(3), petal = (.38 + .14 * pick(4)) * size, leaf = (.42 + .16 * pick(5)) * size;
+      const leanX = (pick(6) - .5) * .16 * size, leanZ = (pick(7) - .5) * .16 * size;
+      if (!starFree(x, z, Math.max(petal * 1.2, leaf) + Math.hypot(leanX, leanZ) + .06)) continue;
+      const colour = meadowPalette[bed > .25 && pick(8) < .7 ? hue : Math.floor(pick(9) * meadowPalette.length)];
+      bigFlower(faded, y, x, z, { height: (.48 + .3 * pick(10)) * size, petal, leaf, spin: pick(11) * tau, leanX, leanZ,
+        tiltX: (pick(12) - .5) * .9, tiltZ: (pick(13) - .5) * .9, colour: shade(colour, .94 + .1 * pick(14)), leafTurn: pick(15) * tau });
+    }
+  }
+  const nearKeep = .2;
 
   // GAME-038-A 2B round 3: star flower sets for the middle distance, chosen by the renderer from the camera distance
   // (only one set is drawn per frame). Every star stands on a cell of one fine world grid; the cell's own draws fix its
@@ -546,37 +540,47 @@
   // same in every set. A coarser set takes one fine cell out of each group of fine cells (a subset of the finer set
   // where both reach) and draws it larger, further out. Each set overlaps the near drifts and the next set. Stars
   // grow only inside flower patches and drifts, never inside a keep-clear zone or the river.
-  const starCell = 1.3, starBed = .78, starKeep = .2;
+  const starCell = 2.2;
   const starSets = Object.freeze([
-    Object.freeze({ group: 1, from: 14, to: 40, size: 1 }),
-    Object.freeze({ group: 2, from: 18, to: 72, size: 1.5 }),
+    Object.freeze({ group: 1, from: 12, to: 34, size: 1 }),
+    Object.freeze({ group: 2, from: 14, to: 44, size: 1.5 }),
   ]);
   // Camera distances where the renderer moves to the next set; it moves back only below switchAt * hold (hysteresis).
   const starSwitch = Object.freeze({ at: Object.freeze([42]), hold: .92 });
   const starFree = bloomArea(0, 0, 200);
-  const spikeDensity = 4.5;
+  // GAME-038-A 2B rescue: the middle distance is carried by a simpler large flower (one five-cornered head, a stem and a
+  // leaf; 7 triangles, 21 vertices), hundreds of them, more inside the ground's patches and drifts. Same set rules as
+  // before: one fine world grid, a coarser set redraws one fine cell of each group larger, further out.
+  const midKeep = .26;
   function stars(set) {
-    return (y, { triangle }, seed) => {
+    return (y, { faded }, seed) => {
       const { group, from, to, size } = starSets[set], drifts = driftsOf(seed), cell = starCell * group;
-      const n = Math.ceil(to / cell);
+      const n = Math.ceil(to / cell), none = [0, 0, 0];
       for (let gj = -n; gj < n; gj++) for (let gi = -n; gi < n; gi++) {
         const sub = group === 1 ? 0 : Math.floor(draw(seed, "starGroup", (gi + 500) * 1009 + gj + 500, set) * group * group);
         const fi = gi * group + sub % group, fj = gj * group + Math.floor(sub / group), id = (fi + 500) * 1009 + fj + 500;
-        const x = (fi + draw(seed, "stars", id, 0)) * starCell, z = (fj + draw(seed, "stars", id, 1)) * starCell;
+        const pick = (purpose) => draw(seed, "stars", id, purpose);
+        const x = (fi + .1 + .8 * pick(0)) * starCell, z = (fj + .1 + .8 * pick(1)) * starCell;
         const reach = Math.hypot(x, z);
         if (reach < from || reach > to) continue;
         const { hue, bed } = groundClaim(seed, drifts, x, z);
-        if (draw(seed, "stars", id, 2) >= starKeep * smooth(clamp01((bed - starBed) / .2))) continue;
-        const r = (.16 + .08 * draw(seed, "stars", id, 3)) * (1 + .4 * clamp01((reach - 14) / 30)) * size;
-        if (!starFree(x, z, r)) continue;
-        const roll = draw(seed, "stars", id, 4);
-        // The patch's own hue, half a shade deeper and half lighter: texture on the patch, not white dots.
-        const base = claimTint(seed, hue, x, z), colour = roll < .5 ? shade(saturate(base, .25), .84) : base.map((c) => c + (1 - c) * .35);
-        const spin = draw(seed, "stars", id, 5) * tau, lift = y + .04 + .05 * draw(seed, "stars", id, 6);
-        const look = shade(colour, .95 + .08 * draw(seed, "stars", id, 7));
-        const point = (k, turn, rise) => [x + Math.cos(spin + turn + k * tau / 3) * r, lift + rise, z + Math.sin(spin + turn + k * tau / 3) * r];
-        triangle(point(0, 0, 0), point(1, 0, 0), point(2, 0, 0), look);
-        triangle(point(0, Math.PI, .002), point(1, Math.PI, .002), point(2, Math.PI, .002), look);
+        if (pick(2) >= midKeep + .5 * smooth(Math.min(1, bed)) + .25 * valueNoise(seed, "bigBloomClump", 5, x, z)) continue;
+        const r = (.42 + .16 * pick(3)) * (1 + .25 * clamp01((reach - 14) / 20)) * size;
+        const height = (.1 + .12 * pick(4)) * Math.sqrt(size), leanX = (pick(5) - .5) * .1, leanZ = (pick(6) - .5) * .1;
+        if (!starFree(x, z, r * 1.05 + .1)) continue;
+        const colour = shade(meadowPalette[bed > .2 && pick(7) < .75 ? hue : Math.floor(pick(8) * meadowPalette.length)], .94 + .1 * pick(9));
+        const spin = pick(10) * tau, top = [x + leanX, y + height, z + leanZ], at = headFrame(top, (pick(11) - .5) * .7, (pick(12) - .5) * .7);
+        const w = .03 * Math.sqrt(size), dx = Math.cos(spin) * w, dz = Math.sin(spin) * w;
+        faded([[x - dx, y, z - dz], [x + dx, y, z + dz], at(0, 0, -.02)], none, [shade(stemGreen, .9), stemGreen, stemGreen], flowerMark);
+        const a = spin + 1.3 + pick(13) * 1.5, lw = .14 * r, lx = -Math.sin(a) * lw, lz = Math.cos(a) * lw, lh = y + .03;
+        faded([[x + lx, lh, z + lz], [x - lx, lh, z - lz], [x + Math.cos(a) * r * .9, lh + .06, z + Math.sin(a) * r * .9]], none, [leafBase, leafBase, leafTip], flowerMark);
+        // A tilted head never dips into the grass.
+        const rim = (radius, angle) => { const p = at(radius, angle, .1 * r); return [p[0], Math.max(p[1], y + .02), p[2]]; };
+        const middle = at(0, 0, .05 * r), heart = lighten(colour.map((c, k) => c + (stamenTip[k] - c) * .35), .1);
+        for (let k = 0; k < 5; k++) {
+          const a0 = spin + k * tau / 5, a1 = a0 + tau / 5;
+          faded([middle, rim(r, a0), rim(r, a1)], none, [heart, k % 2 ? colour : shade(colour, .93), k % 2 ? shade(colour, .93) : colour], flowerMark);
+        }
       }
     };
   }
@@ -895,7 +899,7 @@
 
   const landscape = Object.freeze({ terrain, groundField, starSets, starSwitch, starCell, base, baseParts, shapes, groveTrees, groveRange, bankRange, logSpots, near, nearParts, layer, layerVersions, baseOrder, closedSolids, flowers, clouds, rain, landscapeSeed, draw,
     limits: Object.freeze({ plateInner, rimStart, plateRadius, mountainReach, mountainSink, bloomClear,
-      bloomColours: Object.freeze([...bloomPalette, ...meadowPalette, bloomCentre]) }) });
+      bloomColours: Object.freeze([...bloomPalette, ...meadowPalette, bloomCentre, leafBase, leafTip, stemGreen, stamenTip]) }) });
   if (typeof module === "object") module.exports = landscape;
   else globalThis.HiveLandscape = landscape;
 })();

@@ -28,6 +28,12 @@
         vec3 point = position;
         // GAME-038-A: the cached landscape base is built at ground 0 and lifted to the current ground here.
         point.y += lift;
+        // GAME-038-A 2B rescue: landscape flowers (marked -2) right next to a camera down at the grass sink under the
+        // meadow, so no flower head fills the screen.
+        if (waterSurface < -1.5) {
+          vec3 eye = center + towardEye * distance;
+          point.y -= 3. * (1. - smoothstep(1.5, 5., eye.y - lift)) * (1. - smoothstep(3., 7., length(position.xz - eye.xz)));
+        }
         rim = max(fade, 0.) * rimMode;
         // GAME-038-A: a far mountain sinks under the meadow once the camera has backed out to it (narrow screens at the
         // farthest zoom), so the camera never sits inside or right behind a peak. Its direction is in dropTip, the camera
@@ -50,6 +56,16 @@
         gl_PointSize = pointSize;
         tint = mix(color, vec3(1., .84, .48), growing * (1. - growth) * .74);
         if (waterSurface > .5) tint *= 1. + .075 * sin(position.x * 1.6 - riverTime + position.z * .68);
+        // GAME-038-A 2B rescue: ground vertices marked -1 carry a flower-patch tint. A camera down at the grass turns the
+        // ground around itself back to grass (the meadow's own grass colour and distance haze), so a patch under a low
+        // camera is never a flat coloured floor; a camera higher up never sees that ground.
+        if (waterSurface < -.5 && waterSurface > -1.5) {
+          vec3 eye = center + towardEye * distance;
+          float low = 1. - smoothstep(1.5, 5., eye.y - lift);
+          float close = 1. - smoothstep(6., 16., length(position.xz - eye.xz));
+          vec3 grass = mix(vec3(.61, .74, .43), vec3(.79, .86, .64), min(.63, length(position.xz) / 75.));
+          tint = mix(tint, grass, low * close);
+        }
       }
     `);
     const fragmentShader = compile(gl.FRAGMENT_SHADER, `
