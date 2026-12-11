@@ -147,46 +147,63 @@
     });
   }
 
-  // Low-poly peaks in a ring. Two peaks sit where the river meets the ring so the water runs out under a mountain foot.
+  // Low-poly mountains in two staggered rows: smaller hills in front, big peaks behind, some sharp and some rounded.
+  // Two big peaks sit where the river meets the ring so the water runs out under a mountain foot. Sizes are chosen so every
+  // summit stays inside the far plane at any camera (tests/environment.test.cjs).
   function mountains(y, { faded }, seed) {
     const sun = unit([-.45, .78, .42]);
     const river = [Math.atan2(-11.8, 103), Math.atan2(-11.8, -103)];
-    const count = 34;
+    const nearRiver = (angle) => river.some((r) => Math.abs(Math.atan2(Math.sin(angle - r), Math.cos(angle - r))) < .13);
     const peaks = [];
-    for (let k = 0; k < count; k++) {
-      const angle = (k + .45 * draw(seed, "mountains", k, 0)) / count * tau;
-      peaks.push({ angle, reach: .55 + .45 * draw(seed, "mountains", k, 1) });
+    const back = 18, front = 24;
+    for (let k = 0; k < back; k++) {
+      const angle = (k + .7 * draw(seed, "mountains", k, 0)) / back * tau;
+      const size = draw(seed, "mountains", k, 1) ** 1.4;
+      peaks.push({ angle, centre: 88 + 7 * draw(seed, "mountains", k, 2), base: 16 + 12 * size, height: 19 + 26 * size });
     }
-    river.forEach((angle) => peaks.push({ angle, reach: .75 }));
-    peaks.forEach(({ angle, reach }, k) => {
-      const centre = 96 + 4 * draw(seed, "mountains", k, 2);
-      const base = 9 + 6 * reach;
-      const height = 8 + 15 * reach * (.7 + .3 * draw(seed, "mountains", k, 3));
+    for (let k = 0; k < front; k++) {
+      const i = back + k, angle = (k + .5 + .8 * (draw(seed, "mountains", i, 0) - .5)) / front * tau;
+      if (nearRiver(angle)) continue;
+      const size = draw(seed, "mountains", i, 1);
+      peaks.push({ angle, centre: 78 + 9 * draw(seed, "mountains", i, 2), base: 8 + 7 * size, height: 7 + 13 * size });
+    }
+    river.forEach((angle) => peaks.push({ angle, centre: 99, base: 13, height: 30 }));
+    // Nearer (front-row) peaks first: from inside the ring they usually hide the back row, so the depth test rejects
+    // most hidden back-row pixels before shading (less overdraw on software renderers).
+    peaks.map((peak, k) => ({ ...peak, k })).sort((a, b) => a.centre - b.centre).forEach(({ angle, centre, base, height, k }) => {
       const cx = Math.cos(angle) * centre, cz = Math.sin(angle) * centre;
       const sides = 7, turn = draw(seed, "mountains", k, 4) * tau;
+      const rounded = draw(seed, "mountains", k, 10) < .45;
       const tint = mountainTints[Math.floor(draw(seed, "mountains", k, 5) * mountainTints.length)];
       const clampReach = (x, z) => { const r = Math.hypot(x, z); return r > mountainReach ? [x / r * mountainReach, z / r * mountainReach] : [x, z]; };
-      const ring = (radius, h, wobble) => Array.from({ length: sides }, (_, i) => {
-        const a = turn + i / sides * tau;
-        const r = radius * (1 - wobble + 2 * wobble * draw(seed, "mountains", k * 16 + i, 6 + h));
+      const wobble = (i, purpose, amount) => 1 - amount + 2 * amount * draw(seed, "mountains", k * 32 + i, purpose);
+      // [radius fraction, height fraction] of each ring; a rounded top adds a wide shoulder close under a low crown.
+      const profile = rounded ? [[1, null], [.66, .40], [.46, .70], [.26, .90]] : [[1, null], [.55, .42], [.22, .78]];
+      const rings = profile.map(([radius, h], level) => Array.from({ length: sides }, (_, i) => {
+        const a = turn + (i + .25 * (draw(seed, "mountains", k * 32 + i, 20 + level) - .5)) / sides * tau;
+        const r = base * radius * wobble(i, 6 + level, .16);
         const [x, z] = clampReach(cx + Math.cos(a) * r, cz + Math.sin(a) * r);
-        return [x, y + (h === 0 ? -mountainSink : height * (.42 + .12 * draw(seed, "mountains", k * 16 + i, 9))), z];
-      });
-      const foot = ring(base, 0, .18), waist = ring(base * .55, 1, .2);
-      const top = [...clampReach(cx + (draw(seed, "mountains", k, 7) - .5) * base * .3, cz + (draw(seed, "mountains", k, 8) - .5) * base * .3)];
+        return [x, h === null ? y - mountainSink : y + height * h * wobble(i, 12 + level, .06), z];
+      }));
+      const lean = base * (rounded ? .06 : .14);
+      const top = clampReach(cx + (draw(seed, "mountains", k, 7) - .5) * lean, cz + (draw(seed, "mountains", k, 8) - .5) * lean);
       const apex = [top[0], y + height, top[1]];
       const face = (a, b, c) => {
         const normal = unit(cross(b.map((v, i) => v - a[i]), c.map((v, i) => v - a[i])));
-        const lightness = .80 + .26 * Math.max(0, Math.abs(normal[0] * sun[0] + normal[1] * sun[1] + normal[2] * sun[2]));
+        const lightness = .80 + .26 * Math.abs(normal[0] * sun[0] + normal[1] * sun[1] + normal[2] * sun[2]);
         const t = shade(tint, lightness);
         faded([a, b, c], [0, 0, 0], [t, t, t]);
       };
-      for (let i = 0; i < sides; i++) {
-        const j = (i + 1) % sides;
-        face(foot[i], foot[j], waist[j]);
-        face(foot[i], waist[j], waist[i]);
-        face(waist[i], waist[j], apex);
+      for (let level = 1; level < rings.length; level++) {
+        const low = rings[level - 1], high = rings[level];
+        for (let i = 0; i < sides; i++) {
+          const j = (i + 1) % sides;
+          face(low[i], low[j], high[j]);
+          face(low[i], high[j], high[i]);
+        }
       }
+      const crown = rings[rings.length - 1];
+      for (let i = 0; i < sides; i++) face(crown[i], crown[(i + 1) % sides], apex);
     });
   }
 
