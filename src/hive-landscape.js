@@ -45,7 +45,7 @@
   // rebuilds them. The near layer (support tree, trunk patch, grass, side trees, patches, reeds, stones) depends on the
   // hive and is rebuilt on every expansion. Bump a layer's version whenever its output changes on purpose, and refresh
   // its golden snapshot in tests/fixtures/landscape-golden.json; a new layer must leave every other snapshot untouched.
-  const layerVersions = Object.freeze({ meadow: 2, rim: 2, mountains: 1, river: 1, clearings: 1, blooms: 2, riverbank: 1, stones: 1, logs: 1, groves: 1, near: 2 });
+  const layerVersions = Object.freeze({ meadow: 2, rim: 2, mountains: 1, river: 1, clearings: 1, blooms: 3, riverbank: 1, stones: 1, logs: 1, groves: 1, near: 2 });
   // Closed solids (landscape trees, far mountains) come last: the renderer draws them with back-face culling, so their
   // hidden back halves are not rasterized, and a camera that drifts into a trunk or crown sees through it instead of a
   // wall. Moving them after the flat layers changes no pixel (nothing is coplanar). Every face must be wound outward.
@@ -407,20 +407,25 @@
       const lobes = [0, 1, 2].map((k) => k === 0 ? [0, 0, 1] :
         [(pick(d, 10 + k) - .5) * size * 1.1, (pick(d, 13 + k) - .5) * size * stretch * 1.1, .55 + .3 * pick(d, 16 + k)]);
       // (GAME-038-A 2B: the faint tint under the heads is now the ground's own vertex colour, see fieldColour.)
-      // Flower heads.
+      // Flower heads. Beyond R 35 a head would be under a pixel and only shimmer: the ground colour carries the field
+      // there. In the middle distance (drift centre past R 18) heads are fewer but larger six-pointed stars, so their
+      // shape still reads.
       const area = Math.PI * size * size * stretch;
-      const heads = Math.round(area * (16 * (1 - far) ** 1.6 + 2));
+      const reachOut = Math.hypot(cx, cz), star = reachOut > 18;
+      const heads = reachOut > 35 ? 0 : Math.round(area * (16 * (1 - far) ** 1.6 + 2) * (star ? .55 : 1));
       for (let h = 0; h < heads; h++) {
         const item = d * 8192 + h, lobe = lobes[Math.floor(pick(item, 40) * 3)];
         const a = pick(item, 41) * tau, t = pick(item, 42) ** .75 * lobe[2];
         const [x, z] = local(lobe[0] + Math.cos(a) * size * t, lobe[1] + Math.sin(a) * size * stretch * t);
-        const r = (.07 + .05 * pick(item, 43)) * (1 + .9 * far);
+        const r = (.07 + .05 * pick(item, 43)) * (1 + .9 * far) * (star ? 1.5 : 1);
         if (!bloomFree(x, z, r)) continue;
         const roll = pick(item, 44);
         const colour = roll < .5 ? colours[0] : roll < .75 ? colours[1] : roll < .9 ? colours[2] : bloomPalette[0];
         const spin = pick(item, 45) * tau, lift = y + .03 + .11 * pick(item, 46) * (1 - far), tilt = (pick(item, 47) - .5) * .5 * r;
         const corner = (k) => [x + Math.cos(spin + k * tau / 3) * r, lift + (k === 0 ? tilt : -tilt * .5), z + Math.sin(spin + k * tau / 3) * r];
-        triangle(corner(0), corner(1), corner(2), shade(colour, .93 + .12 * pick(item, 48)));
+        const look = shade(colour, .93 + .12 * pick(item, 48));
+        triangle(corner(0), corner(1), corner(2), look);
+        if (star) { const back = (k) => [x + Math.cos(spin + Math.PI + k * tau / 3) * r, lift + .002, z + Math.sin(spin + Math.PI + k * tau / 3) * r]; triangle(back(0), back(1), back(2), look); }
       }
       if (far > .4) continue;
       // Full flowers, spikes and grass standing out of the heads.

@@ -417,3 +417,12 @@ test("ground flower fields: plain grass at functional flowers and water sites, c
     assert.ok(outer > 0, `seed ${hiveSeed}: no flower colour near the foot of the mountains`);
   }
 });
+
+// GAME-038-A 2B (round 2): no tiny flower heads far out, where they would only shimmer; the ground colour carries the
+// field there. Drifts centred within R 35 may spill a few units past it.
+test("no landscape flower heads beyond the middle distance", () => {
+  for (const hiveSeed of [...seeds, 1, 7, 99, 2024, 3, 5]) {
+    const data = landscape.layer("blooms", landscape.landscapeSeed(hiveSeed));
+    for (let i = 0; i < data.length; i += 10) assert.ok(Math.hypot(data[i], data[i + 2]) < 43, `seed ${hiveSeed}: flower head at R ${Math.hypot(data[i], data[i + 2]).toFixed(1)}`);
+  }
+});

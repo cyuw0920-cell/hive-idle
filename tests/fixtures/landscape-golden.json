@@ -22,9 +22,9 @@
     "hash": "c3f2277d"
    },
    "blooms": {
-    "version": 2,
-    "vertices": 20739,
-    "hash": "aa23050c"
+    "version": 3,
+    "vertices": 18441,
+    "hash": "bbaec1dc"
    },
    "riverbank": {
     "version": 1,
@@ -74,9 +74,9 @@
     "hash": "c3f2277d"
    },
    "blooms": {
-    "version": 2,
-    "vertices": 22242,
-    "hash": "8525f943"
+    "version": 3,
+    "vertices": 21621,
+    "hash": "945e9944"
    },
    "riverbank": {
     "version": 1,
@@ -126,9 +126,9 @@
     "hash": "c3f2277d"
    },
    "blooms": {
-    "version": 2,
-    "vertices": 22143,
-    "hash": "4cc796f3"
+    "version": 3,
+    "vertices": 21480,
+    "hash": "522b1b9b"
    },
    "riverbank": {
     "version": 1,
