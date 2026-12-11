@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const { riverSection } = typeof module === "object" ? require("./hive-world.js") : HiveWorld;
+  const { riverSection, sites: planeSites } = typeof module === "object" ? require("./hive-world.js") : HiveWorld;
   const scenery = typeof module === "object" ? require("./hive-scenery.js") : HiveScenery;
   const blossom = [
     [.99, .67, .27], [.73, .62, .88], [.96, .55, .68],
@@ -19,8 +19,11 @@
   // GAME-038-A: stateless draws. Every landscape property is hash(landscape seed, layer, item, purpose), never a shared
   // sequence, so removing one item cannot move or recolour another. Same mixer as Colony's lifeDraw.
   const layerSalt = (name) => [...name].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193), 0x811c9dc5) >>> 0;
+  const salts = new Map();
   function draw(seed, layer, item, purpose) {
-    let value = (seed ^ layerSalt(layer) ^ Math.imul(item + 1, 0x9e3779b9) ^ Math.imul(purpose + 1, 0x85ebca6b)) >>> 0;
+    let salt = salts.get(layer);
+    if (salt === undefined) salts.set(layer, salt = layerSalt(layer));
+    let value = (seed ^ salt ^ Math.imul(item + 1, 0x9e3779b9) ^ Math.imul(purpose + 1, 0x85ebca6b)) >>> 0;
     value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
     value = Math.imul(value ^ (value >>> 15), 0x846ca68b);
     return ((value ^ (value >>> 16)) >>> 0) / 0x100000000;
@@ -34,11 +37,46 @@
   // Far mountains: every vertex stays within R 112 (inside the far plane at any camera), bases sink below the ground.
   const mountainReach = 112, mountainSink = 3;
   const mountainTints = [[.63, .69, .76], [.69, .71, .81], [.60, .71, .67], [.74, .71, .80], [.66, .74, .72]];
+  const meadowBands = [-plateInner, -54, -30, -20, -12, -7, 0, 7, 12, 20, 30, 54, plateInner];
+  const sites = planeSites();
+
+  // GAME-038-A layer contract. The base layers depend on the landscape seed only and are built at ground height 0; the
+  // view caches one copy per save and the renderer lifts it to the current ground with a uniform, so hive expansion never
+  // rebuilds them. The near layer (support tree, trunk patch, grass, side trees, patches, reeds, stones) depends on the
+  // hive and is rebuilt on every expansion. Bump a layer's version whenever its output changes on purpose, and refresh
+  // its golden snapshot in tests/fixtures/landscape-golden.json; a new layer must leave every other snapshot untouched.
+  const layerVersions = Object.freeze({ meadow: 1, rim: 1, mountains: 1, river: 1, clearings: 1, blooms: 1, near: 1 });
+  const baseOrder = Object.freeze(["meadow", "rim", "mountains", "river", "clearings", "blooms"]);
+
+  // Landscape flower meadow (GAME-038-A 1.5): pure scenery, never part of the simulation. Low-saturation colours, all
+  // smaller and lower than the functional flowers. Kept clear (static, so the layer stays seed-only): every functional
+  // flower within bloomClear, the water sites, the river, the hive centre, the whole range the trunk and its roots can
+  // take as the hive grows, and the foot of every fixed tree site.
+  const bloomClear = 1.6;
+  // HSV saturation of every landscape flower colour stays below the palest functional petal (lilac, 0.30).
+  const bloomPalette = [[.95, .94, .89], [.96, .91, .71], [.94, .75, .80], [.81, .73, .90], [.70, .74, .93], [.96, .83, .71]];
+  const bloomCentre = [.94, .88, .69];
+  const trunkZone = { x0: -11, x1: -2.5, z0: -5.2, z1: -.4 };
 
   function shapes() {
-    const data = [];
+    // Vertices go straight into a growing Float32Array (same values as a plain array converted at the end, without the
+    // spread pushes: the near layer is rebuilt on every expansion, GAME-038-A budget <= 2 ms).
+    let data = new Float32Array(4096 * 10), size = 0;
+    function vertex(point, tint, slot6, slot7, slot8) {
+      if (size + 10 > data.length) {
+        const grown = new Float32Array(data.length * 2);
+        grown.set(data);
+        data = grown;
+      }
+      data[size] = point[0]; data[size + 1] = point[1]; data[size + 2] = point[2];
+      data[size + 3] = tint[0]; data[size + 4] = tint[1]; data[size + 5] = tint[2];
+      data[size + 6] = slot6; data[size + 7] = slot7; data[size + 8] = slot8; data[size + 9] = 0;
+      size += 10;
+    }
     function triangle(a, b, c, tint, water = 0) {
-      for (const point of [a, b, c]) data.push(...point, ...tint, 0, water, 0, 0);
+      vertex(a, tint, 0, water, 0);
+      vertex(b, tint, 0, water, 0);
+      vertex(c, tint, 0, water, 0);
     }
     function quad(a, b, c, d, tint, water = 0) {
       triangle(a, b, c, tint, water);
@@ -84,16 +122,16 @@
     }
     // Per-vertex fog fade (0 = normal, 1 = fog colour); only the terrain draw reads it.
     function faded(points, fades, tints) {
-      points.forEach((point, i) => data.push(...point, ...tints[i], 0, 0, fades[i], 0));
+      points.forEach((point, i) => vertex(point, tints[i], 0, 0, fades[i]));
     }
     // A mountain face: slot 6 carries the peak's direction, slot 8 the negated camera reach at which the renderer sinks it.
     function peak(points, tint, angle, reach) {
-      points.forEach((point) => data.push(...point, ...tint, angle, 0, -reach, 0));
+      points.forEach((point) => vertex(point, tint, angle, 0, -reach));
     }
-    return { triangle, quad, tube, oval, disk, faded, peak, finish: () => new Float32Array(data) };
+    return { triangle, quad, tube, oval, disk, faded, peak, finish: () => data.slice(0, size) };
   }
 
-  function river(world, { quad, disk, oval }) {
+  function river(y, { quad, disk, oval }) {
     const wetBank = [.48, .60, .43];
     const sand = [.54, .65, .51];
     const shallows = [.35, .60, .60];
@@ -102,7 +140,7 @@
     const colors = [wetBank, sand, shallows, current, [.33, .56, .59], current, shallows, sand, wetBank];
     const at = (x, t, lift) => {
       const { center, halfWidth } = riverSection(x);
-      return [x, world.ground + lift, center + halfWidth * t];
+      return [x, y + lift, center + halfWidth * t];
     };
     for (let x = -110; x < 110; x += 1.6) {
       const next = Math.min(110, x + 1.6);
@@ -119,16 +157,17 @@
       quad(at(x, t, .024), at(end, t - .018, .024), at(end, t + stripe, .024),
         at(x, t + stripe * .5, .024), [.45, .66, .67], 1);
     }
-    for (const [x, , z] of world.waterSites) {
-      disk(x, world.ground + .028, z, .58, .28, [.65, .70, .55], 9);
-      oval([x, world.ground + .072, z], [.30, .061, .19], [.70, .73, .65], 7, .32);
-      oval([x + .31, world.ground + .044, z + .16], [.16, .041, .11], [.56, .61, .55], 6);
+    for (const [x, z] of sites.water) {
+      disk(x, y + .028, z, .58, .28, [.65, .70, .55], 9);
+      oval([x, y + .072, z], [.30, .061, .19], [.70, .73, .65], 7, .32);
+      oval([x + .31, y + .044, z + .16], [.16, .041, .11], [.56, .61, .55], 6);
     }
   }
 
   // Ring from the square meadow (±90) to the disc edge. Inner vertices are exactly the band corners on the square, so
   // the ring shares edges with the tiles (no T-junction cracks).
-  function groundRing(y, { faded }, bands) {
+  function groundRing(y, { faded }, seed) {
+    const bands = meadowBands;
     const grass = [.61, .74, .43], far = [.79, .86, .64];
     const tint = grass.map((value, i) => value + (far[i] - value) * .63);
     const edge = [];
@@ -140,7 +179,7 @@
     const at = ([x, z], radius) => { const r = Math.hypot(x, z); return [x / r * radius, y, z / r * radius]; };
     edge.forEach((a, i) => {
       const b = edge[(i + 1) % edge.length];
-      const look = (k) => shade(tint, .97 + draw(0, "groundRing", i, k) * .06);
+      const look = (k) => shade(tint, .97 + draw(seed, "rim", i, k) * .06);
       faded([[a[0], y, a[1]], [b[0], y, b[1]], at(b, rimStart)], [0, 0, 0], [look(0), look(0), look(0)]);
       faded([[a[0], y, a[1]], at(b, rimStart), at(a, rimStart)], [0, 0, 0], [look(0), look(0), look(0)]);
       for (let k = 1; k < rings.length; k++) {
@@ -211,15 +250,11 @@
     });
   }
 
-  function terrain(world, worldSeed = landscapeSeed(0)) {
-    const { ground: y, trunk: [tx, tz], tree, flowers } = world;
-    const terrainMesh = shapes();
-    const { triangle, tube, oval, disk, finish } = terrainMesh;
-    let seed = 8003;
-    const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  // Meadow tiles inside ±90; each tile corner's shade is its own stateless draw.
+  function meadow(y, { triangle }, seed) {
     const grass = [.61, .74, .43];
-    // Continue the meadow far beyond the playing clearing. There is no visible raised island edge.
-    const bands = [-plateInner, -54, -30, -20, -12, -7, 0, 7, 12, 20, 30, 54, plateInner];
+    const bands = meadowBands;
+    let tile = 0;
     for (let zi = 1; zi < bands.length; zi++) {
       for (let xi = 1; xi < bands.length; xi++) {
         const x0 = bands[xi - 1], x1 = bands[xi], z0 = bands[zi - 1], z1 = bands[zi];
@@ -227,22 +262,168 @@
         const corners = [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]];
         const far = Math.min(.21, Math.hypot(middle[0], middle[2]) / 225);
         const tint = grass.map((value, index) => value + ([.79, .86, .64][index] - value) * far * 3);
-        corners.forEach((p, i) => triangle(middle, p, corners[(i + 1) % 4], shade(tint, .96 + random() * .08)));
+        corners.forEach((p, i) => triangle(middle, p, corners[(i + 1) % 4], shade(tint, .96 + draw(seed, "meadow", tile * 4 + i, 0) * .08)));
+        tile++;
       }
     }
-    groundRing(y, terrainMesh, bands);
-    mountains(y, terrainMesh, worldSeed);
-    river(world, terrainMesh);
-    disk(tx + .25, y + .007, tz + .32, 1.44, .92, [.47, .60, .33]);
+  }
+
+  // Round keep-clear zones: functional flowers, water sites, the hive centre and the fixed tree sites.
+  const bloomDiscs = [
+    ...sites.flowers.map(([x, z]) => [x, z, bloomClear]),
+    ...sites.water.map(([x, z]) => [x, z, 1.5]),
+    [.05, .14, 2.2],
+    ...scenery.treeSites.map(([x, z, size]) => [x, z, .95 * size]),
+  ];
+  // Free-space test for one drift: only the zones that can reach the drift's circle (centre, reach) are kept, so most
+  // points pay for nothing. Same answer as testing every zone.
+  function bloomArea(cx, cz, reach) {
+    const discs = bloomDiscs.filter(([x, z, clear]) => Math.hypot(x - cx, z - cz) < reach + clear + .5);
+    const trunk = cx + reach > trunkZone.x0 - .5 && cx - reach < trunkZone.x1 + .5 && cz + reach > trunkZone.z0 - .5 && cz - reach < trunkZone.z1 + .5;
+    let river = false;
+    for (let x = cx - reach - .5; x <= cx + reach + .5 && !river; x += .25) {
+      const { center, halfWidth } = riverSection(x);
+      river = Math.abs(cz - center) < reach + halfWidth * 1.3 + .5;
+    }
+    return (x, z, r) => {
+      for (const [dx, dz, clear] of discs) if (Math.hypot(x - dx, z - dz) < clear + r) return false;
+      if (trunk && x > trunkZone.x0 - r && x < trunkZone.x1 + r && z > trunkZone.z0 - r && z < trunkZone.z1 + r) return false;
+      if (river) {
+        const { center, halfWidth } = riverSection(x);
+        if (Math.abs(z - center) < halfWidth * 1.3 + r) return false;
+      }
+      return true;
+    };
+  }
+
+  // Drifts of flowers (GAME-038-A 1.5). Density comes from the flowers, not from a coloured floor: a faint tint on the
+  // grass, then many small flower heads at slightly different heights, packed most tightly at the heart of each drift
+  // and thinning out toward its ragged edge (three overlapping lobes, so no drift has a pond-like outline). Near the
+  // clearing a few full flowers on stems, spikes and grass stand out of the heads. All draws are stateless.
+  function blooms(y, { triangle }, seed) {
+    const pick = (item, purpose) => draw(seed, "blooms", item, purpose);
+    const grass = [.60, .73, .43], stem = [.40, .58, .33];
+    for (let d = 0; d < 34; d++) {
+      const angle = pick(d, 0) * tau, radius = 3.5 + 50 * pick(d, 1) ** 1.8;
+      const cx = Math.cos(angle) * radius, cz = Math.sin(angle) * radius;
+      const far = Math.min(1, Math.max(0, (radius - 18) / 24));
+      const size = (1.4 + 2.0 * pick(d, 2)) * (1 + .5 * far), stretch = .55 + .4 * pick(d, 3), turn = pick(d, 4) * tau;
+      const colours = [0, 1, 2].map((k) => bloomPalette[Math.floor(pick(d, 5 + k) * bloomPalette.length)]);
+      const bloomFree = bloomArea(cx, cz, size * 1.3 + .4);
+      const local = (u, v) => [cx + u * Math.cos(turn) - v * Math.sin(turn), cz + u * Math.sin(turn) + v * Math.cos(turn)];
+      const lobes = [0, 1, 2].map((k) => k === 0 ? [0, 0, 1] :
+        [(pick(d, 10 + k) - .5) * size * 1.1, (pick(d, 13 + k) - .5) * size * stretch * 1.1, .55 + .3 * pick(d, 16 + k)]);
+      // Faint tint under the heads: grass nudged toward the drift colour, outer ring nudged less.
+      const rings = [[0, 1], [.6, 8], [1, 13]];
+      const points = rings.map(([fraction, sectors], ring) => Array.from({ length: sectors }, (_, k) => {
+        if (fraction === 0) return local(0, 0);
+        const a = (k + .3 * (pick(d * 64 + ring * 20 + k, 8) - .5)) / sectors * tau;
+        const wobble = .82 + .3 * pick(d * 64 + ring * 20 + k, 9);
+        return local(Math.cos(a) * size * 1.05 * fraction * wobble, Math.sin(a) * size * stretch * 1.05 * fraction * wobble);
+      }));
+      const tint = (amount) => grass.map((g, i) => g + (colours[0][i] - g) * amount);
+      const lay = (a, b, c, amount, k) => {
+        if (![a, b, c].every(([x, z]) => bloomFree(x, z, 0))) return;
+        triangle([a[0], y + .004, a[1]], [b[0], y + .004, b[1]], [c[0], y + .004, c[1]], shade(tint(amount), .98 + .04 * pick(d * 64 + k, 30)));
+      };
+      points[1].forEach((p, k) => lay(points[0][0], p, points[1][(k + 1) % 8], .26, k));
+      for (let k = 0; k < 13; k++) {
+        const a = Math.round(k * 8 / 13) % 8, b = Math.round((k + 1) * 8 / 13) % 8;
+        lay(points[1][a], points[2][k], points[2][(k + 1) % 13], .12, 20 + k);
+        if (a !== b) lay(points[1][a], points[2][(k + 1) % 13], points[1][b], .12, 40 + k);
+      }
+      // Flower heads.
+      const area = Math.PI * size * size * stretch;
+      const heads = Math.round(area * (16 * (1 - far) ** 1.6 + 2));
+      for (let h = 0; h < heads; h++) {
+        const item = d * 8192 + h, lobe = lobes[Math.floor(pick(item, 40) * 3)];
+        const a = pick(item, 41) * tau, t = pick(item, 42) ** .75 * lobe[2];
+        const [x, z] = local(lobe[0] + Math.cos(a) * size * t, lobe[1] + Math.sin(a) * size * stretch * t);
+        const r = (.07 + .05 * pick(item, 43)) * (1 + .9 * far);
+        if (!bloomFree(x, z, r)) continue;
+        const roll = pick(item, 44);
+        const colour = roll < .5 ? colours[0] : roll < .75 ? colours[1] : roll < .9 ? colours[2] : bloomPalette[0];
+        const spin = pick(item, 45) * tau, lift = y + .03 + .11 * pick(item, 46) * (1 - far), tilt = (pick(item, 47) - .5) * .5 * r;
+        const corner = (k) => [x + Math.cos(spin + k * tau / 3) * r, lift + (k === 0 ? tilt : -tilt * .5), z + Math.sin(spin + k * tau / 3) * r];
+        triangle(corner(0), corner(1), corner(2), shade(colour, .93 + .12 * pick(item, 48)));
+      }
+      if (far > .4) continue;
+      // Full flowers, spikes and grass standing out of the heads.
+      const plants = Math.round(area * .8 * (1 - far));
+      for (let p = 0; p < plants; p++) {
+        const item = d * 8192 + 6144 + p, lobe = lobes[Math.floor(pick(item, 19) * 3)];
+        const a = pick(item, 20) * tau, t = pick(item, 21) ** .7 * lobe[2];
+        const [x, z] = local(lobe[0] + Math.cos(a) * size * .9 * t, lobe[1] + Math.sin(a) * size * stretch * .9 * t);
+        const kind = pick(item, 22), tall = .2 + .16 * pick(item, 23), head = .1 + .05 * pick(item, 24);
+        // Reach: petal tips (1.1 head) plus the stem's lean (grass blades lean twice as far).
+        if (!bloomFree(x, z, head * 1.15 + .13)) continue;
+        const colour = shade(colours[pick(item, 25) < .6 ? 0 : pick(item, 26) < .6 ? 1 : 2], .92 + .14 * pick(item, 27));
+        const lean = (pick(item, 28) - .5) * .12, top = [x + lean, y + tall, z];
+        if (kind < .14) {
+          triangle([x - .04, y, z], [x + .04, y, z], [x + lean * 2, y + tall * 1.25, z + .03], shade(stem, 1.1));
+          continue;
+        }
+        triangle([x - .018, y, z], [x + .018, y, z], top, stem);
+        if (kind < .34) {
+          for (let k = 0; k < 3; k++) {
+            const cy = y + tall * (.62 + .2 * k), w = head * (.55 - .1 * k);
+            triangle([top[0] - w, cy, z], [top[0] + w, cy, z], [top[0], cy + w * 1.6, z], colour);
+          }
+          continue;
+        }
+        const spin = pick(item, 29) * tau;
+        for (let k = 0; k < 5; k++) {
+          const a0 = spin + k * tau / 5, dx = Math.cos(a0) * head, dz = Math.sin(a0) * head;
+          triangle(top, [top[0] + dx - dz * .45, top[1] + .02, top[2] + dz + dx * .45],
+            [top[0] + dx + dz * .45, top[1] + .02, top[2] + dz - dx * .45], colour);
+        }
+        triangle([top[0] - .03, top[1] + .012, top[2]], [top[0] + .03, top[1] + .012, top[2]], [top[0], top[1] + .014, top[2] + .035], bloomCentre);
+      }
+    }
+  }
+
+  // Worn clearings under the hive centre and every flower target; their places never depend on the hive.
+  function clearings(y, { disk }) {
     disk(.05, y + .011, .14, 1.44, 1.12, [.51, .65, .35]);
-    flowers.forEach(({ bloom: [x, , z] }) => disk(x, y + .008, z, .83, .52, [.53, .68, .36]));
+    for (const [x, z] of sites.flowers) disk(x, y + .008, z, .83, .52, [.53, .68, .36]);
+  }
+
+  const builders = { meadow, rim: groundRing, mountains, river, clearings, blooms };
+  function concat(parts) {
+    const out = new Float32Array(parts.reduce((total, part) => total + part.length, 0));
+    let offset = 0;
+    for (const part of parts) {
+      out.set(part, offset);
+      offset += part.length;
+    }
+    return out;
+  }
+  // One base layer, built at ground height y (0 for the cached copy).
+  function layer(name, seed, y = 0) {
+    const mesh = shapes();
+    builders[name](y, mesh, seed);
+    return mesh.finish();
+  }
+  // The cached base: input is the landscape seed only.
+  function base(seed, y = 0) {
+    return concat(baseOrder.map((name) => layer(name, seed, y)));
+  }
+
+  // Everything that depends on the hive: rebuilt on each expansion. Candidates come from stateless draws and are then
+  // filtered by the exclusions, so a moved trunk only removes or restores items, never reshuffles the others.
+  function near(world, seed) {
+    const { ground: y, trunk: [tx, tz], tree } = world;
+    const mesh = shapes();
+    const { triangle, tube, oval, disk, finish } = mesh;
+    const pick = (layerName, item, purpose) => draw(seed, layerName, item, purpose);
+    disk(tx + .25, y + .007, tz + .32, 1.44, .92, [.47, .60, .33]);
     for (let i = 0; i < 245; i++) {
-      const x = (random() - .5) * 32;
-      const z = (random() - .5) * 28;
+      const x = (pick("grass", i, 0) - .5) * 32;
+      const z = (pick("grass", i, 1) - .5) * 28;
       const { center, halfWidth } = riverSection(x);
       if (Math.abs(z - center) < halfWidth * 1.12 || Math.hypot(x - tx, z - tz) < .85) continue;
-      const tip = .12 + random() * .22;
-      const tint = i % 4 === 0 ? [.79, .81, .45] : shade(green, 1.03 + random() * .35);
+      const tip = .12 + pick("grass", i, 2) * .22;
+      const tint = i % 4 === 0 ? [.79, .81, .45] : shade(green, 1.03 + pick("grass", i, 3) * .35);
       triangle([x - .058, y + .013, z], [x + .06, y + .013, z], [x + .17, y + tip, z - .05], tint);
       triangle([x, y + .015, z - .06], [x, y + .015, z + .06], [x - .09, y + tip * .78, z + .15], tint);
       if (i % 8 === 0) oval([x + .19, y + .025, z - .15], [.14, .078, .11], [.75, .71, .53], 5);
@@ -257,9 +438,17 @@
     for (const { center, radii, tint, sides, turn } of tree.crowns) {
       oval(center, radii, tint, sides, turn);
     }
-    scenery.decorate(world, terrainMesh);
-
+    scenery.decorate(world, mesh, pick);
     return finish();
+  }
+
+  // The whole terrain as the renderer shows it: the base lifted to the ground exactly as the lift uniform does it
+  // (float32 add), then the near layer. Used by tests and measurement tools; the view uses base + near directly.
+  function terrain(world, worldSeed = landscapeSeed(0)) {
+    const lifted = base(worldSeed);
+    const lift = Math.fround(world.ground);
+    for (let i = 1; i < lifted.length; i += 10) lifted[i] += lift;
+    return concat([lifted, near(world, worldSeed)]);
   }
 
   function flowers(world, stateFlowers, capacity) {
@@ -328,8 +517,9 @@
     return { data, ceiling: world.sky + 4.4 };
   }
 
-  const landscape = Object.freeze({ terrain, flowers, clouds, rain, landscapeSeed, draw,
-    limits: Object.freeze({ plateInner, rimStart, plateRadius, mountainReach, mountainSink }) });
+  const landscape = Object.freeze({ terrain, base, near, layer, layerVersions, baseOrder, flowers, clouds, rain, landscapeSeed, draw,
+    limits: Object.freeze({ plateInner, rimStart, plateRadius, mountainReach, mountainSink, bloomClear,
+      bloomColours: Object.freeze([...bloomPalette, bloomCentre]) }) });
   if (typeof module === "object") module.exports = landscape;
   else globalThis.HiveLandscape = landscape;
 })();

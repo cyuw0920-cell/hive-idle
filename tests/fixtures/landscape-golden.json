@@ -1,0 +1,117 @@
+{
+ "base": {
+  "425": {
+   "meadow": {
+    "version": 1,
+    "vertices": 1728,
+    "hash": "2bf49a65"
+   },
+   "rim": {
+    "version": 1,
+    "vertices": 864,
+    "hash": "d422b511"
+   },
+   "mountains": {
+    "version": 1,
+    "vertices": 5250,
+    "hash": "30bd15d0"
+   },
+   "river": {
+    "version": 1,
+    "vertices": 9297,
+    "hash": "5f827358"
+   },
+   "clearings": {
+    "version": 1,
+    "vertices": 294,
+    "hash": "c3f2277d"
+   },
+   "blooms": {
+    "version": 1,
+    "vertices": 22902,
+    "hash": "eb25d62b"
+   }
+  },
+  "424242": {
+   "meadow": {
+    "version": 1,
+    "vertices": 1728,
+    "hash": "b2c7b7c7"
+   },
+   "rim": {
+    "version": 1,
+    "vertices": 864,
+    "hash": "f0c174dd"
+   },
+   "mountains": {
+    "version": 1,
+    "vertices": 5334,
+    "hash": "e60f5d88"
+   },
+   "river": {
+    "version": 1,
+    "vertices": 9297,
+    "hash": "5f827358"
+   },
+   "clearings": {
+    "version": 1,
+    "vertices": 294,
+    "hash": "c3f2277d"
+   },
+   "blooms": {
+    "version": 1,
+    "vertices": 24612,
+    "hash": "33cf947c"
+   }
+  },
+  "644649": {
+   "meadow": {
+    "version": 1,
+    "vertices": 1728,
+    "hash": "7b70c0b8"
+   },
+   "rim": {
+    "version": 1,
+    "vertices": 864,
+    "hash": "3aba285d"
+   },
+   "mountains": {
+    "version": 1,
+    "vertices": 5208,
+    "hash": "07569262"
+   },
+   "river": {
+    "version": 1,
+    "vertices": 9297,
+    "hash": "5f827358"
+   },
+   "clearings": {
+    "version": 1,
+    "vertices": 294,
+    "hash": "c3f2277d"
+   },
+   "blooms": {
+    "version": 1,
+    "vertices": 24315,
+    "hash": "3946edf7"
+   }
+  }
+ },
+ "near": {
+  "1/425": {
+   "version": 1,
+   "vertices": 15813,
+   "hash": "20f5f383"
+  },
+  "120/425": {
+   "version": 1,
+   "vertices": 15807,
+   "hash": "e8ba9422"
+  },
+  "192/424242": {
+   "version": 1,
+   "vertices": 15429,
+   "hash": "a67e3acf"
+  }
+ }
+}

@@ -12,6 +12,10 @@
     let nectarSignature;
     let shownCount = 0;
     let startedAt = -Infinity;
+    // GAME-038-A: one cached landscape base for the current save (input: landscape seed only), and which renderer and
+    // seed it was last uploaded to. Expansion keeps both; a new GL context or another save uploads it again.
+    let landscapeBase;
+    let baseShown;
     const overview = true;
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const duration = reducedMotion ? 0 : 850;
@@ -50,7 +54,13 @@
         const animate = layout === state.hive3d && cells.length > shownCount;
         scene = HiveWorld.create(cells);
         renderer.setCells(cells, animate && duration ? shownCount : cells.length, scene.portal);
-        renderer.setTerrain(HiveLandscape.terrain(scene, HiveLandscape.landscapeSeed(state.hive3d.seed)), scene.camera);
+        const landscapeSeed = HiveLandscape.landscapeSeed(state.hive3d.seed);
+        if (landscapeBase?.seed !== landscapeSeed) landscapeBase = { seed: landscapeSeed, data: HiveLandscape.base(landscapeSeed) };
+        if (baseShown?.renderer !== renderer || baseShown.seed !== landscapeSeed) {
+          renderer.setBase(landscapeBase.data);
+          baseShown = { renderer, seed: landscapeSeed };
+        }
+        renderer.setTerrain(HiveLandscape.near(scene, landscapeSeed), scene.camera);
         renderer.setAtmosphere([HiveLandscape.clouds(scene, false), HiveLandscape.clouds(scene, true)], HiveLandscape.rain(scene));
         nectarSignature = undefined;
         layout = state.hive3d;

@@ -41,6 +41,19 @@
     };
   }
 
+  // Ground-plane (x, z) of the flower and water targets. They never depend on the hive, so the cached landscape base
+  // layer (GAME-038-A) can place its clearings without a world.
+  function sites() {
+    return {
+      flowers: colony.flowerSites.map((site) => [(site.x - colony.home.x) * .033, (site.y - colony.home.y) * .036]),
+      water: colony.waterSites.map((site) => {
+        const x = (site.x - colony.home.x) * .033;
+        const { center, halfWidth } = riverSection(x);
+        return [x, center + halfWidth + .18];
+      }),
+    };
+  }
+
   function create(cells) {
     const centers = cells.map(space.center);
     const lowest = Math.min(...centers.map((point) => point[1]));
@@ -54,15 +67,11 @@
     const entrance = portal.point;
 
     // The array index is the same target ID used by Colony. Y is presentation-only.
+    const plane = sites();
     const flowers = colony.flowerSites.map((site, id) => ({
-      id, name: site.name,
-      bloom: [(site.x - colony.home.x) * .033, ground + .87 + id % 3 * .1, (site.y - colony.home.y) * .036],
+      id, name: site.name, bloom: [plane.flowers[id][0], ground + .87 + id % 3 * .1, plane.flowers[id][1]],
     }));
-    const waterSites = colony.waterSites.map((site) => {
-      const x = (site.x - colony.home.x) * .033;
-      const { center, halfWidth } = riverSection(x);
-      return [x, ground + .34, center + halfWidth + .18];
-    });
+    const waterSites = plane.water.map(([x, z]) => [x, ground + .34, z]);
     const sky = Math.max(3.2, highest + 1.02);
     const worldCenter = [Math.min(0, (trunk[0] + 5.3) * .38), (ground + Math.max(1.8, highest + .42)) * .5 - .45, .38];
     const hiveExtent = Math.max(...centers.map((point) =>
@@ -129,7 +138,7 @@
     }).filter(Boolean);
   }
 
-  const world = Object.freeze({ create, flightPoint, workers, riverSection });
+  const world = Object.freeze({ create, flightPoint, workers, riverSection, sites });
   if (typeof module === "object") module.exports = world;
   else globalThis.HiveWorld = world;
 })();

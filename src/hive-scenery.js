@@ -43,11 +43,10 @@
     });
   }
 
-  function decorate(world, { triangle, quad, tube, oval, disk }) {
+  // pick(layer, item, purpose) is the landscape's stateless draw (GAME-038-A): an excluded candidate never shifts another.
+  function decorate(world, { triangle, quad, tube, oval, disk }, pick) {
     const { ground: y, trunk } = world;
     const trees = treesFor(world);
-    let seed = 120242;
-    const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
     const keptClear = (x, z, radius) => Math.hypot(x - trunk[0], z - trunk[1]) < 1.8 + radius ||
       Math.hypot(x, z) < 1.8 + radius ||
       world.flowers.some(({ bloom: [fx, , fz] }) => Math.hypot(x - fx, z - fz) < 1.14 + radius) ||
@@ -70,12 +69,13 @@
         [s * .79, s * .72, s * .67], main, 7, turn + .9, 3);
     }
 
-    for (const [cx, cz, radius, color] of flowerPatches) {
+    for (const [patch, [cx, cz, radius, color]] of flowerPatches.entries()) {
       disk(cx, y + .010, cz, radius * .64, radius * .40, [.58, .71, .43], 9);
       for (let i = 0; i < 14; i++) {
-        const angle = random() * tau, distance = Math.sqrt(random()) * radius;
+        const item = patch * 14 + i;
+        const angle = pick("patches", item, 0) * tau, distance = Math.sqrt(pick("patches", item, 1)) * radius;
         const x = cx + Math.cos(angle) * distance, z = cz + Math.sin(angle) * distance * .69;
-        const h = .13 + random() * .16, r = .09 + random() * .07;
+        const h = .13 + pick("patches", item, 2) * .16, r = .09 + pick("patches", item, 3) * .07;
         const { center, halfWidth } = riverSection(x);
         if (keptClear(x, z, r) || Math.abs(z - center) < halfWidth * 1.26 + r) continue;
         triangle([x - .021, y, z], [x + .021, y, z], [x, y + h, z], stem);
@@ -91,11 +91,11 @@
     }
 
     for (let i = 0; i < 43; i++) {
-      const x = -22 + i * 1.04 + random() * .72;
+      const x = -22 + i * 1.04 + pick("reeds", i, 0) * .72;
       const { center, halfWidth } = riverSection(x);
-      const z = center + (i % 3 === 0 ? -1 : 1) * halfWidth * (1.23 + random() * .17);
+      const z = center + (i % 3 === 0 ? -1 : 1) * halfWidth * (1.23 + pick("reeds", i, 1) * .17);
       if (keptClear(x, z, .34)) continue;
-      const h = .17 + random() * .19;
+      const h = .17 + pick("reeds", i, 2) * .19;
       const tint = i % 4 ? [.43, .57, .32] : [.69, .70, .40];
       for (let n = 0; n < 4; n++) {
         const k = (n - 1.5) * .17;
@@ -158,7 +158,8 @@
     };
   }
 
-  const scenery = Object.freeze({ decorate, treesFor, treeBounds, butterflyPose, butterflies });
+  const scenery = Object.freeze({ decorate, treesFor, treeBounds, butterflyPose, butterflies,
+    treeSites: Object.freeze(treeSites.map((site) => Object.freeze([...site]))) });
   if (typeof module === "object") module.exports = scenery;
   else globalThis.HiveScenery = scenery;
 })();

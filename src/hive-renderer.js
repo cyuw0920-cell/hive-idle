@@ -19,13 +19,15 @@
       attribute float growing, dropTip, waterSurface, fade;
       uniform vec3 center, right, up, towardEye;
       uniform vec4 projection;
-      uniform float distance, growth, pointSize, rainClock, rainCeiling, riverTime, rimMode;
+      uniform float distance, growth, pointSize, rainClock, rainCeiling, riverTime, rimMode, lift;
       uniform mediump float weatherMode;
       uniform vec3 cloudOffset;
       varying vec3 tint;
       varying float eyeDepth, rim;
       void main() {
         vec3 point = position;
+        // GAME-038-A: the cached landscape base is built at ground 0 and lifted to the current ground here.
+        point.y += lift;
         rim = max(fade, 0.) * rimMode;
         // GAME-038-A: a far mountain sinks under the meadow once the camera has backed out to it (narrow screens at the
         // farthest zoom), so the camera never sits inside or right behind a peak. Its direction is in dropTip, the camera
@@ -104,11 +106,12 @@
     gl.deleteShader(fragmentShader);
     gl.useProgram(program);
     const uniforms = Object.fromEntries(["center", "right", "up", "towardEye", "projection", "distance", "growth", "pointSize", "beeMode", "haze",
-      "weatherMode", "rainClock", "rainCeiling", "cloudOffset", "opacity", "cloudCover", "riverTime", "rimMode", "fogColor", "fogRange", "light"]
+      "weatherMode", "rainClock", "rainCeiling", "cloudOffset", "opacity", "cloudCover", "riverTime", "rimMode", "fogColor", "fogRange", "light", "lift"]
       .map((name) => [name, gl.getUniformLocation(program, name)]));
     const buffer = gl.createBuffer();
     const beeBuffer = gl.createBuffer();
     const terrainBuffer = gl.createBuffer();
+    const baseBuffer = gl.createBuffer();
     const wildlifeBuffer = gl.createBuffer();
     const flowerBuffer = gl.createBuffer();
     const cloudBuffers = [gl.createBuffer(), gl.createBuffer()];
@@ -128,6 +131,7 @@
     let bounds;
     let worldBounds;
     let terrainVertices = 0;
+    let baseVertices = 0;
     let flowerVertices = 0;
     let atmosphere;
     let wildlifeBytes = 0;
@@ -141,6 +145,11 @@
     function setTerrain(data, framing) {
       terrainVertices = upload(terrainBuffer, data, gl.STATIC_DRAW);
       worldBounds = framing;
+    }
+
+    // The landscape base layers (seed only, ground 0). Uploaded once per save and per GL context, not on expansion.
+    function setBase(data) {
+      baseVertices = upload(baseBuffer, data, gl.STATIC_DRAW);
     }
 
     function setFlowers(data) {
@@ -245,6 +254,14 @@
       gl.uniform1f(uniforms.pointSize, Math.min(26, Math.max(12, 17 * Math.sqrt(zoom))) * dpr);
       gl.uniform1f(uniforms.beeMode, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      if (baseVertices && worldBounds) {
+        bind(baseBuffer);
+        gl.uniform1f(uniforms.rimMode, 1);
+        gl.uniform1f(uniforms.lift, worldBounds.ground);
+        gl.drawArrays(gl.TRIANGLES, 0, baseVertices);
+        gl.uniform1f(uniforms.lift, 0);
+        gl.uniform1f(uniforms.rimMode, 0);
+      }
       if (terrainVertices) {
         bind(terrainBuffer);
         gl.uniform1f(uniforms.rimMode, 1);
@@ -266,7 +283,7 @@
       if (atmosphere && weather) drawAtmosphere(weather);
     }
 
-    return { setCells, setTerrain, setFlowers, setAtmosphere, draw };
+    return { setCells, setTerrain, setBase, setFlowers, setAtmosphere, draw };
   }
 
   globalThis.HiveRenderer = Object.freeze({ create });
