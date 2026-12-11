@@ -189,3 +189,206 @@ test("landscape flowers are lower, smaller and paler than the functional flowers
     }
   }
 });
+
+// GAME-038-A: the far mountains are drawn with back-face culling (SwiftShader rasterizes hidden back faces at full cost).
+test("closed solids come last in the base and every mountain face is wound outward, so culling only hides back halves", () => {
+  const solids = landscape.closedSolids;
+  assert.deepEqual(landscape.baseOrder.slice(-solids.length), [...solids]);
+  for (const hiveSeed of [...seeds, 1, 7, 99, 2024]) {
+    const seed = landscape.landscapeSeed(hiveSeed);
+    const { data, solidFrom } = landscape.baseParts(seed);
+    assert.deepEqual(data, landscape.base(seed));
+    const flat = landscape.baseOrder.filter((name) => !solids.includes(name)).reduce((total, name) => total + landscape.layer(name, seed).length / 10, 0);
+    assert.equal(solidFrom, flat);
+    assert.equal(data.length - solidFrom * 10, solids.reduce((total, name) => total + landscape.layer(name, seed).length, 0));
+    const d = landscape.layer("mountains", seed);
+    // Each mountain's vertices share its direction (slot 6); its apex is the highest of them.
+    const apex = new Map();
+    for (let i = 0; i < d.length; i += 10) if (!apex.has(d[i + 6]) || d[i + 1] > apex.get(d[i + 6])[1]) apex.set(d[i + 6], [d[i], d[i + 1], d[i + 2]]);
+    for (let t = 0; t < d.length; t += 30) {
+      const [a, b, c] = [0, 10, 20].map((o) => [d[t + o], d[t + o + 1], d[t + o + 2]]);
+      const u = b.map((v, i) => v - a[i]), v = c.map((x, i) => x - a[i]);
+      const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const [ax, , az] = apex.get(d[t + 6]);
+      const outward = [(a[0] + b[0] + c[0]) / 3 - ax, (a[2] + b[2] + c[2]) / 3 - az];
+      // One winding for every culled solid: -normal points away from the axis. The renderer draws this winding as the
+      // front face (gl.frontFace(CW)); checked pixel for pixel against unculled rendering.
+      assert.ok(-(normal[0] * outward[0] + normal[2] * outward[1]) > 0, `seed ${hiveSeed}: an inward-wound mountain face`);
+    }
+  }
+});
+
+// Winding of the shape helpers the culled solids use: every non-degenerate face has the same outward winding as the
+// mountains (see the culling test above).
+const faceSigns = (data, centreOf) => {
+  const signs = [];
+  for (let t = 0; t < data.length; t += 30) {
+    const [a, b, c] = [0, 10, 20].map((o) => [data[t + o], data[t + o + 1], data[t + o + 2]]);
+    const u = b.map((v, i) => v - a[i]), v = c.map((x, i) => x - a[i]);
+    const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    if (Math.hypot(...normal) < 1e-9) continue;
+    const centroid = [0, 1, 2].map((i) => (a[i] + b[i] + c[i]) / 3), centre = centreOf(centroid);
+    signs.push(-normal.reduce((sum, n, i) => sum + n * (centroid[i] - centre[i]), 0) > 0);
+  }
+  return signs;
+};
+
+test("the solid shape helpers (oval, cone, outward tube) wind every face outward", () => {
+  const cases = [
+    [(m) => m.oval([1, 2, -1], [1.2, .8, 1], [.5, .6, .3], 6, .7, 3), () => [1, 2, -1]],
+    [(m) => m.oval([0, 2, 0], [.8, 1.1, .7], [.5, .6, .3], 5, 2.1, 2), () => [0, 2, 0]],
+    [(m) => m.cone([2, 1, 0], 1, [2, 3.5, 0], [.5, .6, .3], 6, .4), () => [2, 1.8, 0]],
+    [(m) => m.tube([0, -.1, 0], [0, 2, 0], .3, .1, [.5, .4, .3], 5, true), () => [0, .95, 0]],
+    [(m) => m.tube([0, -.1, 0], [0, 1.4, 0], .2, .1, [.5, .4, .3], 4, true), () => [0, .65, 0]],
+    [(m) => m.dome([1, .02, 2], [.4, .2, .3], [.6, .6, .5], [.5, .6, .4], 5, 1.1), () => [1, -.05, 2]],
+    [(m) => m.dome([1, .3, 2], [.2, .12, .2], [.6, .6, .5], [.5, .6, .4], 5, .4, true), () => [1, .34, 2]],
+    [(m) => m.tube([-1, .3, 0], [1.2, .28, .4], .3, .26, [.5, .4, .3], 7, true, true), () => [.1, .29, .2]],
+  ];
+  for (const [build, centre] of cases) {
+    const mesh = landscape.shapes();
+    build(mesh);
+    const signs = faceSigns(mesh.finish(), centre);
+    assert.ok(signs.length > 0 && signs.every(Boolean));
+  }
+});
+
+test("landscape trees stay between the grove radii, off every flight route and out of the default camera's view lines", () => {
+  const flight = require("../src/hive-flight");
+  const environment = require("../src/hive-environment");
+  const inside = (point, tree, ground, margin = 0) =>
+    Math.hypot(point[0] - tree.x, point[2] - tree.z) <= tree.reach + margin && point[1] >= ground - .1 && point[1] <= ground + tree.height + margin;
+  const treesBySeed = new Map();
+  for (const hiveSeed of [...seeds, 1, 7, 23, 99, 2024]) {
+    const trees = landscape.groveTrees(landscape.landscapeSeed(hiveSeed));
+    assert.ok(trees.length >= 12, `seed ${hiveSeed}: only ${trees.length} trees`);
+    for (const tree of trees) {
+      const radius = Math.hypot(tree.x, tree.z);
+      assert.ok(radius - tree.reach >= landscape.groveRange.inner && radius + tree.reach <= landscape.groveRange.outer);
+    }
+    treesBySeed.set(hiveSeed, trees);
+  }
+  for (const [count, hiveSeed] of [[1, 1], [19, 23], [50, 425], [96, 425], [96, 424242], [96, 644649], [192, 425], [192, 2024]]) {
+    const scene = world.create(space.layoutForCount(count, hiveSeed).cells);
+    const trees = treesBySeed.get(hiveSeed);
+    const targets = scene.flowers.map(({ bloom: [x, y, z] }) => [x, y + .25, z]).concat(scene.waterSites);
+    for (const target of targets) {
+      for (let lane = 0; lane < 7; lane++) {
+        for (const returning of [false, true]) {
+          const route = flight.plan(scene, target, lane, returning);
+          if (!route) continue; // TECH-001 (large nests): not this layer's concern
+          for (let sample = 0; sample <= 36; sample++) {
+            const point = flight.at(route, sample / 36);
+            assert.ok(!trees.some((tree) => inside(point, tree, scene.ground, .5)), `tree on a route at ${count}/${hiveSeed}`);
+          }
+        }
+      }
+    }
+    // The default camera (yaw -.71, pitch .61, zoom 1) on desktop and phone sees the entrance and every flower.
+    for (const aspect of [1440 / 900, 375 / 812]) {
+      const view = environment.projection(scene.camera, { pitch: .61, zoom: 1 }, aspect);
+      const sy = Math.sin(-.71), cy = Math.cos(-.71), sp = Math.sin(view.pitch), cp = Math.cos(view.pitch);
+      const eye = scene.camera.center.map((value, axis) => value + [sy * cp, sp, cy * cp][axis] * view.distance);
+      for (const target of [scene.entrance, ...scene.flowers.map(({ bloom }) => bloom)]) {
+        for (let step = 0; step <= 200; step++) {
+          const point = eye.map((value, axis) => value + (target[axis] - value) * step / 200);
+          assert.ok(!trees.some((tree) => inside(point, tree, scene.ground, .3)), `a tree hides the default view at ${count}/${hiveSeed}`);
+        }
+      }
+    }
+  }
+});
+
+test("river bank scenery keeps clear of the water sites, flowers and routes; stones in the water stand at least .12 high", () => {
+  const flight = require("../src/hive-flight");
+  const plane = world.sites();
+  for (const hiveSeed of [...seeds, 1, 7, 23]) {
+    const seed = landscape.landscapeSeed(hiveSeed);
+    const bank = [landscape.layer("riverbank", seed), landscape.layer("stones", seed)];
+    assert.ok(bank[0].length > 0 && bank[1].length > 0);
+    for (const data of bank) {
+      for (let i = 0; i < data.length; i += 10) {
+        for (const [wx, wz] of plane.water) assert.ok(Math.hypot(data[i] - wx, data[i + 2] - wz) >= landscape.bankRange.water);
+        for (const [fx, fz] of plane.flowers) assert.ok(Math.hypot(data[i] - fx, data[i + 2] - fz) >= landscape.limits.bloomClear);
+      }
+    }
+    // Every stone is one five-sided dome (45 vertices); its highest vertex is the apex above its centre. A stone centred
+    // over the water band must stand .12 above the ground.
+    const stones = bank[1];
+    assert.equal(stones.length % 450, 0);
+    let inWater = 0;
+    for (let k = 0; k < stones.length; k += 450) {
+      let apex = [0, -Infinity, 0];
+      for (let i = k; i < k + 450; i += 10) if (stones[i + 1] > apex[1]) apex = [stones[i], stones[i + 1], stones[i + 2]];
+      const { center, halfWidth } = world.riverSection(apex[0]);
+      if (Math.abs(apex[2] - center) < halfWidth * .96) { inWater++; assert.ok(apex[1] >= landscape.bankRange.inWaterTop); }
+    }
+    assert.ok(inWater > 0, `seed ${hiveSeed}: no stone in the water`);
+    for (const [count, layoutSeed] of [[1, 1], [50, 425], [96, 644649], [192, hiveSeed]]) {
+      const scene = world.create(space.layoutForCount(count, layoutSeed).cells);
+      const targets = scene.flowers.map(({ bloom: [x, y, z] }) => [x, y + .25, z]).concat(scene.waterSites);
+      for (const target of targets) {
+        for (let lane = 0; lane < 7; lane += 3) {
+          for (const returning of [false, true]) {
+            const route = flight.plan(scene, target, lane, returning);
+            if (!route) continue;
+            for (let sample = 0; sample <= 36; sample++) {
+              const point = flight.at(route, sample / 36);
+              if (point[1] - scene.ground > 1) continue;
+              for (const data of bank) {
+                for (let i = 0; i < data.length; i += 10) {
+                  assert.ok(Math.hypot(point[0] - data[i], point[2] - data[i + 2]) > .6 || point[1] - scene.ground > data[i + 1] + .1, "bank scenery on a route");
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test("fallen logs and mushrooms appear by seed, off every target, route, river, trunk range and tree", () => {
+  const flight = require("../src/hive-flight");
+  const scenery = require("../src/hive-scenery");
+  const plane = world.sites();
+  let withLogs = 0;
+  for (let hiveSeed = 1; hiveSeed <= 40; hiveSeed++) {
+    const seed = landscape.landscapeSeed(hiveSeed);
+    const spots = landscape.logSpots(seed);
+    const data = landscape.layer("logs", seed);
+    assert.equal(spots.length > 0, data.length > 0);
+    if (spots.length) withLogs++;
+    const trees = landscape.groveTrees(seed);
+    for (let i = 0; i < data.length; i += 10) {
+      const [x, y, z] = [data[i], data[i + 1], data[i + 2]];
+      assert.ok(y < 1, "logs and mushrooms stay low");
+      for (const [fx, fz] of plane.flowers) assert.ok(Math.hypot(x - fx, z - fz) >= landscape.limits.bloomClear);
+      for (const [wx, wz] of plane.water) assert.ok(Math.hypot(x - wx, z - wz) >= landscape.bankRange.water);
+      const { center, halfWidth } = world.riverSection(x);
+      assert.ok(Math.abs(z - center) > halfWidth * 1.26, "logs stay out of the river and its banks");
+      assert.ok(!(x > -11 && x < -2.5 && z > -5.2 && z < -.4), "logs stay out of the trunk's range");
+      assert.ok(Math.hypot(x, z) > 4.5);
+      for (const [tx, tz, size] of scenery.treeSites) assert.ok(Math.hypot(x - tx, z - tz) > 1.86 * size);
+      for (const tree of trees) assert.ok(Math.hypot(x - tree.x, z - tree.z) > tree.reach);
+    }
+    if (hiveSeed > 8) continue;
+    for (const [count, layoutSeed] of [[1, 1], [96, 425], [192, hiveSeed]]) {
+      const scene = world.create(space.layoutForCount(count, layoutSeed).cells);
+      for (const target of scene.flowers.map(({ bloom: [x, y, z] }) => [x, y + .25, z]).concat(scene.waterSites)) {
+        for (let lane = 0; lane < 7; lane += 3) {
+          for (const returning of [false, true]) {
+            const route = flight.plan(scene, target, lane, returning);
+            if (!route) continue;
+            for (let sample = 0; sample <= 36; sample++) {
+              const point = flight.at(route, sample / 36);
+              for (let i = 0; i < data.length; i += 10) {
+                assert.ok(Math.hypot(point[0] - data[i], point[2] - data[i + 2]) > .6 || point[1] - scene.ground > data[i + 1] + .1, "a log on a route");
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.ok(withLogs >= 30, `only ${withLogs} of 40 seeds have a fallen log`);
+});

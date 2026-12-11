@@ -45,8 +45,12 @@
   // rebuilds them. The near layer (support tree, trunk patch, grass, side trees, patches, reeds, stones) depends on the
   // hive and is rebuilt on every expansion. Bump a layer's version whenever its output changes on purpose, and refresh
   // its golden snapshot in tests/fixtures/landscape-golden.json; a new layer must leave every other snapshot untouched.
-  const layerVersions = Object.freeze({ meadow: 1, rim: 1, mountains: 1, river: 1, clearings: 1, blooms: 1, near: 1 });
-  const baseOrder = Object.freeze(["meadow", "rim", "mountains", "river", "clearings", "blooms"]);
+  const layerVersions = Object.freeze({ meadow: 1, rim: 1, mountains: 1, river: 1, clearings: 1, blooms: 1, riverbank: 1, stones: 1, logs: 1, groves: 1, near: 2 });
+  // Closed solids (landscape trees, far mountains) come last: the renderer draws them with back-face culling, so their
+  // hidden back halves are not rasterized, and a camera that drifts into a trunk or crown sees through it instead of a
+  // wall. Moving them after the flat layers changes no pixel (nothing is coplanar). Every face must be wound outward.
+  const baseOrder = Object.freeze(["meadow", "rim", "river", "clearings", "blooms", "riverbank", "stones", "logs", "groves", "mountains"]);
+  const closedSolids = Object.freeze(["stones", "logs", "groves", "mountains"]);
 
   // Landscape flower meadow (GAME-038-A 1.5): pure scenery, never part of the simulation. Low-saturation colours, all
   // smaller and lower than the functional flowers. Kept clear (static, so the layer stays seed-only): every functional
@@ -58,7 +62,9 @@
   const bloomCentre = [.94, .88, .69];
   const trunkZone = { x0: -11, x1: -2.5, z0: -5.2, z1: -.4 };
 
-  function shapes() {
+  // split: ovals (closed, wound outward) go to a second segment after everything else, drawn with back-face culling.
+  function shapes(split = false) {
+    const solids = split ? shapes() : null;
     // Vertices go straight into a growing Float32Array (same values as a plain array converted at the end, without the
     // spread pushes: the near layer is rebuilt on every expansion, GAME-038-A budget <= 2 ms).
     let data = new Float32Array(4096 * 10), size = 0;
@@ -82,7 +88,8 @@
       triangle(a, b, c, tint, water);
       triangle(a, c, d, tint, water);
     }
-    function tube(start, end, startRadius, endRadius, tint, sides = 8) {
+    // outward: wind every face outward (front faces seen from outside), for the culled closed solids of the base.
+    function tube(start, end, startRadius, endRadius, tint, sides = 8, outward = false, startCap = false) {
       const axis = unit(end.map((value, i) => value - start[i]));
       const u = unit(cross(axis, Math.abs(axis[1]) > .9 ? [1, 0, 0] : [0, 1, 0]));
       const v = cross(axis, u);
@@ -93,11 +100,18 @@
       for (let i = 0; i < sides; i++) {
         const a = ring(start, startRadius, i), b = ring(start, startRadius, i + 1);
         const c = ring(end, endRadius, i + 1), d = ring(end, endRadius, i);
-        quad(a, b, c, d, shade(tint, .92 + .15 * Math.cos(i / sides * tau + .35)));
-        triangle(end, d, c, shade(tint, 1.12));
+        if (outward) {
+          quad(a, d, c, b, shade(tint, .92 + .15 * Math.cos(i / sides * tau + .35)));
+          triangle(end, c, d, shade(tint, 1.12));
+          if (startCap) triangle(start, a, b, shade(tint, 1.12));
+        } else {
+          quad(a, b, c, d, shade(tint, .92 + .15 * Math.cos(i / sides * tau + .35)));
+          triangle(end, d, c, shade(tint, 1.12));
+        }
       }
     }
     function oval(center, radii, tint, sides = 8, turn = 0, bands = 4) {
+      if (solids) return solids.oval(center, radii, tint, sides, turn, bands);
       const [x, y, z] = center;
       const [rx, ry, rz] = radii;
       const point = (index, latitude) => {
@@ -116,6 +130,30 @@
         }
       }
     }
+    // A low dome (stone): open bottom, which always sits in the ground or the water; wound outward. low/high: lower ring
+    // and cap colours (a mossy top).
+    // closed: add a flat underside (a mushroom cap seen from a low camera).
+    function dome(center, radii, low, high, sides = 5, turn = 0, closed = false) {
+      const [x, y, z] = center, [rx, ry, rz] = radii;
+      const point = (i, latitude) => {
+        const a = i / sides * tau;
+        const dx = Math.cos(a) * Math.cos(latitude) * rx, dz = Math.sin(a) * Math.cos(latitude) * rz;
+        return [x + dx * Math.cos(turn) - dz * Math.sin(turn), y + ry * Math.sin(latitude), z + dx * Math.sin(turn) + dz * Math.cos(turn)];
+      };
+      for (let i = 0; i < sides; i++) {
+        quad(point(i, 0), point(i + 1, 0), point(i + 1, .8), point(i, .8), shade(low, .86 + .1 * Math.cos(i / sides * tau + .3)));
+        triangle(point(i, .8), point(i + 1, .8), [x, y + ry, z], high);
+        if (closed) triangle(point(i + 1, 0), point(i, 0), center, shade(low, .78));
+      }
+    }
+    // A closed upright cone (base cap included), wound outward.
+    function cone(base, radius, apex, tint, sides = 6, turn = 0) {
+      const ring = (i) => [base[0] + radius * Math.cos(turn + i / sides * tau), base[1], base[2] + radius * Math.sin(turn + i / sides * tau)];
+      for (let i = 0; i < sides; i++) {
+        triangle(ring(i), ring(i + 1), apex, shade(tint, .86 + .2 * Math.cos(turn + i / sides * tau + .35)));
+        triangle(ring(i + 1), ring(i), base, shade(tint, .72));
+      }
+    }
     function disk(x, y, z, rx, rz, tint, sides = 14) {
       const point = (i) => [x + rx * Math.cos(i / sides * tau), y, z + rz * Math.sin(i / sides * tau)];
       for (let i = 0; i < sides; i++) triangle([x, y, z], point(i), point(i + 1), tint);
@@ -128,7 +166,10 @@
     function peak(points, tint, angle, reach) {
       points.forEach((point) => vertex(point, tint, angle, 0, -reach));
     }
-    return { triangle, quad, tube, oval, disk, faded, peak, finish: () => data.slice(0, size) };
+    const finish = () => (solids ? concat([data.subarray(0, size), solids.finish()]) : data.slice(0, size));
+    // The mesh and the first vertex of its culled solids segment.
+    const parts = () => ({ solidFrom: size / 10, data: finish() });
+    return { triangle, quad, tube, oval, cone, dome, disk, faded, peak, finish, parts };
   }
 
   function river(y, { quad, disk, oval }) {
@@ -388,7 +429,166 @@
     for (const [x, z] of sites.flowers) disk(x, y + .008, z, .83, .52, [.53, .68, .36]);
   }
 
-  const builders = { meadow, rim: groundRing, mountains, river, clearings, blooms };
+  // Multi-colour landscape trees (GAME-038-A 1.6): pure scenery, seed-only, never flight obstacles. Groves of 1-4 trees
+  // between R 22 and R 60: every flight route of the fixed layouts stays within R 14.3, and the hand-placed side trees
+  // (treesFor, unchanged) end near R 21. Kept out of the river and of a wedge around the default camera bearing, so the
+  // default view of the entrance and the functional flowers stays open (tested with the real camera).
+  const treePalette = [[.45, .62, .34], [.38, .56, .36], [.53, .67, .35], [.64, .72, .40], [.90, .72, .76], [.75, .67, .84],
+    [.80, .57, .67], [.68, .48, .42], [.80, .62, .46]];
+  const treeWeights = [.17, .14, .14, .13, .10, .09, .08, .07, .08];
+  const defaultYaw = -.71; // HiveView's initial camera; towardEye on the ground plane is (sin yaw, cos yaw)
+  const cameraBearing = Math.atan2(Math.cos(defaultYaw), Math.sin(defaultYaw));
+  const groveRange = Object.freeze({ inner: 22, outer: 60, wedge: .6 });
+  function groveTrees(seed) {
+    const pick = (item, purpose) => draw(seed, "groves", item, purpose);
+    const trees = [];
+    for (let grove = 0; grove < 14; grove++) {
+      const angle = pick(grove * 8, 0) * tau, distance = 24 + 32 * pick(grove * 8, 1);
+      const count = 1 + Math.floor(pick(grove * 8, 2) * 4);
+      for (let j = 0; j < count; j++) {
+        const item = grove * 8 + 1 + j;
+        const a = pick(item, 0) * tau, offset = j ? 1.7 + 2.3 * pick(item, 1) : 0;
+        const x = Math.cos(angle) * distance + Math.cos(a) * offset, z = Math.sin(angle) * distance + Math.sin(a) * offset;
+        const radius = Math.hypot(x, z);
+        const size = (.85 + .55 * pick(item, 2)) * (1 + (radius - groveRange.inner) / 70);
+        const style = pick(item, 3) < .6 ? "round" : pick(item, 3) < .85 ? "cone" : "column";
+        const u = pick(item, 4);
+        let colour = 0;
+        for (let total = treeWeights[0]; u > total && colour < treeWeights.length - 1;) total += treeWeights[++colour];
+        const reach = { round: 1.55, cone: 1.15, column: .8 }[style] * size;
+        const height = { round: 3.6, cone: 4.6, column: 4.4 }[style] * size * (.85 + .3 * pick(item, 5));
+        const off = Math.abs(((Math.atan2(z, x) - cameraBearing) % tau + tau + Math.PI) % tau - Math.PI);
+        const { center, halfWidth } = riverSection(x);
+        if (radius - reach < groveRange.inner || radius + reach > groveRange.outer || off < groveRange.wedge ||
+          Math.abs(z - center) < halfWidth * 1.26 + reach + .5) continue;
+        trees.push(Object.freeze({ x, z, size, style, reach, height, colour: treePalette[colour],
+          girth: .8 + .5 * pick(item, 6), turn: pick(item, 7) * tau }));
+      }
+    }
+    return trees;
+  }
+  function groves(y, { tube, oval, cone }, seed) {
+    const bark = [.55, .40, .28];
+    for (const { x, z, size: s, style, height: h, colour, girth, turn } of groveTrees(seed)) {
+      const at = (dy) => [x, y + dy, z];
+      if (style === "round") {
+        tube(at(-.1), at(h * .45), .17 * s * girth, .09 * s * girth, bark, 5, true);
+        oval(at(h * .62), [1.3 * s, h * .3, 1.2 * s], colour, 6, turn, 3);
+        oval([x + Math.cos(turn) * .7 * s, y + h * .76, z + Math.sin(turn) * .7 * s], [.85 * s, h * .22, .8 * s], shade(colour, 1.08), 5, turn, 2);
+      } else if (style === "cone") {
+        tube(at(-.1), at(h * .3), .13 * s * girth, .07 * s * girth, bark, 4, true);
+        cone(at(h * .18), 1.1 * s, at(h * .72), colour, 6, turn);
+        cone(at(h * .5), .78 * s, at(h), shade(colour, 1.08), 6, turn + .5);
+      } else {
+        tube(at(-.1), at(h * .3), .12 * s * girth, .07 * s * girth, bark, 4, true);
+        oval(at(h * .5), [.9 * s, .95 * s, .85 * s], colour, 6, turn, 3);
+        oval(at(h * .5 + 1.25 * s), [.68 * s, .72 * s, .64 * s], shade(colour, 1.08), 6, turn + .6, 3);
+      }
+    }
+  }
+
+  // River bank scenery (GAME-038-A 1.7): pure scenery along the fixed river, seed-only. The river and the water sites
+  // are unchanged; water sites, functional flowers and the hive centre stay clear. Stones in the water keep their tops at
+  // least .12 above the ground, for 038-B's water surface.
+  const bankRange = Object.freeze({ water: 2.2, reach: 62, inWaterTop: .12 });
+  const bankClear = (x, z, r) => Math.hypot(x, z) + r < bankRange.reach && Math.hypot(x, z) > 2.4 + r &&
+    sites.water.every(([wx, wz]) => Math.hypot(x - wx, z - wz) > bankRange.water + r) &&
+    sites.flowers.every(([fx, fz]) => Math.hypot(x - fx, z - fz) > bloomClear + r);
+  function riverbank(y, { triangle }, seed) {
+    const pick = (item, purpose) => draw(seed, "riverbank", item, purpose);
+    for (let i = 0; i < 150; i++) {
+      const x = -62 + i * 124 / 150 + pick(i, 0) * .8;
+      const { center, halfWidth } = riverSection(x);
+      const z = center + (pick(i, 1) < .5 ? -1 : 1) * halfWidth * (1.12 + .4 * pick(i, 2));
+      if (!bankClear(x, z, .45)) continue;
+      const kind = pick(i, 3);
+      if (kind < .45) { // reeds
+        const h = .3 + .35 * pick(i, 4), tint = pick(i, 5) < .3 ? [.69, .70, .42] : [.45, .58, .33];
+        const lean = (pick(i, 6) - .5) * .2;
+        for (let n = 0; n < 4; n++) {
+          const k = (n - 1.5) * .12;
+          triangle([x + k - .03, y + .02, z], [x + k + .03, y + .02, z + .02], [x + k * 1.6 + lean, y + h * (1 - Math.abs(k)), z + .04], shade(tint, .9 + .07 * n));
+        }
+      } else if (kind < .8) { // bank grass
+        const h = .16 + .14 * pick(i, 4);
+        triangle([x - .07, y + .02, z], [x + .07, y + .02, z], [x + .12, y + h, z - .04], [.52, .66, .36]);
+        triangle([x, y + .02, z - .07], [x, y + .02, z + .07], [x - .08, y + h * .8, z + .1], [.58, .70, .40]);
+      } else { // gravel
+        for (let n = 0; n < 3; n++) {
+          const gx = x + (pick(i, 4 + n) - .5) * .6, gz = z + (pick(i, 7 + n) - .5) * .4, r = .05 + .04 * pick(i, 10 + n);
+          triangle([gx - r, y + .028, gz], [gx + r * .4, y + .03, gz + r * .8], [gx + r * .6, y + .03, gz - r], [.70, .70, .62]);
+        }
+      }
+    }
+  }
+  function stones(y, { dome }, seed) {
+    const pick = (item, purpose) => draw(seed, "stones", item, purpose);
+    const grey = [.62, .64, .57], pale = [.71, .72, .65], moss = [.50, .62, .38];
+    for (let i = 0; i < 30; i++) { // mossy bank stones
+      const x = -60 + i * 4 + pick(i, 0) * 2.5;
+      const { center, halfWidth } = riverSection(x);
+      const z = center + (pick(i, 1) < .5 ? -1 : 1) * halfWidth * (1.05 + .3 * pick(i, 2));
+      const r = .25 + .3 * pick(i, 3);
+      if (!bankClear(x, z, r)) continue;
+      const mossy = pick(i, 4) < .6;
+      dome([x, y + .01, z], [r, r * (.45 + .2 * pick(i, 5)), r * (.7 + .25 * pick(i, 6))], mossy ? grey : pale, mossy ? moss : pale, 5, pick(i, 7) * tau);
+    }
+    for (let i = 0; i < 12; i++) { // stones in the water
+      const x = -50 + i * 8.5 + pick(30 + i, 0) * 4;
+      const { center, halfWidth } = riverSection(x);
+      const z = center + (pick(30 + i, 1) - .5) * 1.5 * halfWidth;
+      const r = .18 + .14 * pick(30 + i, 2);
+      if (!bankClear(x, z, r)) continue;
+      const top = bankRange.inWaterTop + .04 + .08 * pick(30 + i, 3);
+      dome([x, y + .02, z], [r, top - .02, r * .75], [.56, .59, .56], pick(30 + i, 4) < .4 ? moss : [.64, .66, .62], 5, pick(30 + i, 5) * tau);
+    }
+  }
+
+  // Fallen logs with moss and colourful mushrooms (GAME-038-A 1.8): pure scenery, no life cycle or resource. The seed
+  // decides whether each log appears, where, and the mushrooms' number and colours. Kept off the flower and water
+  // targets, the river, the trunk's range, the side-tree sites, the grove trees and the hive centre.
+  const mushroomPalette = [[.88, .54, .52], [.92, .68, .46], [.93, .84, .56], [.79, .68, .87], [.92, .68, .75], [.66, .73, .89]];
+  function logSpots(seed) {
+    const pick = (item, purpose) => draw(seed, "logs", item, purpose);
+    const trees = groveTrees(seed);
+    const free = (x, z, r) => bankClear(x, z, r) && Math.hypot(x, z) > 5 + r &&
+      Math.abs(z - riverSection(x).center) > riverSection(x).halfWidth * 1.3 + r &&
+      !(x > trunkZone.x0 - r && x < trunkZone.x1 + r && z > trunkZone.z0 - r && z < trunkZone.z1 + r) &&
+      scenery.treeSites.every(([tx, tz, size]) => Math.hypot(x - tx, z - tz) > 1.9 * size + r) &&
+      trees.every((tree) => Math.hypot(x - tree.x, z - tree.z) > tree.reach + r);
+    const spots = [];
+    for (let k = 0; k < 8; k++) {
+      if (pick(k, 0) > .6) continue;
+      const angle = pick(k, 1) * tau, radius = 9 + 21 * pick(k, 2), length = 2.2 + 1.6 * pick(k, 3);
+      const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
+      if (free(x, z, length / 2 + .9)) spots.push({ item: k, x, z, length, heading: pick(k, 4) * tau, girth: .3 + .14 * pick(k, 5) });
+      if (spots.length === 3) break;
+    }
+    return spots;
+  }
+  function logs(y, { tube, oval, dome }, seed) {
+    const pick = (item, purpose) => draw(seed, "logs", item, purpose);
+    const bark = [.62, .48, .36], moss = [.52, .66, .38];
+    for (const { item, x, z, length, heading, girth } of logSpots(seed)) {
+      const dx = Math.cos(heading) * length / 2, dz = Math.sin(heading) * length / 2;
+      tube([x - dx, y + girth * .92, z - dz], [x + dx, y + girth * .86, z + dz], girth, girth * .88, bark, 7, true, true);
+      for (let m = 0; m < 2; m++) {
+        const t = (pick(item, 10 + m) - .5) * .7;
+        oval([x + dx * t * 2, y + girth * 1.75, z + dz * t * 2], [.32 * girth / .25, .07, .2], shade(moss, .95 + .1 * m), 5, heading, 2);
+      }
+      const count = 3 + Math.floor(pick(item, 6) * 5), colour = mushroomPalette[Math.floor(pick(item, 7) * mushroomPalette.length)];
+      for (let n = 0; n < count; n++) {
+        const along = (pick(item, 20 + n) - .5) * length, side = (pick(item, 30 + n) < .5 ? -1 : 1) * (girth + .12 + .25 * pick(item, 40 + n));
+        const mx = x + Math.cos(heading) * along - Math.sin(heading) * side, mz = z + Math.sin(heading) * along + Math.cos(heading) * side;
+        const h = .2 + .22 * pick(item, 50 + n), r = .13 + .12 * pick(item, 60 + n);
+        const tint = pick(item, 70 + n) < .75 ? colour : mushroomPalette[Math.floor(pick(item, 80 + n) * mushroomPalette.length)];
+        tube([mx, y - .02, mz], [mx, y + h, mz], r * .32, r * .26, [.93, .90, .82], 3, true);
+        dome([mx, y + h, mz], [r, r * .62, r], tint, shade(tint, 1.06), 5, pick(item, 90 + n) * tau, true);
+      }
+    }
+  }
+
+  const builders = { meadow, rim: groundRing, mountains, river, clearings, blooms, riverbank, stones, logs, groves };
   function concat(parts) {
     const out = new Float32Array(parts.reduce((total, part) => total + part.length, 0));
     let offset = 0;
@@ -406,14 +606,25 @@
   }
   // The cached base: input is the landscape seed only.
   function base(seed, y = 0) {
-    return concat(baseOrder.map((name) => layer(name, seed, y)));
+    return baseParts(seed, y).data;
+  }
+  // The base plus the first vertex of its closed solids (drawn with back-face culling).
+  function baseParts(seed, y = 0) {
+    const parts = baseOrder.map((name) => layer(name, seed, y));
+    let solidFrom = 0;
+    baseOrder.forEach((name, index) => { if (!closedSolids.includes(name)) solidFrom += parts[index].length / 10; });
+    return { data: concat(parts), solidFrom };
   }
 
   // Everything that depends on the hive: rebuilt on each expansion. Candidates come from stateless draws and are then
   // filtered by the exclusions, so a moved trunk only removes or restores items, never reshuffles the others.
   function near(world, seed) {
+    return nearParts(world, seed).data;
+  }
+  // The near layer with its closed solids (crowns, stones: every oval) last, for back-face culling (GAME-038-A budget).
+  function nearParts(world, seed) {
     const { ground: y, trunk: [tx, tz], tree } = world;
-    const mesh = shapes();
+    const mesh = shapes(true);
     const { triangle, tube, oval, disk, finish } = mesh;
     const pick = (layerName, item, purpose) => draw(seed, layerName, item, purpose);
     disk(tx + .25, y + .007, tz + .32, 1.44, .92, [.47, .60, .33]);
@@ -439,7 +650,7 @@
       oval(center, radii, tint, sides, turn);
     }
     scenery.decorate(world, mesh, pick);
-    return finish();
+    return mesh.parts();
   }
 
   // The whole terrain as the renderer shows it: the base lifted to the ground exactly as the lift uniform does it
@@ -517,7 +728,7 @@
     return { data, ceiling: world.sky + 4.4 };
   }
 
-  const landscape = Object.freeze({ terrain, base, near, layer, layerVersions, baseOrder, flowers, clouds, rain, landscapeSeed, draw,
+  const landscape = Object.freeze({ terrain, base, baseParts, shapes, groveTrees, groveRange, bankRange, logSpots, near, nearParts, layer, layerVersions, baseOrder, closedSolids, flowers, clouds, rain, landscapeSeed, draw,
     limits: Object.freeze({ plateInner, rimStart, plateRadius, mountainReach, mountainSink, bloomClear,
       bloomColours: Object.freeze([...bloomPalette, bloomCentre]) }) });
   if (typeof module === "object") module.exports = landscape;

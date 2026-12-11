@@ -128,10 +128,13 @@
     }
     gl.clearColor(0, 0, 0, 0);
     gl.enable(gl.DEPTH_TEST);
+    // GAME-038-A: with this projection, the outside faces of the landscape's closed solids (wound like oval) reach the
+    // screen clockwise; only those solids are drawn with CULL_FACE on (verified pixel for pixel against no culling).
+    gl.frontFace(gl.CW);
     let bounds;
     let worldBounds;
-    let terrainVertices = 0;
-    let baseVertices = 0;
+    let terrainVertices = 0, terrainSolidFrom = 0;
+    let baseVertices = 0, baseSolidFrom = 0;
     let flowerVertices = 0;
     let atmosphere;
     let wildlifeBytes = 0;
@@ -142,14 +145,18 @@
       return data.length / floatsPerVertex;
     }
 
-    function setTerrain(data, framing) {
+    // solidFrom: first vertex of the near layer's closed solids (crowns, stones), drawn with back-face culling.
+    function setTerrain(data, framing, solidFrom = data.length / floatsPerVertex) {
       terrainVertices = upload(terrainBuffer, data, gl.STATIC_DRAW);
+      terrainSolidFrom = Math.min(solidFrom, terrainVertices);
       worldBounds = framing;
     }
 
     // The landscape base layers (seed only, ground 0). Uploaded once per save and per GL context, not on expansion.
-    function setBase(data) {
+    // solidFrom: first vertex of the closed solids (far mountains), drawn with back-face culling.
+    function setBase(data, solidFrom = data.length / floatsPerVertex) {
       baseVertices = upload(baseBuffer, data, gl.STATIC_DRAW);
+      baseSolidFrom = Math.min(solidFrom, baseVertices);
     }
 
     function setFlowers(data) {
@@ -258,14 +265,24 @@
         bind(baseBuffer);
         gl.uniform1f(uniforms.rimMode, 1);
         gl.uniform1f(uniforms.lift, worldBounds.ground);
-        gl.drawArrays(gl.TRIANGLES, 0, baseVertices);
+        gl.drawArrays(gl.TRIANGLES, 0, baseSolidFrom);
+        if (baseVertices > baseSolidFrom) {
+          gl.enable(gl.CULL_FACE);
+          gl.drawArrays(gl.TRIANGLES, baseSolidFrom, baseVertices - baseSolidFrom);
+          gl.disable(gl.CULL_FACE);
+        }
         gl.uniform1f(uniforms.lift, 0);
         gl.uniform1f(uniforms.rimMode, 0);
       }
       if (terrainVertices) {
         bind(terrainBuffer);
         gl.uniform1f(uniforms.rimMode, 1);
-        gl.drawArrays(gl.TRIANGLES, 0, terrainVertices);
+        gl.drawArrays(gl.TRIANGLES, 0, terrainSolidFrom);
+        if (terrainVertices > terrainSolidFrom) {
+          gl.enable(gl.CULL_FACE);
+          gl.drawArrays(gl.TRIANGLES, terrainSolidFrom, terrainVertices - terrainSolidFrom);
+          gl.disable(gl.CULL_FACE);
+        }
         gl.uniform1f(uniforms.rimMode, 0);
       }
       if (flowerVertices) {

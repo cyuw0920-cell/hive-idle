@@ -55,12 +55,13 @@
         scene = HiveWorld.create(cells);
         renderer.setCells(cells, animate && duration ? shownCount : cells.length, scene.portal);
         const landscapeSeed = HiveLandscape.landscapeSeed(state.hive3d.seed);
-        if (landscapeBase?.seed !== landscapeSeed) landscapeBase = { seed: landscapeSeed, data: HiveLandscape.base(landscapeSeed) };
+        if (landscapeBase?.seed !== landscapeSeed) landscapeBase = { seed: landscapeSeed, ...HiveLandscape.baseParts(landscapeSeed) };
         if (baseShown?.renderer !== renderer || baseShown.seed !== landscapeSeed) {
-          renderer.setBase(landscapeBase.data);
+          renderer.setBase(landscapeBase.data, landscapeBase.solidFrom);
           baseShown = { renderer, seed: landscapeSeed };
         }
-        renderer.setTerrain(HiveLandscape.near(scene, landscapeSeed), scene.camera);
+        const nearLayer = HiveLandscape.nearParts(scene, landscapeSeed);
+        renderer.setTerrain(nearLayer.data, scene.camera, nearLayer.solidFrom);
         renderer.setAtmosphere([HiveLandscape.clouds(scene, false), HiveLandscape.clouds(scene, true)], HiveLandscape.rain(scene));
         nectarSignature = undefined;
         layout = state.hive3d;

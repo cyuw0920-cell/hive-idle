@@ -11,11 +11,6 @@
     "vertices": 864,
     "hash": "d422b511"
    },
-   "mountains": {
-    "version": 1,
-    "vertices": 5250,
-    "hash": "30bd15d0"
-   },
    "river": {
     "version": 1,
     "vertices": 9297,
@@ -30,6 +25,31 @@
     "version": 1,
     "vertices": 22902,
     "hash": "eb25d62b"
+   },
+   "riverbank": {
+    "version": 1,
+    "vertices": 1200,
+    "hash": "e565ae39"
+   },
+   "stones": {
+    "version": 1,
+    "vertices": 1710,
+    "hash": "e1b853e2"
+   },
+   "logs": {
+    "version": 1,
+    "vertices": 1278,
+    "hash": "17eed255"
+   },
+   "groves": {
+    "version": 1,
+    "vertices": 5394,
+    "hash": "4b14b6e2"
+   },
+   "mountains": {
+    "version": 1,
+    "vertices": 5250,
+    "hash": "30bd15d0"
    }
   },
   "424242": {
@@ -42,11 +62,6 @@
     "version": 1,
     "vertices": 864,
     "hash": "f0c174dd"
-   },
-   "mountains": {
-    "version": 1,
-    "vertices": 5334,
-    "hash": "e60f5d88"
    },
    "river": {
     "version": 1,
@@ -62,6 +77,31 @@
     "version": 1,
     "vertices": 24612,
     "hash": "33cf947c"
+   },
+   "riverbank": {
+    "version": 1,
+    "vertices": 1305,
+    "hash": "fbbc6752"
+   },
+   "stones": {
+    "version": 1,
+    "vertices": 1890,
+    "hash": "e1faed13"
+   },
+   "logs": {
+    "version": 1,
+    "vertices": 0,
+    "hash": "811c9dc5"
+   },
+   "groves": {
+    "version": 1,
+    "vertices": 4602,
+    "hash": "23618365"
+   },
+   "mountains": {
+    "version": 1,
+    "vertices": 5334,
+    "hash": "e60f5d88"
    }
   },
   "644649": {
@@ -74,11 +114,6 @@
     "version": 1,
     "vertices": 864,
     "hash": "3aba285d"
-   },
-   "mountains": {
-    "version": 1,
-    "vertices": 5208,
-    "hash": "07569262"
    },
    "river": {
     "version": 1,
@@ -94,24 +129,49 @@
     "version": 1,
     "vertices": 24315,
     "hash": "3946edf7"
+   },
+   "riverbank": {
+    "version": 1,
+    "vertices": 1275,
+    "hash": "68f15748"
+   },
+   "stones": {
+    "version": 1,
+    "vertices": 1755,
+    "hash": "55d3a919"
+   },
+   "logs": {
+    "version": 1,
+    "vertices": 1917,
+    "hash": "fada9c64"
+   },
+   "groves": {
+    "version": 1,
+    "vertices": 5244,
+    "hash": "9d34d556"
+   },
+   "mountains": {
+    "version": 1,
+    "vertices": 5208,
+    "hash": "07569262"
    }
   }
  },
  "near": {
   "1/425": {
-   "version": 1,
+   "version": 2,
    "vertices": 15813,
-   "hash": "20f5f383"
+   "hash": "6ee91087"
   },
   "120/425": {
-   "version": 1,
+   "version": 2,
    "vertices": 15807,
-   "hash": "e8ba9422"
+   "hash": "b9f5acc6"
   },
   "192/424242": {
-   "version": 1,
+   "version": 2,
    "vertices": 15429,
-   "hash": "a67e3acf"
+   "hash": "22f36b13"
   }
  }
 }
