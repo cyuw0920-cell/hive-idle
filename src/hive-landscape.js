@@ -86,7 +86,11 @@
     function faded(points, fades, tints) {
       points.forEach((point, i) => data.push(...point, ...tints[i], 0, 0, fades[i], 0));
     }
-    return { triangle, quad, tube, oval, disk, faded, finish: () => new Float32Array(data) };
+    // A mountain face: slot 6 carries the peak's direction, slot 8 the negated camera reach at which the renderer sinks it.
+    function peak(points, tint, angle, reach) {
+      points.forEach((point) => data.push(...point, ...tint, angle, 0, -reach, 0));
+    }
+    return { triangle, quad, tube, oval, disk, faded, peak, finish: () => new Float32Array(data) };
   }
 
   function river(world, { quad, disk, oval }) {
@@ -150,7 +154,7 @@
   // Low-poly mountains in two staggered rows: smaller hills in front, big peaks behind, some sharp and some rounded.
   // Two big peaks sit where the river meets the ring so the water runs out under a mountain foot. Sizes are chosen so every
   // summit stays inside the far plane at any camera (tests/environment.test.cjs).
-  function mountains(y, { faded }, seed) {
+  function mountains(y, { peak }, seed) {
     const sun = unit([-.45, .78, .42]);
     const river = [Math.atan2(-11.8, 103), Math.atan2(-11.8, -103)];
     const nearRiver = (angle) => river.some((r) => Math.abs(Math.atan2(Math.sin(angle - r), Math.cos(angle - r))) < .13);
@@ -192,7 +196,7 @@
         const normal = unit(cross(b.map((v, i) => v - a[i]), c.map((v, i) => v - a[i])));
         const lightness = .80 + .26 * Math.abs(normal[0] * sun[0] + normal[1] * sun[1] + normal[2] * sun[2]);
         const t = shade(tint, lightness);
-        faded([a, b, c], [0, 0, 0], [t, t, t]);
+        peak([a, b, c], t, angle, centre - base - 4);
       };
       for (let level = 1; level < rings.length; level++) {
         const low = rings[level - 1], high = rings[level];

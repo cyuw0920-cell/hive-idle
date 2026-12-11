@@ -26,7 +26,15 @@
       varying float eyeDepth, rim;
       void main() {
         vec3 point = position;
-        rim = fade * rimMode;
+        rim = max(fade, 0.) * rimMode;
+        // GAME-038-A: a far mountain sinks under the meadow once the camera has backed out to it (narrow screens at the
+        // farthest zoom), so the camera never sits inside or right behind a peak. Its direction is in dropTip, the camera
+        // reach that triggers it is -fade.
+        if (rimMode > .5 && fade < -.5) {
+          vec3 eye = center + towardEye * distance;
+          float reach = dot(eye.xz, vec2(cos(dropTip), sin(dropTip)));
+          point.y -= 90. * smoothstep(-fade - 8., -fade, reach);
+        }
         if (weatherMode > 1.5) {
           point.y += .85 + dropTip + fract(growing - rainClock) * (rainCeiling - position.y - .85);
         } else if (weatherMode > .5) {

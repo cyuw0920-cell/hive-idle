@@ -105,3 +105,63 @@ test("the ground disc reaches R 130 and its rim is entirely fog colour", () => {
     if (v[8] > 0) assert.ok(radius(v) >= landscape.limits.rimStart - 1e-3);
   }
 });
+
+// Same rule as the vertex shader: a mountain sinks 90 below once the camera's reach along its direction passes -fade.
+function sunk(v, eye) {
+  if (!(v[8] < -.5)) return [v[0], v[1], v[2]];
+  const reach = eye[0] * Math.cos(v[6]) + eye[2] * Math.sin(v[6]), edge = -v[8];
+  const t = Math.min(1, Math.max(0, (reach - edge + 8) / 8));
+  return [v[0], v[1] - 90 * t * t * (3 - 2 * t), v[2]];
+}
+// Möller–Trumbore: does the segment from origin to target cross the triangle?
+function crosses(origin, target, a, b, c) {
+  const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+  const crossP = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  const dir = sub(target, origin), e1 = sub(b, a), e2 = sub(c, a), h = crossP(dir, e2), det = dot(e1, h);
+  if (Math.abs(det) < 1e-12) return false;
+  const s = sub(origin, a), u = dot(s, h) / det;
+  if (u < 0 || u > 1) return false;
+  const q = crossP(s, e1), w = dot(dir, q) / det;
+  if (w < 0 || u + w > 1) return false;
+  const t = dot(e2, q) / det;
+  return t > 0 && t < 1;
+}
+
+test("no mountain stands between the camera and the hive, even on the narrowest screens at the farthest zoom", () => {
+  for (const [count, seed] of [[1, 425], [192, 424242]]) {
+    const scene = world.create(space.layoutForCount(count, seed).cells);
+    const mountain = vertices(landscape.terrain(scene, landscape.landscapeSeed(seed))).filter((v) => v[8] < -.5);
+    assert.ok(mountain.length > 500 && mountain.length % 3 === 0);
+    let sunkSeen = 0;
+    for (const aspect of [1440 / 900, 508 / 830, 375 / 812, 320 / 900]) {
+      for (let yaw = 0; yaw < 2 * Math.PI; yaw += .25) {
+        for (const pitch of [-.48, .2, .61, 1.5]) {
+          for (const zoom of [.6, .8, 1]) {
+            const view = camera(scene.camera, { yaw, pitch, zoom }, aspect);
+            const eye = view.framing.center.map((value, axis) => value + view.toward[axis] * view.distance);
+            const target = view.framing.center;
+            for (let i = 0; i < mountain.length; i += 3) {
+              const [a, b, c] = [0, 1, 2].map((j) => sunk(mountain[i + j], eye));
+              if (a[1] < mountain[i][1] - 1) sunkSeen++;
+              assert.ok(!crosses(eye, target, a, b, c), `mountain blocks the hive at aspect ${aspect.toFixed(2)} yaw ${yaw} pitch ${pitch} zoom ${zoom}`);
+            }
+          }
+        }
+      }
+    }
+    assert.ok(sunkSeen > 0, "narrow screens do sink some mountains");
+  }
+});
+
+test("on desktop no mountain ever sinks", () => {
+  const scene = world.create(space.layoutForCount(192, 424242).cells);
+  const mountain = vertices(landscape.terrain(scene, landscape.landscapeSeed(424242))).filter((v) => v[8] < -.5);
+  for (let yaw = 0; yaw < 2 * Math.PI; yaw += .25) {
+    for (const pitch of [-.48, .61, 1.5]) {
+      const view = camera(scene.camera, { yaw, pitch, zoom: .6 }, 1440 / 900);
+      const eye = view.framing.center.map((value, axis) => value + view.toward[axis] * view.distance);
+      for (const v of mountain) assert.equal(sunk(v, eye)[1], v[1]);
+    }
+  }
+});
