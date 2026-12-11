@@ -2,9 +2,9 @@
  "base": {
   "425": {
    "meadow": {
-    "version": 2,
+    "version": 3,
     "vertices": 2904,
-    "hash": "be277aac"
+    "hash": "4a3eea87"
    },
    "rim": {
     "version": 2,
@@ -22,9 +22,19 @@
     "hash": "c3f2277d"
    },
    "blooms": {
-    "version": 3,
-    "vertices": 18441,
-    "hash": "bbaec1dc"
+    "version": 4,
+    "vertices": 13020,
+    "hash": "7751897b"
+   },
+   "stars0": {
+    "version": 1,
+    "vertices": 5976,
+    "hash": "e251ad8e"
+   },
+   "stars1": {
+    "version": 1,
+    "vertices": 5148,
+    "hash": "d36af4e4"
    },
    "riverbank": {
     "version": 1,
@@ -54,9 +64,9 @@
   },
   "424242": {
    "meadow": {
-    "version": 2,
+    "version": 3,
     "vertices": 2904,
-    "hash": "1e3ed191"
+    "hash": "129ef58c"
    },
    "rim": {
     "version": 2,
@@ -74,9 +84,19 @@
     "hash": "c3f2277d"
    },
    "blooms": {
-    "version": 3,
-    "vertices": 21621,
-    "hash": "945e9944"
+    "version": 4,
+    "vertices": 14898,
+    "hash": "d6a4dab8"
+   },
+   "stars0": {
+    "version": 1,
+    "vertices": 5640,
+    "hash": "67f43810"
+   },
+   "stars1": {
+    "version": 1,
+    "vertices": 5094,
+    "hash": "704a963e"
    },
    "riverbank": {
     "version": 1,
@@ -106,9 +126,9 @@
   },
   "644649": {
    "meadow": {
-    "version": 2,
+    "version": 3,
     "vertices": 2904,
-    "hash": "a933d127"
+    "hash": "2d5535b5"
    },
    "rim": {
     "version": 2,
@@ -126,9 +146,19 @@
     "hash": "c3f2277d"
    },
    "blooms": {
-    "version": 3,
-    "vertices": 21480,
-    "hash": "522b1b9b"
+    "version": 4,
+    "vertices": 13551,
+    "hash": "9be566d0"
+   },
+   "stars0": {
+    "version": 1,
+    "vertices": 5304,
+    "hash": "a747ed27"
+   },
+   "stars1": {
+    "version": 1,
+    "vertices": 5016,
+    "hash": "b6cbe531"
    },
    "riverbank": {
     "version": 1,

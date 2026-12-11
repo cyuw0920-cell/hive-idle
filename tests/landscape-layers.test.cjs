@@ -426,3 +426,89 @@ test("no landscape flower heads beyond the middle distance", () => {
     for (let i = 0; i < data.length; i += 10) assert.ok(Math.hypot(data[i], data[i + 2]) < 43, `seed ${hiveSeed}: flower head at R ${Math.hypot(data[i], data[i + 2]).toFixed(1)}`);
   }
 });
+
+// GAME-038-A 2B round 3: far flower patches carry one hue each; a ground triangle never blends two flower hues (the
+// clash rule leaves grass between patches of different hues). Plain grass wherever nothing claims the ground.
+test("far flower patches: one hue each, never two flower hues in one ground triangle", () => {
+  const grassy = ([r, g, b]) => g > r && g > b && (g - Math.min(r, g, b)) / g > .25;
+  for (const hiveSeed of [...seeds, 1, 7, 99, 2024]) {
+    const seed = landscape.landscapeSeed(hiveSeed);
+    const { lines, claims } = landscape.groundField(seed), n = lines.length;
+    let claimed = 0;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      if (!claims[j][i].amount) continue;
+      claimed++;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const other = claims[j + dj]?.[i + di];
+        if (other?.amount) assert.equal(other.hue, claims[j][i].hue, `seed ${hiveSeed}: two hues meet at grid ${i},${j}`);
+      }
+    }
+    assert.ok(claimed > n * n * .2, `seed ${hiveSeed}: only ${claimed} claimed ground vertices`);
+    const data = landscape.layer("meadow", seed), at = new Map(lines.map((v, k) => [v, k]));
+    for (let k = 0; k < data.length; k += 10) {
+      const claim = claims[at.get(data[k + 2])][at.get(data[k])];
+      if (!claim.amount) assert.ok(grassy([data[k + 3], data[k + 4], data[k + 5]]), `seed ${hiveSeed}: unclaimed ground is not grass`);
+    }
+  }
+});
+
+// GAME-038-A 2B round 3: star sets. Each set stays in its own ring; a coarser set only redraws, larger, flowers of the
+// finer set (same place, same colour), so switching sets changes shapes, never which flower stands where.
+const starsOf = (data) => {
+  const out = [];
+  for (let t = 0; t < data.length; t += 60) {
+    let x = 0, z = 0, top = -Infinity, reach = 0;
+    for (let v = 0; v < 6; v++) { x += data[t + v * 10] / 6; z += data[t + v * 10 + 2] / 6; top = Math.max(top, data[t + v * 10 + 1]); }
+    for (let v = 0; v < 6; v++) reach = Math.max(reach, Math.hypot(data[t + v * 10] - x, data[t + v * 10 + 2] - z));
+    out.push({ x, z, top, reach, colour: [data[t + 3], data[t + 4], data[t + 5]] });
+  }
+  return out;
+};
+test("star sets: each in its ring, off every keep-clear zone, and a coarser set reuses the finer set's flowers", () => {
+  const plane = world.sites();
+  const scene = sceneOf([1, 425]);
+  const functional = landscape.flowers(scene, scene.flowers.map(() => ({ nectar: 1 })), 1);
+  let lowestPetal = Infinity;
+  for (let i = 0; i < functional.length; i += 10) {
+    const [r, g, b] = [functional[i + 3], functional[i + 4], functional[i + 5]];
+    if (!(g >= r && g >= b) && functional[i + 1] - scene.ground > .5) lowestPetal = Math.min(lowestPetal, functional[i + 1] - scene.ground);
+  }
+  for (const hiveSeed of [...seeds, 1, 7, 99, 2024]) {
+    const seed = landscape.landscapeSeed(hiveSeed);
+    const sets = landscape.starSets.map((_, k) => starsOf(landscape.layer("stars" + k, seed)));
+    sets.forEach((stars, k) => {
+      const { from, to } = landscape.starSets[k];
+      assert.ok(stars.length > 300, `seed ${hiveSeed}: set ${k} has only ${stars.length} stars`);
+      for (const { x, z, top, reach, colour } of stars) {
+        const r = Math.hypot(x, z);
+        assert.ok(r >= from - 1e-3 && r <= to + 1e-3, `seed ${hiveSeed}: set ${k} star at R ${r}`);
+        assert.ok(top < lowestPetal * 2 / 3, "a star stands as high as a functional flower");
+        assert.ok(reach < .55, `a star of radius ${reach} is not smaller than a functional flower head`);
+        assert.ok(saturation(colour) < .3, "a star is not paler than the functional petals");
+        for (const [fx, fz] of plane.flowers) assert.ok(Math.hypot(x - fx, z - fz) >= landscape.limits.bloomClear + reach - 1e-3, "star in a flower's clear radius");
+        for (const [wx, wz] of plane.water) assert.ok(Math.hypot(x - wx, z - wz) >= 1.5 + reach - 1e-3, "star on a water site");
+      }
+    });
+    const fine = sets[0], { from, to } = landscape.starSets[0];
+    let shared = 0;
+    for (const star of sets[1]) {
+      const r = Math.hypot(star.x, star.z);
+      if (r < from + .5 || r > to - .5) continue;
+      const twin = fine.find((other) => Math.hypot(other.x - star.x, other.z - star.z) < 1e-3);
+      assert.ok(twin, `seed ${hiveSeed}: a coarse star at R ${r.toFixed(1)} has no fine twin`);
+      assert.deepEqual(twin.colour, star.colour, "a flower changes colour between sets");
+      assert.ok(twin.reach < star.reach, "the coarser set draws its flowers larger");
+      shared++;
+    }
+    assert.ok(shared > 20, `seed ${hiveSeed}: only ${shared} stars shared between the sets`);
+    const { starChoice, data } = landscape.baseParts(seed);
+    let at = 0;
+    for (const name of landscape.baseOrder) {
+      const count = landscape.layer(name, seed).length / 10;
+      if (name.startsWith("stars")) assert.deepEqual([...starChoice.ranges[+name.slice(5)]], [at, count]);
+      at += count;
+    }
+    assert.equal(at, data.length / 10);
+    assert.deepEqual([...starChoice.at], [...landscape.starSwitch.at]);
+  }
+});

@@ -46,7 +46,17 @@
     return t * t * (3 - 2 * t);
   }
 
-  const api = Object.freeze({ environment, projection, fogAt, fieldOfView, farMargin });
+  // GAME-038-A 2B: which landscape star set a camera distance shows, given the set shown last. A set is left outward only
+  // past its own threshold and inward only below that threshold times hold, so a camera resting near a threshold never
+  // flickers between sets.
+  function starSet(distance, current, { at, hold }) {
+    let set = Math.max(0, Math.min(at.length, current));
+    while (set < at.length && distance > at[set]) set++;
+    while (set > 0 && distance < at[set - 1] * hold) set--;
+    return set;
+  }
+
+  const api = Object.freeze({ environment, projection, fogAt, starSet, fieldOfView, farMargin });
   if (typeof module === "object") module.exports = api;
   else globalThis.HiveEnvironment = api;
 })();
