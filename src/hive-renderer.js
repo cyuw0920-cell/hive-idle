@@ -19,7 +19,7 @@
       attribute float growing, dropTip, waterSurface, fade;
       uniform vec3 center, right, up, towardEye;
       uniform vec4 projection;
-      uniform float distance, growth, pointSize, rainClock, rainCeiling, riverTime, rimMode, lift;
+      uniform float distance, growth, pointSize, riverTime, rimMode, lift;
       uniform mediump float weatherMode;
       uniform vec3 cloudOffset;
       varying vec3 tint;
@@ -43,11 +43,7 @@
           float reach = dot(eye.xz, vec2(cos(dropTip), sin(dropTip)));
           point.y -= 90. * smoothstep(-fade - 8., -fade, reach);
         }
-        if (weatherMode > 1.5) {
-          point.y += .85 + dropTip + fract(growing - rainClock) * (rainCeiling - position.y - .85);
-        } else if (weatherMode > .5) {
-          point += cloudOffset;
-        }
+        if (weatherMode > .5) point += cloudOffset;
         point -= center;
         float depth = distance - dot(point, towardEye);
         eyeDepth = depth;
@@ -78,7 +74,7 @@
       uniform mediump float weatherMode;
       void main() {
         if (weatherMode > .5) {
-          vec3 color = weatherMode > 1.5 ? tint : mix(tint, tint * vec3(.77, .80, .86), cloudCover);
+          vec3 color = mix(tint, tint * vec3(.77, .80, .86), cloudCover);
           gl_FragColor = vec4(color, opacity);
           return;
         }
@@ -121,8 +117,52 @@
     gl.deleteShader(vertexShader);
     gl.deleteShader(fragmentShader);
     gl.useProgram(program);
+    // GAME-038-B B1: rain has its own small program (nothing of it in the shared one). Each drop is wrapped around the
+    // orbit centre inside a zone of side zone.x, falls from the column top (ground + zone.y) to the highest shelter box
+    // over it, and is a streak of zone.z. HiveLandscape.rainPoint is this shader line for line. Per frame it takes three
+    // uniforms (view, zone, wrap); the shelter boxes are set once per rebuild.
+    const rainVertex = compile(gl.VERTEX_SHADER, `
+      attribute vec4 drop;
+      uniform mat4 view;
+      uniform vec4 zone, wrap;
+      uniform vec4 shelter[${HiveLandscape.shelterSlots}];
+      uniform float shelterCount;
+      varying float alpha;
+      void main() {
+        alpha = wrap.w;
+        float x = wrap.x + (fract(drop.x - wrap.x / zone.x) - .5) * zone.x;
+        float z = wrap.y + (fract(drop.y - wrap.y / zone.x) - .5) * zone.x;
+        float floorY = zone.w + .08;
+        for (int i = 0; i < ${HiveLandscape.shelterSlots}; i++) {
+          if (float(i) >= shelterCount) break;
+          vec4 box = shelter[i];
+          float hx = floor(box.w / 2048.) / 100., hz = mod(box.w, 2048.) / 100.;
+          if (abs(x - box.x) <= hx && abs(z - box.y) <= hz) floorY = max(floorY, box.z);
+        }
+        float y = floorY + fract(drop.w - wrap.z) * max(zone.w + zone.y - floorY, .25 * zone.y);
+        gl_Position = view * vec4(x + drop.z * zone.z * .12, y + drop.z * zone.z, z - drop.z * zone.z * .06, 1.);
+      }
+    `);
+    const rainFragment = compile(gl.FRAGMENT_SHADER, `
+      precision mediump float;
+      varying float alpha;
+      void main() {
+        gl_FragColor = vec4(.72, .82, .96, alpha);
+      }
+    `);
+    const rainProgram = gl.createProgram();
+    gl.attachShader(rainProgram, rainVertex);
+    gl.attachShader(rainProgram, rainFragment);
+    gl.linkProgram(rainProgram);
+    if (!gl.getProgramParameter(rainProgram, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(rainProgram));
+    gl.deleteShader(rainVertex);
+    gl.deleteShader(rainFragment);
+    const rainUniforms = Object.fromEntries(["view", "zone", "wrap", "shelter", "shelterCount"]
+      .map((name) => [name, gl.getUniformLocation(rainProgram, name)]));
+    const dropAt = gl.getAttribLocation(rainProgram, "drop");
+    gl.useProgram(program);
     const uniforms = Object.fromEntries(["center", "right", "up", "towardEye", "projection", "distance", "growth", "pointSize", "beeMode", "haze",
-      "weatherMode", "rainClock", "rainCeiling", "cloudOffset", "opacity", "cloudCover", "riverTime", "rimMode", "fogColor", "fogRange", "light", "lift"]
+      "weatherMode", "cloudOffset", "opacity", "cloudCover", "riverTime", "rimMode", "fogColor", "fogRange", "light", "lift"]
       .map((name) => [name, gl.getUniformLocation(program, name)]));
     const buffer = gl.createBuffer();
     const beeBuffer = gl.createBuffer();
@@ -179,10 +219,16 @@
       flowerVertices = upload(flowerBuffer, data, gl.DYNAMIC_DRAW);
     }
 
+    // rain: HiveLandscape.rain(world), its drops and the shelter boxes of this world.
     function setAtmosphere(clouds, rain) {
       const cloudVertices = clouds.map((data, index) => upload(cloudBuffers[index], data, gl.STATIC_DRAW));
-      const rainVertices = upload(rainBuffer, rain.data, gl.STATIC_DRAW);
-      atmosphere = { cloudVertices, rainVertices, rainCeiling: rain.ceiling };
+      gl.bindBuffer(gl.ARRAY_BUFFER, rainBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, rain.drops, gl.STATIC_DRAW);
+      gl.useProgram(rainProgram);
+      gl.uniform4fv(rainUniforms.shelter, rain.shelter.data);
+      gl.uniform1f(rainUniforms.shelterCount, rain.shelter.count);
+      gl.useProgram(program);
+      atmosphere = { cloudVertices };
     }
 
     function setCells(cells, growFrom = cells.length, portal) {
@@ -212,7 +258,7 @@
       gl.drawArrays(gl.TRIANGLES, 0, data.length / floatsPerVertex);
     }
 
-    function drawAtmosphere(weather) {
+    function drawAtmosphere(weather, eye) {
       const { cover, rainfall, motion } = weather;
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -227,16 +273,39 @@
         gl.uniform1f(uniforms.opacity, .49 * cover);
         gl.drawArrays(gl.TRIANGLES, 0, atmosphere.cloudVertices[1]);
       }
-      if (rainfall > 0) {
-        bind(rainBuffer);
-        gl.uniform1f(uniforms.weatherMode, 2);
-        gl.uniform1f(uniforms.rainClock, (motion * .79) % 1);
-        gl.uniform1f(uniforms.rainCeiling, atmosphere.rainCeiling);
-        gl.uniform1f(uniforms.opacity, .22 + .42 * rainfall);
-        gl.drawArrays(gl.LINES, 0, 2 * Math.floor(atmosphere.rainVertices * rainfall / 2));
-      }
+      if (rainfall > 0) drawRain(rainfall, motion, eye);
       gl.depthMask(true);
       gl.disable(gl.BLEND);
+    }
+
+    // The shared program's camera (centre, right, up, towardEye, distance, projection) as one matrix for the rain program.
+    function viewMatrix({ center, right, up, toward, distance, projection: [px, py, pz, pw] }) {
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const rows = [
+        [px * right[0], px * right[1], px * right[2], -px * dot(right, center)],
+        [py * up[0], py * up[1], py * up[2], -py * dot(up, center)],
+        [0, 0, 0, 0],
+        [-toward[0], -toward[1], -toward[2], distance + dot(toward, center)],
+      ];
+      rows[2] = rows[3].map((value, i) => pz * value - (i === 3 ? pw : 0));
+      return new Float32Array([0, 1, 2, 3].flatMap((column) => rows.map((row) => row[column])));
+    }
+
+    function drawRain(rainfall, motion, eye) {
+      const [size, height, streak] = HiveLandscape.rainZone(eye.distance);
+      const { drops, opacity } = HiveLandscape.rainAmount(rainfall);
+      gl.useProgram(rainProgram);
+      gl.uniformMatrix4fv(rainUniforms.view, false, viewMatrix(eye));
+      gl.uniform4f(rainUniforms.zone, size, height, streak, worldBounds ? worldBounds.ground : 0);
+      gl.uniform4f(rainUniforms.wrap, eye.center[0], eye.center[2], (motion * .79) % 1, opacity);
+      for (const { location } of attributes) gl.disableVertexAttribArray(location);
+      gl.bindBuffer(gl.ARRAY_BUFFER, rainBuffer);
+      gl.enableVertexAttribArray(dropAt);
+      gl.vertexAttribPointer(dropAt, 4, gl.FLOAT, false, 16, 0);
+      gl.drawArrays(gl.LINES, 0, 2 * drops);
+      gl.disableVertexAttribArray(dropAt);
+      for (const { location } of attributes) gl.enableVertexAttribArray(location);
+      gl.useProgram(program);
     }
 
     function draw({ yaw, pitch, zoom }, { growth = 1, workers = [], overview = false, emergence, weather, wildlife } = {}) {
@@ -255,7 +324,7 @@
       const { distance, near, far, halfAngle } = view;
       pitch = view.pitch;
       const cover = weather?.cover ?? 0;
-      const env = HiveEnvironment.environment({ cover, distance });
+      const env = HiveEnvironment.environment({ cover, distance, rainfall: weather?.rainfall ?? 0 });
       gl.uniform3fv(uniforms.fogColor, env.fog);
       gl.uniform2f(uniforms.fogRange, env.fogStart, env.fogEnd);
       gl.uniform3fv(uniforms.light, env.light);
@@ -313,7 +382,12 @@
         gl.uniform1f(uniforms.pointSize, emergence.size * dpr);
         drawWorkers([emergence], 3);
       }
-      if (atmosphere && weather) drawAtmosphere(weather);
+      if (atmosphere && weather) {
+        drawAtmosphere(weather, {
+          center: framing.center, right: [cy, 0, -sy], up: [-sy * sp, cp, -cy * sp], toward: [sy * cp, sp, cy * cp], distance,
+          projection: [f / aspect, f, (far + near) / (far - near), 2 * far * near / (far - near)],
+        });
+      }
     }
 
     return { setCells, setTerrain, setBase, setFlowers, setAtmosphere, draw };

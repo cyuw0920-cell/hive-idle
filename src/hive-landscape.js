@@ -818,31 +818,85 @@
     return finish();
   }
 
-  function rain(world) {
-    const dropCount = 600;
-    const data = new Float32Array(dropCount * 20);
-    const shelter = scenery.treesFor(world).map((site) => scenery.treeBounds(site, world.ground));
-    const roofs = [...world.obstacles, ...shelter];
-    let seed = 64591;
-    const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-    for (let i = 0; i < dropCount; i++) {
-      const span = i % 3 === 0 ? 12 : 27;
-      const x = (random() - .5) * span, z = (random() - .5) * span * .86;
-      let floor = world.ground + .08;
-      for (const [min, max] of roofs) {
-        if (x >= min[0] - .16 && x <= max[0] + .16 && z >= min[2] - .16 && z <= max[2] + .16) {
-          floor = Math.max(floor, max[1] + .10);
+  // GAME-038-B B1: rain in a zone that follows the camera. Every drop keeps a fixed place (u, w) in a unit square; the
+  // rain program wraps that square around the orbit centre at side S, so the drops stay put in the world while the camera
+  // turns and fill the screen at every zoom. Zone size, column height and streak length grow with the camera distance.
+  const rainDrops = 1600;
+  const shelterSlots = 80;
+  const shelterMargin = .16, shelterLift = .10, rainFloor = .08;
+  const rainZone = (distance) => [1.2 * distance, .45 * distance, .012 * distance];
+  const fract = (value) => value - Math.floor(value);
+
+  // Shelter boxes for the rain program: one per ground cell (xz footprint) of the hive tree's obstacles with the highest
+  // top there, plus the hand-placed side trees; never one union box. Recomputed on every rebuild or expansion. A box that a
+  // higher box covers entirely changes no drop and is left out. Packed per box as [centre x, centre z, top, half widths]
+  // with both half widths rounded up to 0.01 and stored as 2048 * hx + hz (exact in a float, decoded by the shader).
+  function rainShelter(world) {
+    const roofs = [...world.obstacles, ...scenery.treesFor(world).map((site) => scenery.treeBounds(site, world.ground))];
+    const cells = new Map();
+    for (const [min, max] of roofs) {
+      const box = [min[0] - shelterMargin, min[2] - shelterMargin, max[0] + shelterMargin, max[2] + shelterMargin, max[1] + shelterLift];
+      const key = box.slice(0, 4).join();
+      if (!cells.has(key) || cells.get(key)[4] < box[4]) cells.set(key, box);
+    }
+    let boxes = [...cells.values()];
+    boxes = boxes.filter((box, i) => !boxes.some((other, j) => j !== i && (other[4] > box[4] || (other[4] === box[4] && j < i)) &&
+      other[0] <= box[0] && other[1] <= box[1] && other[2] >= box[2] && other[3] >= box[3]));
+    // Past the uniform budget (not reached by any hive up to Colony.maxCells), the two boxes whose merge adds the least
+    // sheltered volume are joined; a merged box only ever shelters more, never less.
+    const volume = (b) => (b[2] - b[0]) * (b[3] - b[1]) * b[4];
+    const join = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3]), Math.max(a[4], b[4])];
+    while (boxes.length > shelterSlots) {
+      let best;
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const cost = volume(join(boxes[i], boxes[j])) - volume(boxes[i]) - volume(boxes[j]);
+          if (!best || cost < best.cost) best = { i, j, cost };
         }
       }
-      const timeShift = random();
-      const tint = [.72, .82, .96];
-      data.set([x, floor, z, ...tint, 0, 0, 0, timeShift,
-        x - .10, floor, z + .05, ...tint, -.85, 0, 0, timeShift], i * 20);
+      boxes.splice(best.j, 1, join(boxes[best.i], boxes[best.j]));
+      boxes.splice(best.i, 1);
     }
-    return { data, ceiling: world.sky + 4.4 };
+    const data = new Float32Array(shelterSlots * 4);
+    boxes.forEach(([x0, z0, x1, z1, top], i) => {
+      const hx = Math.ceil((x1 - x0) * 50 - 1e-9), hz = Math.ceil((z1 - z0) * 50 - 1e-9);
+      data.set([(x0 + x1) / 2, (z0 + z1) / 2, top, hx * 2048 + hz], i * 4);
+    });
+    return { data, count: boxes.length };
   }
 
-  const landscape = Object.freeze({ terrain, groundField, base, baseParts, shapes, groveTrees, groveRange, bankRange, logSpots, near, nearParts, layer, layerVersions, baseOrder, closedSolids, flowers, clouds, rain, landscapeSeed, draw,
+  // drops: per drop two vertices [u, w, tip, time shift]; tip 0 is the lower end, 1 the upper end. The program shows the
+  // first rainfall x rainDrops drops, so rain grows and fades one drop at a time in this fixed order.
+  function rain(world) {
+    const drops = new Float32Array(rainDrops * 8);
+    let seed = 64591;
+    const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    for (let i = 0; i < rainDrops; i++) {
+      const u = random(), w = random(), shift = random();
+      drops.set([u, w, 0, shift, u, w, 1, shift], i * 8);
+    }
+    return { drops, count: rainDrops, shelter: rainShelter(world) };
+  }
+
+  // How much of the rain a rainfall of 0 .. 1 shows: the first drops in their fixed order, and their opacity.
+  const rainAmount = (rainfall) => ({ drops: Math.floor(rainDrops * rainfall), opacity: .22 + .42 * rainfall });
+
+  // The rain program's vertex shader (HiveRenderer) line for line, for the tests. drop: [u, w, tip, shift];
+  // zone: rainZone(distance); centre: the orbit centre; clock: 0 .. 1; lift: the ground height.
+  function rainPoint([u, w, tip, shift], { zone: [size, height, streak], centre, clock, lift }, shelter) {
+    const x = centre[0] + (fract(u - centre[0] / size) - .5) * size;
+    const z = centre[2] + (fract(w - centre[2] / size) - .5) * size;
+    let floorY = lift + rainFloor;
+    for (let i = 0; i < shelter.count; i++) {
+      const [bx, bz, top, packed] = shelter.data.subarray(i * 4, i * 4 + 4);
+      const hx = Math.floor(packed / 2048) / 100, hz = (packed % 2048) / 100;
+      if (Math.abs(x - bx) <= hx && Math.abs(z - bz) <= hz) floorY = Math.max(floorY, top);
+    }
+    const y = floorY + fract(shift - clock) * Math.max(lift + height - floorY, .25 * height);
+    return [x + tip * streak * .12, y + tip * streak, z - tip * streak * .06];
+  }
+
+  const landscape = Object.freeze({ terrain, groundField, base, baseParts, shapes, groveTrees, groveRange, bankRange, logSpots, near, nearParts, layer, layerVersions, baseOrder, closedSolids, flowers, clouds, rain, rainShelter, rainPoint, rainZone, rainAmount, rainDrops, shelterSlots, landscapeSeed, draw,
     limits: Object.freeze({ plateInner, rimStart, plateRadius, mountainReach, mountainSink, bloomClear,
       bloomColours: Object.freeze([...bloomPalette, ...meadowPalette, bloomCentre, leafBase, leafTip, stemGreen, stamenTip]) }) });
   if (typeof module === "object") module.exports = landscape;

@@ -119,22 +119,39 @@ test("offline time crosses a rain window and delivers less than the same dry spa
   assert.equal(result.ticks, time);
 });
 
+// GAME-038-B B1: the rain moved into its own shader (a zone that follows the camera, sheltered by boxes). The same intent
+// is checked through HiveLandscape.rainPoint, the shader's line-for-line JS twin, for every drop at several cameras and
+// moments: a fixed number of drops, every streak between the ground and its column top, and a drop over a tree or shell
+// obstacle stopping above it.
 test("rain tracks stop above tree and shell obstacles at early and mature world sizes", () => {
   const space = require("../src/hive-space");
   for (const count of [1, 96]) {
     const scene = world.create(space.layoutForCount(count, 425).cells);
-    const { data, ceiling } = landscape.rain(scene);
-    assert.equal(data.length, 600 * 20);
+    const rain = landscape.rain(scene);
+    assert.equal(rain.count, landscape.rainDrops);
+    assert.ok(rain.count <= 1600);
+    assert.equal(rain.drops.length, rain.count * 8);
     let stoppedAboveGround = 0;
-    for (let i = 0; i < data.length; i += 20) {
-      const [x, floor, z] = data.subarray(i, i + 3);
-      assert.ok(floor >= scene.ground && floor + .85 < ceiling);
-      for (const [min, max] of scene.obstacles) {
-        if (x >= min[0] - .14 && x <= max[0] + .14 && z >= min[2] - .14 && z <= max[2] + .14) {
-          assert.ok(floor > max[1]);
+    for (const distance of [13.33, 30.4, 103.74]) {
+      const zone = landscape.rainZone(distance);
+      for (const clock of [0, .37, .81]) {
+        const at = { zone, centre: scene.camera.center, clock, lift: scene.ground };
+        for (let i = 0; i < rain.drops.length; i += 8) {
+          const drop = rain.drops.subarray(i, i + 4);
+          const [x, low, z] = landscape.rainPoint(drop, at, rain.shelter);
+          const high = landscape.rainPoint(rain.drops.subarray(i + 4, i + 8), at, rain.shelter)[1];
+          // Where this drop's streak ends at the bottom of its fall: the rain floor here.
+          const floor = landscape.rainPoint([drop[0], drop[1], 0, clock], at, rain.shelter)[1];
+          assert.ok(low >= floor - 1e-9 && floor >= scene.ground);
+          assert.ok(high > low && high <= Math.max(scene.ground + zone[1], floor + .25 * zone[1]) + zone[2] + 1e-9);
+          for (const [min, max] of scene.obstacles) {
+            if (x >= min[0] - .14 && x <= max[0] + .14 && z >= min[2] - .14 && z <= max[2] + .14) {
+              assert.ok(floor > max[1]);
+            }
+          }
+          if (clock === 0 && floor > scene.ground + .09) stoppedAboveGround++;
         }
       }
-      if (floor > scene.ground + .09) stoppedAboveGround++;
     }
     assert.ok(stoppedAboveGround > 0);
   }

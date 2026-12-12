@@ -13,18 +13,30 @@
   const sunnySky = [.86, .93, .91];
   const overcastSky = [.55, .63, .69];
   const overcastLight = [.70, .75, .85];
+  // GAME-038-B B1 rain atmosphere (L0): rain makes the sky greyer, the scene darker and both cooler, which also lowers the
+  // far contrast through the fog colour. rainMood is the one art factor (0 none .. 1 full rain look) at full rainfall;
+  // the fog range does not change.
+  const rainMood = .6;
+  const rainSky = [.46, .51, .59];
+  const rainLight = [.60, .65, .78];
 
   const mix = (a, b, t) => a.map((value, i) => value + (b[i] - value) * t);
 
-  // cover: 0 clear .. 1 overcast (HiveWeather.sample). distance: camera distance from projection().
-  function environment({ cover = 0, distance }) {
-    const sky = mix(sunnySky, overcastSky, cover);
+  // cover: 0 clear .. 1 overcast, rainfall: 0 .. 1 (HiveWeather.sample). distance: camera distance from projection().
+  // mood: the rain art factor; rainMood unless a comparison asks for another.
+  function environment({ cover = 0, distance, rainfall = 0, mood = rainMood }) {
+    let sky = mix(sunnySky, overcastSky, cover);
+    let light = mix([1, 1, 1], overcastLight, cover);
+    if (rainfall > 0) {
+      sky = mix(sky, rainSky, mood * rainfall);
+      light = mix(light, rainLight, mood * rainfall);
+    }
     return {
       clear: sky,
       fog: sky,
       fogStart: distance + fogStart,
       fogEnd: distance + fogEnd,
-      light: mix([1, 1, 1], overcastLight, cover),
+      light,
     };
   }
 
@@ -54,7 +66,7 @@
     return t * t * (3 - 2 * t);
   }
 
-  const api = Object.freeze({ environment, projection, nearPlane, fogAt, fieldOfView, farMargin });
+  const api = Object.freeze({ environment, projection, nearPlane, fogAt, fieldOfView, farMargin, rainMood });
   if (typeof module === "object") module.exports = api;
   else globalThis.HiveEnvironment = api;
 })();
