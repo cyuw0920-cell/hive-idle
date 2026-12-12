@@ -28,16 +28,24 @@
     };
   }
 
+  // eye: the camera's height above the meadow.
+  const nearPlane = (distance, eye) => Math.max(.07, Math.min(.4, .004 * distance, .3 * eye));
+
   // Same rules the renderer has always used: overview framing, near / far planes, and the pitch floor that keeps the
   // camera above the meadow.
   function projection(framing, { pitch, zoom }, aspect, { overview = true, world = true } = {}) {
     const halfAngle = fieldOfView / 2;
     const narrowAngle = Math.min(halfAngle, Math.atan(Math.tan(halfAngle) * aspect));
     const distance = framing.radius * Math.max(1.28, (overview ? 1.07 : 1.15) / Math.sin(narrowAngle) / zoom);
-    const near = world ? .07 : Math.max(.02, distance - framing.radius * 1.15);
     const far = distance + (world ? farMargin : framing.radius * 1.15);
     const floor = world ? Math.asin(Math.max(-1, Math.min(1, (framing.ground + .36 - framing.center[1]) / distance))) : -Infinity;
-    return { distance, near, far, pitch: Math.max(pitch, floor), halfAngle };
+    const shown = Math.max(pitch, floor);
+    // GAME-038-B B0: in the world the near plane grows with the camera distance (0.07 .. 0.4) so a 24-bit depth buffer
+    // keeps the river and the ground disks apart at the phone's farthest zoom; it never passes 0.3 x the eye height
+    // above the meadow. The hive interior (world false) keeps its own near plane.
+    const near = world ? nearPlane(distance, framing.center[1] + Math.sin(shown) * distance - framing.ground)
+      : Math.max(.02, distance - framing.radius * 1.15);
+    return { distance, near, far, pitch: shown, halfAngle };
   }
 
   // Fog amount the fragment shader applies at a given view depth (smoothstep, as GLSL).
@@ -46,7 +54,7 @@
     return t * t * (3 - 2 * t);
   }
 
-  const api = Object.freeze({ environment, projection, fogAt, fieldOfView, farMargin });
+  const api = Object.freeze({ environment, projection, nearPlane, fogAt, fieldOfView, farMargin });
   if (typeof module === "object") module.exports = api;
   else globalThis.HiveEnvironment = api;
 })();
