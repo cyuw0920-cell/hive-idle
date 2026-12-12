@@ -26,16 +26,6 @@
     "vertices": 3840,
     "hash": "1227b199"
    },
-   "stars0": {
-    "version": 3,
-    "vertices": 8295,
-    "hash": "9769b485"
-   },
-   "stars1": {
-    "version": 3,
-    "vertices": 3507,
-    "hash": "c459fea8"
-   },
    "riverbank": {
     "version": 1,
     "vertices": 1200,
@@ -88,16 +78,6 @@
     "vertices": 4224,
     "hash": "a8515932"
    },
-   "stars0": {
-    "version": 3,
-    "vertices": 8589,
-    "hash": "350d49b6"
-   },
-   "stars1": {
-    "version": 3,
-    "vertices": 3465,
-    "hash": "e5a3e610"
-   },
    "riverbank": {
     "version": 1,
     "vertices": 1305,
@@ -149,16 +129,6 @@
     "version": 6,
     "vertices": 4896,
     "hash": "cc97fa44"
-   },
-   "stars0": {
-    "version": 3,
-    "vertices": 7707,
-    "hash": "32279fcf"
-   },
-   "stars1": {
-    "version": 3,
-    "vertices": 3297,
-    "hash": "b9cfa496"
    },
    "riverbank": {
     "version": 1,

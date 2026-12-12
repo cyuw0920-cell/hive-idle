@@ -165,20 +165,3 @@ test("on desktop no mountain ever sinks", () => {
     }
   }
 });
-
-// GAME-038-A 2B round 3: one landscape star set per frame, chosen from the camera distance with hysteresis.
-test("the star set follows the camera distance with hysteresis, and every acceptance camera gets a set", () => {
-
-  const choice = landscape.starSwitch, [at] = choice.at;
-  let set = 0;
-  const walk = (distance) => (set = environment.starSet(distance, set, choice));
-  assert.equal(walk(at - .1), 0);
-  assert.equal(walk(at + .1), 1);
-  assert.equal(walk(at * choice.hold + .1), 1, "comes back too early");
-  assert.equal(walk(at * choice.hold - .1), 0);
-  assert.equal(walk(at - .1), 0, "goes out too early");
-  assert.ok(choice.hold > .9 && choice.hold < .95, "hysteresis about 8%");
-  // A far jump moves straight to the last set and back.
-  assert.equal(environment.starSet(500, 0, { at: [10, 20], hold: .92 }), 2);
-  assert.equal(environment.starSet(1, 2, { at: [10, 20], hold: .92 }), 0);
-});

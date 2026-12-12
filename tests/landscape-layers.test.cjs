@@ -151,7 +151,7 @@ const saturation = ([r, g, b]) => (Math.max(r, g, b) - Math.min(r, g, b)) / Math
 
 test("no landscape flower inside the clear radius of a functional flower or the hive centre, on any seed", () => {
   const plane = world.sites();
-  for (const hiveSeed of [...seeds, 1, 7, 99, 2024]) for (const name of ["blooms", "stars0", "stars1"]) {
+  for (const hiveSeed of [...seeds, 1, 7, 99, 2024]) for (const name of ["blooms"]) {
     const data = landscape.layer(name, landscape.landscapeSeed(hiveSeed));
     assert.ok(data.length > 0);
     for (let i = 0; i < data.length; i += 10) {
@@ -170,7 +170,7 @@ test("no landscape flower inside the clear radius of a functional flower or the 
 // functional flowers still read first); they stay flower-sized, under 2 units, and grow from the ground up.
 test("landscape flower colours stay pastel (HSV saturation at most .6) and flowers stay flower-sized", () => {
   for (const colour of landscape.limits.bloomColours) assert.ok(saturation(colour) <= .6, `palette colour ${colour} is neon`);
-  for (const hiveSeed of seeds) for (const name of ["blooms", "stars0", "stars1"]) {
+  for (const hiveSeed of seeds) for (const name of ["blooms"]) {
     const data = landscape.layer(name, landscape.landscapeSeed(hiveSeed));
     for (let i = 0; i < data.length; i += 10) {
       assert.ok(saturation([data[i + 3], data[i + 4], data[i + 5]]) <= .6, `seed ${hiveSeed}: ${name} colour is neon`);
@@ -441,65 +441,8 @@ test("far flower patches: one hue each, never two flower hues in one ground tria
   }
 });
 
-// GAME-038-A 2B round 3: star sets. Each set stays in its own ring; a coarser set only redraws, larger, flowers of the
-// finer set (same place, same colour), so switching sets changes shapes, never which flower stands where.
-// 2B rescue: the sets now hold the middle-distance flowers, 21 vertices each (stem, leaf, five-cornered head); a flower
-// stands where its stem's two foot vertices meet, its colour is the head's first rim vertex.
-const midFlower = 21;
-const starsOf = (data) => {
-  const out = [], step = midFlower * 10;
-  assert.equal(data.length % step, 0);
-  for (let t = 0; t < data.length; t += step) {
-    const x = (data[t] + data[t + 10]) / 2, z = (data[t + 2] + data[t + 12]) / 2;
-    let top = -Infinity, reach = 0;
-    for (let v = 0; v < midFlower; v++) { top = Math.max(top, data[t + v * 10 + 1]); reach = Math.max(reach, Math.hypot(data[t + v * 10] - x, data[t + v * 10 + 2] - z)); }
-    out.push({ x, z, top, reach, colour: [data[t + 70 + 3], data[t + 70 + 4], data[t + 70 + 5]] });
-  }
-  return out;
-};
-test("star sets: each in its ring, off every keep-clear zone, and a coarser set reuses the finer set's flowers", () => {
-  const plane = world.sites();
-  for (const hiveSeed of [...seeds, 1, 7, 99, 2024]) {
-    const seed = landscape.landscapeSeed(hiveSeed);
-    const sets = landscape.starSets.map((_, k) => starsOf(landscape.layer("stars" + k, seed)));
-    sets.forEach((stars, k) => {
-      const { from, to } = landscape.starSets[k];
-      assert.ok(stars.length > 100, `seed ${hiveSeed}: set ${k} has only ${stars.length} stars`);
-      for (const { x, z, top, reach, colour } of stars) {
-        const r = Math.hypot(x, z);
-        assert.ok(r >= from - 1e-3 && r <= to + 1e-3, `seed ${hiveSeed}: set ${k} star at R ${r}`);
-        assert.ok(top < .8 && reach < 1.3, `a middle flower of radius ${reach} at height ${top} is not a low flower`);
-        assert.ok(saturation(colour) <= .6, "a star colour is neon");
-        for (const [fx, fz] of plane.flowers) assert.ok(Math.hypot(x - fx, z - fz) >= landscape.limits.bloomClear + reach - 1e-3, "star in a flower's clear radius");
-        for (const [wx, wz] of plane.water) assert.ok(Math.hypot(x - wx, z - wz) >= 1.5 + reach - 1e-3, "star on a water site");
-      }
-    });
-    const fine = sets[0], { from, to } = landscape.starSets[0];
-    let shared = 0;
-    for (const star of sets[1]) {
-      const r = Math.hypot(star.x, star.z);
-      if (r < from + .5 || r > to - .5) continue;
-      const twin = fine.find((other) => Math.hypot(other.x - star.x, other.z - star.z) < 1e-3);
-      assert.ok(twin, `seed ${hiveSeed}: a coarse star at R ${r.toFixed(1)} has no fine twin`);
-      assert.deepEqual(twin.colour, star.colour, "a flower changes colour between sets");
-      assert.ok(twin.reach < star.reach, "the coarser set draws its flowers larger");
-      shared++;
-    }
-    assert.ok(shared > 20, `seed ${hiveSeed}: only ${shared} stars shared between the sets`);
-    const { starChoice, data } = landscape.baseParts(seed);
-    let at = 0;
-    for (const name of landscape.baseOrder) {
-      const count = landscape.layer(name, seed).length / 10;
-      if (name.startsWith("stars")) assert.deepEqual([...starChoice.ranges[+name.slice(5)]], [at, count]);
-      at += count;
-    }
-    assert.equal(at, data.length / 10);
-    assert.deepEqual([...starChoice.at], [...landscape.starSwitch.at]);
-  }
-});
-
 // GAME-038-A 2B rescue: slot 7 marks for the low camera (renderer): -1 on a ground vertex that carries a flower tint
-// (turned back to grass around a camera down at the grass), -2 on every landscape flower vertex (sunk right next to it).
+// (turned back to grass around a camera down at the grass), -2 on every near flower vertex (sunk right next to it).
 test("low camera marks: tinted ground vertices -1, landscape flower vertices -2, nothing else marked", () => {
   for (const hiveSeed of seeds) {
     const seed = landscape.landscapeSeed(hiveSeed), { lines, claims } = landscape.groundField(seed), at = new Map(lines.map((v, k) => [v, k]));
@@ -511,11 +454,11 @@ test("low camera marks: tinted ground vertices -1, landscape flower vertices -2,
       if (meadow[i + 7]) marked++;
     }
     assert.ok(marked > 0);
-    for (const name of ["blooms", "stars0", "stars1"]) {
+    for (const name of ["blooms"]) {
       const data = landscape.layer(name, seed);
       for (let i = 0; i < data.length; i += 10) assert.equal(data[i + 7], -2, `${name} vertex not marked as a landscape flower`);
     }
-    for (const name of landscape.baseOrder) if (!["meadow", "blooms", "stars0", "stars1"].includes(name)) {
+    for (const name of landscape.baseOrder) if (!["meadow", "blooms"].includes(name)) {
       const data = landscape.layer(name, seed);
       for (let i = 0; i < data.length; i += 10) assert.ok(data[i + 7] >= 0, `${name} vertex carries a low camera mark`);
     }

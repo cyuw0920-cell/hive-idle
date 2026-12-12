@@ -57,7 +57,7 @@
         const landscapeSeed = HiveLandscape.landscapeSeed(state.hive3d.seed);
         if (landscapeBase?.seed !== landscapeSeed) landscapeBase = { seed: landscapeSeed, ...HiveLandscape.baseParts(landscapeSeed) };
         if (baseShown?.renderer !== renderer || baseShown.seed !== landscapeSeed) {
-          renderer.setBase(landscapeBase.data, landscapeBase.solidFrom, landscapeBase.starChoice);
+          renderer.setBase(landscapeBase.data, landscapeBase.solidFrom);
           baseShown = { renderer, seed: landscapeSeed };
         }
         const nearLayer = HiveLandscape.nearParts(scene, landscapeSeed);

@@ -150,7 +150,7 @@
     let bounds;
     let worldBounds;
     let terrainVertices = 0, terrainSolidFrom = 0;
-    let baseVertices = 0, baseSolidFrom = 0, baseStars = null, starSet = 0;
+    let baseVertices = 0, baseSolidFrom = 0;
     let flowerVertices = 0;
     let atmosphere;
     let wildlifeBytes = 0;
@@ -170,17 +170,9 @@
 
     // The landscape base layers (seed only, ground 0). Uploaded once per save and per GL context, not on expansion.
     // solidFrom: first vertex of the closed solids (far mountains), drawn with back-face culling.
-    // starChoice (optional): { ranges: [[first vertex, count], ...] of contiguous star sets, at: camera distances that
-    // move to the next set, hold: hysteresis factor for moving back }. Only one star set is drawn per frame.
-    function setBase(data, solidFrom = data.length / floatsPerVertex, starChoice = null) {
+    function setBase(data, solidFrom = data.length / floatsPerVertex) {
       baseVertices = upload(baseBuffer, data, gl.STATIC_DRAW);
       baseSolidFrom = Math.min(solidFrom, baseVertices);
-      baseStars = starChoice;
-    }
-    // GAME-038-A 2B: the star set for this camera distance, with hysteresis (HiveEnvironment.starSet).
-    function chooseStars(distance) {
-      starSet = HiveEnvironment.starSet(distance, starSet, baseStars);
-      return baseStars.ranges[starSet];
     }
 
     function setFlowers(data) {
@@ -289,15 +281,7 @@
         bind(baseBuffer);
         gl.uniform1f(uniforms.rimMode, 1);
         gl.uniform1f(uniforms.lift, worldBounds.ground);
-        if (baseStars) {
-          const { ranges } = baseStars, first = ranges[0][0], last = ranges[ranges.length - 1];
-          const [from, count] = chooseStars(distance);
-          gl.drawArrays(gl.TRIANGLES, 0, first);
-          if (count) gl.drawArrays(gl.TRIANGLES, from, count);
-          gl.drawArrays(gl.TRIANGLES, last[0] + last[1], baseSolidFrom - last[0] - last[1]);
-        } else {
-          gl.drawArrays(gl.TRIANGLES, 0, baseSolidFrom);
-        }
+        gl.drawArrays(gl.TRIANGLES, 0, baseSolidFrom);
         if (baseVertices > baseSolidFrom) {
           gl.enable(gl.CULL_FACE);
           gl.drawArrays(gl.TRIANGLES, baseSolidFrom, baseVertices - baseSolidFrom);
@@ -332,7 +316,7 @@
       if (atmosphere && weather) drawAtmosphere(weather);
     }
 
-    return { setCells, setTerrain, setBase, setFlowers, setAtmosphere, draw, starSet: () => starSet };
+    return { setCells, setTerrain, setBase, setFlowers, setAtmosphere, draw };
   }
 
   globalThis.HiveRenderer = Object.freeze({ create });
