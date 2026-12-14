@@ -1,0 +1,48 @@
+{
+ "source": "captured from the B1 commit de58191 (GAME-038-B B2: river, water sites and flight must stay bit-identical)",
+ "river": "b05f6167",
+ "water": [
+  [
+   -8.085,
+   -11.751427763664385
+  ],
+  [
+   -1.32,
+   -9.16735247734588
+  ],
+  [
+   6.402,
+   -8.31871704113378
+  ]
+ ],
+ "flight": {
+  "1/425": {
+   "waterSites": "94328b84",
+   "bends": "449f4894",
+   "obstacles": "c1b78850",
+   "points": "5511a7a0",
+   "n": 567
+  },
+  "40/425": {
+   "waterSites": "94328b84",
+   "bends": "79227b31",
+   "obstacles": "8be58acf",
+   "points": "85f85153",
+   "n": 567
+  },
+  "120/425": {
+   "waterSites": "f457d0df",
+   "bends": "905d0e8d",
+   "obstacles": "6aaf8052",
+   "points": "556221c9",
+   "n": 567
+  },
+  "192/424242": {
+   "waterSites": "d2cd49dc",
+   "bends": "efdd2d4f",
+   "obstacles": "3476cc40",
+   "points": "4aaa9c46",
+   "n": 567
+  }
+ }
+}

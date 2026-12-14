@@ -45,7 +45,7 @@
   // rebuilds them. The near layer (support tree, trunk patch, grass, side trees, patches, reeds, stones) depends on the
   // hive and is rebuilt on every expansion. Bump a layer's version whenever its output changes on purpose, and refresh
   // its golden snapshot in tests/fixtures/landscape-golden.json; a new layer must leave every other snapshot untouched.
-  const layerVersions = Object.freeze({ meadow: 5, rim: 2, mountains: 1, river: 1, clearings: 1, blooms: 6, riverbank: 1, stones: 1, logs: 1, groves: 1, near: 2 });
+  const layerVersions = Object.freeze({ meadow: 5, rim: 2, mountains: 1, river: 2, clearings: 1, blooms: 6, riverbank: 1, stones: 1, logs: 1, groves: 1, near: 2 });
   // Closed solids (landscape trees, far mountains) come last: the renderer draws them with back-face culling, so their
   // hidden back halves are not rasterized, and a camera that drifts into a trunk or crown sees through it instead of a
   // wall. Moving them after the flat layers changes no pixel (nothing is coplanar). Every face must be wound outward.
@@ -176,13 +176,17 @@
     return { triangle, quad, tube, oval, cone, dome, disk, faded, peak, finish, parts };
   }
 
+  // GAME-038-B B2: the river layer is now the riverbed seen through the half-transparent water surface (water()). The
+  // bands keep their places; under the water (|t| < .96) they are sand, gravel and a darker, deeper middle, and the
+  // current streaks became pale sand ripples. The bed does not move (no flowing flag): the water surface shimmers.
   function river(y, { quad, disk, oval }) {
     const wetBank = [.48, .60, .43];
     const sand = [.54, .65, .51];
-    const shallows = [.35, .60, .60];
-    const current = [.29, .52, .56];
+    const shallowBed = [.64, .64, .50];
+    const gravel = [.53, .55, .45];
+    const deepBed = [.43, .47, .41];
     const bands = [-1.26, -1.10, -.96, -.71, -.24, .32, .75, .96, 1.10, 1.26];
-    const colors = [wetBank, sand, shallows, current, [.33, .56, .59], current, shallows, sand, wetBank];
+    const colors = [wetBank, sand, shallowBed, gravel, deepBed, gravel, shallowBed, sand, wetBank];
     const at = (x, t, lift) => {
       const { center, halfWidth } = riverSection(x);
       return [x, y + lift, center + halfWidth * t];
@@ -191,16 +195,15 @@
       const next = Math.min(110, x + 1.6);
       for (let i = 0; i < colors.length; i++) {
         const a = bands[i], b = bands[i + 1];
-        const flowing = i >= 2 && i <= 6 ? 1 : 0;
         const tint = shade(colors[i], 1 + .032 * Math.sin(x * .7 + i * 1.2));
-        quad(at(x, a, .020), at(next, a, .020), at(next, b, .020), at(x, b, .020), tint, flowing);
+        quad(at(x, a, .020), at(next, a, .020), at(next, b, .020), at(x, b, .020), tint);
       }
-      // Thin current streaks follow the banks' bends.
+      // Pale sand ripples on the bed follow the banks' bends (the B1 current streaks, same places).
       const t = .72 * Math.sin(x * .83);
       const stripe = .032 + .015 * Math.cos(x);
       const end = Math.min(next, x + .55 + .45 * (1 + Math.sin(x)));
       quad(at(x, t, .024), at(end, t - .018, .024), at(end, t + stripe, .024),
-        at(x, t + stripe * .5, .024), [.45, .66, .67], 1);
+        at(x, t + stripe * .5, .024), [.70, .70, .58]);
     }
     for (const [x, z] of sites.water) {
       disk(x, y + .028, z, .58, .28, [.65, .70, .55], 9);
@@ -896,7 +899,190 @@
     return [x + tip * streak * .12, y + tip * streak, z - tip * streak * .06];
   }
 
+  // GAME-038-B B2: half-transparent water, riverbed and fish. All of it is 3D presentation: no simulation, no save.
+  // Heights above the ground: the bed is the river layer (.020), fish swim at the middle, the surface is waterLevel.
+  const riverBed = .02, waterLevel = .06;
+  // Water looks the Owner picks from (surface opacity and how much the water tints the fish below; tuned together).
+  const waterLooks = Object.freeze({
+    light: Object.freeze({ opacity: .40, fade: .18 }),
+    medium: Object.freeze({ opacity: .52, fade: .28 }),
+    strong: Object.freeze({ opacity: .64, fade: .38 }),
+  });
+  const waterLook = "medium";
+  const waterShallow = [.55, .78, .76], waterDeep = [.27, .53, .58];
+  // Across the river (t = offset / halfWidth): the surface covers the bed bands (|t| < .96). Its outer rows slope down
+  // to just above the bed and fade out, so a low camera sees no raised board at the bank.
+  const waterRows = [-.96, -.80, -.45, 0, .45, .80, .96];
+  const waterDepth = (t) => Math.abs(t) >= .96 ? 0 : 1 - (Math.abs(t) / .96) ** 2;
+
+  // The water surface at ground 0 (the renderer lifts it): per vertex [x, y, z, deep], deep 0 at the bank .. 1 mid-river.
+  function water(level = waterLevel) {
+    const rows = waterRows.length;
+    const out = [];
+    const at = (x, t) => {
+      const { center, halfWidth } = riverSection(x);
+      return [x, Math.abs(t) >= .96 ? riverBed + .006 : level, center + halfWidth * t, waterDepth(t)];
+    };
+    for (let x = -110; x < 110; x += 1.6) {
+      const next = Math.min(110, x + 1.6);
+      for (let i = 0; i < rows - 1; i++) {
+        const a = waterRows[i], b = waterRows[i + 1];
+        out.push(...at(x, a), ...at(next, a), ...at(next, b), ...at(x, a), ...at(next, b), ...at(x, b));
+      }
+    }
+    return new Float32Array(out);
+  }
+
+  // Fish (GAME-038-B B2). The look of every group comes from the landscape seed (fishStyles, golden snapshot,
+  // fishVersion); when and where a group swims is presentation state of the renderer (fishStep), never saved.
+  const fishVersion = 1;
+  const fishTemplates = 4;
+  const fishLength = .85;             // body length in world units at size 1 (Owner-tunable)
+  const fishSpeed = [.42, .62];       // units per second, per group
+  const fishWag = .10, fishSway = .04;
+  const fishPeriod = 11.5, fishJitter = 1.75, fishLife = 9, fishGrow = 1;
+  const fishReach = 45, fishSiteClear = 2.5;
+  const fishLane = [-.54, -.40];      // group lane across the river (t), on the bank away from the water sites
+  // Far cameras (the phone's default view is about twice as far as the desktop's) show the fish up to 1.7x larger so a
+  // fish stays about 1/40 of the screen; at desktop distances and closer the size is exactly 1 (no giant near fish).
+  const fishScaleFrom = 34, fishScaleMax = 1.7;
+  const fishScale = (distance) => Math.min(fishScaleMax, Math.max(1, distance / fishScaleFrom));
+  const fishPalette = [[.70, .73, .74], [.66, .58, .46], [.55, .63, .70], [.60, .62, .52], [.76, .74, .70]];
+  const fishWarm = [.80, .62, .46];
+  // One fish, nose at +.5 and tail at -.52 along x, its width along z; [x, y, z] with y in world units (a thin body).
+  const fishModel = (() => {
+    const N = [.50, 0, 0], HL = [.28, 0, .10], HR = [.28, 0, -.10], ML = [.05, 0, .14], MR = [.05, 0, -.14];
+    const TL = [-.22, 0, .06], TR = [-.22, 0, -.06], P = [-.30, 0, 0], FL = [-.52, 0, .17], FR = [-.52, 0, -.17];
+    const Q = [-.44, 0, 0], R1 = [.25, .010, 0], R2 = [-.05, .012, 0];
+    const body = [[N, HL, R1], [N, R1, HR], [HL, ML, R1], [R1, ML, R2], [R1, R2, MR], [HR, R1, MR], [ML, TL, R2],
+      [R2, TL, P], [R2, P, TR], [MR, R2, TR]];
+    const fins = [[P, FL, Q], [P, Q, FR], [[.12, 0, .13], [-.02, -.002, .26], [0, 0, .13]], [[.12, 0, -.13], [0, 0, -.13], [-.02, -.002, -.26]]];
+    const eyes = [[[.36, .006, .05], [.30, .006, .075], [.30, .006, .03]], [[.36, .006, -.05], [.30, .006, -.03], [.30, .006, -.075]]];
+    return { body, fins, eyes };
+  })();
+
+  // Per vertex [x, y, z, tail weight, r, g, b, back, across, phase]: x and z already scaled by the fish's own size.
+  function fishStyles(seed) {
+    const pick = (template, member, purpose) => draw(seed, "fish", template * 16 + member, purpose);
+    const data = [];
+    const templates = [];
+    for (let k = 0; k < fishTemplates; k++) {
+      const count = 3 + Math.floor(pick(k, 15, 0) * 3);
+      const speed = fishSpeed[0] + (fishSpeed[1] - fishSpeed[0]) * pick(k, 15, 1);
+      const lane = fishLane[0] + (fishLane[1] - fishLane[0]) * pick(k, 15, 2);
+      const from = data.length / 10;
+      const members = [];
+      for (let m = 0; m < count; m++) {
+        const size = .85 + .3 * pick(k, m, 0);
+        const back = m === 0 ? 0 : members[m - 1].back + .75 + .35 * pick(k, m, 1);
+        const across = lane + (pick(k, m, 2) - .5) * .12;
+        const phase = pick(k, m, 3) * tau;
+        const base = pick(k, m, 4) < .12 ? fishWarm : fishPalette[Math.floor(pick(k, m, 5) * fishPalette.length)];
+        const color = base.map((v, i) => Math.min(1, v * (.94 + .1 * pick(k, m, 6 + i))));
+        members.push({ size, back, across, phase, color });
+        const put = ([x, y, z], tint) => {
+          const tail = Math.min(1, Math.max(0, (.05 - x) / .57)) ** 1.5;
+          data.push(x * size, y, z * size, tail, ...tint, back, across, phase);
+        };
+        for (const [a, b, c] of fishModel.body) {
+          for (const p of [a, b, c]) put(p, shade(color, p[1] > 0 ? .62 : 1.06));
+        }
+        for (const tri of fishModel.fins) for (const p of tri) put(p, shade(color, .92));
+        for (const tri of fishModel.eyes) for (const p of tri) put(p, [.16, .15, .14]);
+      }
+      templates.push(Object.freeze({ from, count: data.length / 10 - from, members: Object.freeze(members), speed, lane }));
+    }
+    return { data: new Float32Array(data), templates: Object.freeze(templates) };
+  }
+
+  // Group k's start time (presentation seconds) and look. Starts are k periods apart with a per-group jitter, so the
+  // gap between two groups is fishPeriod +- 2 fishJitter (8 .. 15 s) without any saved or accumulated schedule.
+  const groupStart = (seed, k) => (k - .6) * fishPeriod + (draw(seed, "fishgroup", k, 0) * 2 - 1) * fishJitter;
+  function fishGroup(seed, k, focus, styles) {
+    const template = Math.floor(draw(seed, "fishgroup", k, 1) * fishTemplates);
+    const { speed, members } = styles.templates[template];
+    const dir = draw(seed, "fishgroup", k, 2) < .5 ? -1 : 1;
+    const start = groupStart(seed, k);
+    const run = speed * fishLife, trail = members[members.length - 1].back + fishLength;
+    // The group swims through the focus at mid-life; the whole group (lead to last fish) stays within +-fishReach.
+    let x0 = focus - dir * run / 2;
+    const low = (x) => Math.min(x, x + dir * run) - (dir > 0 ? trail : 0);
+    const high = (x) => Math.max(x, x + dir * run) + (dir < 0 ? trail : 0);
+    const limit = fishReach - fishLength;
+    if (low(x0) < -limit) x0 += -limit - low(x0);
+    if (high(x0) > limit) x0 -= high(x0) - limit;
+    return Object.freeze({ k, template, dir, x0, start, end: start + fishLife, speed });
+  }
+
+  // The renderer's fish schedule, one pure step per frame. state: { next, groups } (at most two live groups);
+  // focus(): the river x the camera looks at, or null when no river is in view (then that group is skipped).
+  function fishStep(state, { seed, clock, focus, styles }) {
+    let next = state?.next ?? Math.max(1, Math.floor(clock / fishPeriod) - 1);
+    const groups = (state?.groups ?? []).filter((group) => clock < group.end);
+    while (groupStart(seed, next) <= clock) {
+      if (clock < groupStart(seed, next) + fishLife) {
+        const x = focus();
+        if (x !== null) groups.push(fishGroup(seed, next, x, styles));
+      }
+      next++;
+    }
+    return { next, groups: groups.slice(-2) };
+  }
+
+  const riverSlope = (x) => 1.42 * .21 * Math.cos(x * .21) + .81 * .41 * Math.cos(x * .41 + 1.25);
+  // Where fish member m of a group is at a clock (its centre; the fish shader moves it the same way), its heading and
+  // its size factor (grows in and out over fishGrow seconds).
+  function fishPoint(group, m, clock, styles) {
+    const member = styles.templates[group.template].members[m];
+    const age = clock - group.start;
+    const x = group.x0 + group.dir * (group.speed * age - member.back);
+    const { center, halfWidth } = riverSection(x);
+    const across = member.across + fishSway * Math.sin(age * 1.3 + member.phase);
+    const grow = Math.min(1, Math.max(0, age / fishGrow), Math.max(0, (fishLife - age) / fishGrow));
+    return { x, z: center + across * halfWidth, heading: [group.dir, group.dir * riverSlope(x)], grow, size: member.size, across };
+  }
+
+  // The river x with the best score (camera depth w times 1 + 1.5 x its distance from the screen centre: near and
+  // central, so the group is big and away from the near trees at the screen edges) among river points inside the
+  // middle of the screen where a fish is at least minPixels long and that nothing hides (avoid: the eye and spheres
+  // [x, y, z, radius] of the hive cells and tree crowns: a river point is hidden when the line from the eye to it passes
+  // through a sphere); null when none.
+  // matrix: the column-major view matrix of the renderer; halfHeight: half the drawing buffer height in pixels.
+  function riverFocus(matrix, { lift = 0, halfHeight, minPixels = 5, avoid, scale: size = 1 }) {
+    const m = matrix;
+    const scale = Math.hypot(m[1], m[5], m[9]) * halfHeight;
+    const hidden = (point) => avoid && avoid.spheres.some((sphere) => {
+      const d = point.map((v, i) => v - avoid.eye[i]), c = [0, 1, 2].map((i) => sphere[i] - avoid.eye[i]);
+      const t = (c[0] * d[0] + c[1] * d[1] + c[2] * d[2]) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+      return t > 0 && t < 1 && Math.hypot(c[0] - t * d[0], c[1] - t * d[1], c[2] - t * d[2]) < sphere[3];
+    });
+    let best = null, bestScore = Infinity;
+    for (let x = -fishReach + 1; x <= fishReach - 1; x += 1) {
+      const z = riverSection(x).center, y = lift + (riverBed + waterLevel) / 2;
+      const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      if (w <= 0) continue;
+      const cx = (m[0] * x + m[4] * y + m[8] * z + m[12]) / w, cy = (m[1] * x + m[5] * y + m[9] * z + m[13]) / w;
+      const score = w * (1 + 1.5 * Math.max(Math.abs(cx), Math.abs(cy)));
+      // The group swims about 2 either side of the focus: those ends must not be hidden either.
+      if (score >= bestScore || Math.abs(cx) > .8 || Math.abs(cy) > .8 || fishLength * size * scale / w < minPixels ||
+        [x - 2, x, x + 2].some((at) => hidden([at, y, riverSection(at).center]))) continue;
+      best = x;
+      bestScore = score;
+    }
+    return best;
+  }
+
+  // The crowns that can stand between the camera and the river, as spheres [x, y, z, radius] for riverFocus: the hive
+  // tree's crowns (world coordinates) and the grove crowns (base layer, lifted to the ground).
+  function fishCover(world, seed) {
+    const crowns = world.tree.crowns.map(({ center, radii }) => [...center, Math.max(...radii)]);
+    const groves = groveTrees(seed).map(({ x, z, height, reach }) => [x, world.ground + height * .62, z, Math.max(reach, height * .4)]);
+    return crowns.concat(groves);
+  }
+
   const landscape = Object.freeze({ terrain, groundField, base, baseParts, shapes, groveTrees, groveRange, bankRange, logSpots, near, nearParts, layer, layerVersions, baseOrder, closedSolids, flowers, clouds, rain, rainShelter, rainPoint, rainZone, rainAmount, rainDrops, shelterSlots, landscapeSeed, draw,
+    water, waterLevel, riverBed, waterLooks, waterLook, waterShallow, waterDeep, fishStyles, fishVersion, fishStep, fishGroup, fishPoint, groupStart, riverFocus, riverSlope, fishScale, fishCover,
+    fish: Object.freeze({ length: fishLength, wag: fishWag, sway: fishSway, period: fishPeriod, jitter: fishJitter, life: fishLife, grow: fishGrow, reach: fishReach, siteClear: fishSiteClear, lane: fishLane, speed: fishSpeed, scaleMax: fishScaleMax }),
     limits: Object.freeze({ plateInner, rimStart, plateRadius, mountainReach, mountainSink, bloomClear,
       bloomColours: Object.freeze([...bloomPalette, ...meadowPalette, bloomCentre, leafBase, leafTip, stemGreen, stamenTip]) }) });
   if (typeof module === "object") module.exports = landscape;

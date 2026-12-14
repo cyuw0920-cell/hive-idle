@@ -160,6 +160,81 @@
     const rainUniforms = Object.fromEntries(["view", "zone", "wrap", "shelter", "shelterCount"]
       .map((name) => [name, gl.getUniformLocation(rainProgram, name)]));
     const dropAt = gl.getAttribLocation(rainProgram, "drop");
+    function link(vertexSource, fragmentSource) {
+      const vertex = compile(gl.VERTEX_SHADER, vertexSource), fragment = compile(gl.FRAGMENT_SHADER, fragmentSource);
+      const linked = gl.createProgram();
+      gl.attachShader(linked, vertex);
+      gl.attachShader(linked, fragment);
+      gl.linkProgram(linked);
+      if (!gl.getProgramParameter(linked, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(linked));
+      gl.deleteShader(vertex);
+      gl.deleteShader(fragment);
+      return linked;
+    }
+    const fogFragment = `
+      precision mediump float;
+      varying vec4 tint;
+      varying float eyeDepth;
+      uniform vec3 fogColor;
+      uniform vec2 fogRange;
+      uniform float haze;
+      void main() {
+        gl_FragColor = vec4(mix(tint.rgb, fogColor, haze * smoothstep(fogRange.x, fogRange.y, eyeDepth)), tint.a);
+      }
+    `;
+    // GAME-038-B B2: the water surface has its own program (the shared opaque output is untouched). Per vertex
+    // [x, y, z, deep] at ground 0; shallow to deep colour and opacity follow deep (0 at the bank), with the river shimmer.
+    const waterProgram = link(`
+      attribute vec4 water;
+      uniform mat4 view;
+      uniform float lift, riverTime, opacity;
+      uniform vec3 shallow, deep, light;
+      varying vec4 tint;
+      varying float eyeDepth;
+      void main() {
+        gl_Position = view * vec4(water.x, water.y + lift, water.z, 1.);
+        eyeDepth = gl_Position.w;
+        vec3 color = mix(shallow, deep, water.w) * (1. + .05 * sin(water.x * 1.6 - riverTime + water.z * .68));
+        tint = vec4(color * light, opacity * smoothstep(0., .3, water.w) * mix(.6, 1., water.w));
+      }
+    `, fogFragment);
+    // GAME-038-B B2: fish. One static buffer of every group template; the vertex shader swims each fish along the
+    // river (HiveLandscape.fishPoint is the same path) and tints it toward the water colour by its depth under the surface.
+    const fishProgram = link(`
+      attribute vec4 shape;
+      attribute vec3 color, member;
+      uniform mat4 view;
+      uniform vec4 swim, look, surface;
+      uniform float lift;
+      uniform vec3 waterColor, light;
+      varying vec4 tint;
+      varying float eyeDepth;
+      void main() {
+        float age = swim.z;
+        float x = swim.x + swim.y * (swim.w * age - member.x);
+        float center = -11.8 + 1.42 * sin(x * .21) + .81 * sin(x * .41 + 1.25);
+        float width = 2.09 + .39 * cos(x * .19 - .3) + .22 * sin(x * .39);
+        float slope = 1.42 * .21 * cos(x * .21) + .81 * .41 * cos(x * .41 + 1.25);
+        float across = member.y + surface.w * sin(age * 1.3 + member.z);
+        vec2 forward = normalize(vec2(swim.y, swim.y * slope));
+        vec2 side = vec2(-forward.y, forward.x);
+        float wag = shape.w * surface.z * sin(age * 7. + member.z * 2. - shape.x * 3.);
+        vec2 local = vec2(shape.x, shape.z + wag) * look.x * look.z;
+        vec2 xz = vec2(x, center + across * width) + forward * local.x + side * local.y;
+        float y = look.y + shape.y;
+        gl_Position = view * vec4(xz.x, lift + y, xz.y, 1.);
+        eyeDepth = gl_Position.w;
+        float depth = clamp((surface.x - y) / (surface.x - surface.y), 0., 1.);
+        tint = vec4(mix(color, waterColor, look.w * depth) * light, 1.);
+      }
+    `, fogFragment);
+    const locate = (target, names) => Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(target, name)]));
+    const fogNames = ["fogColor", "fogRange", "haze"];
+    const waterUniforms = locate(waterProgram, ["view", "lift", "riverTime", "opacity", "shallow", "deep", "light", ...fogNames]);
+    const fishUniforms = locate(fishProgram, ["view", "swim", "look", "surface", "lift", "waterColor", "light", ...fogNames]);
+    const waterAt = gl.getAttribLocation(waterProgram, "water");
+    const fishAttributes = [["shape", 4, 0], ["color", 3, 16], ["member", 3, 28]]
+      .map(([name, size, offset]) => ({ location: gl.getAttribLocation(fishProgram, name), size, offset }));
     gl.useProgram(program);
     const uniforms = Object.fromEntries(["center", "right", "up", "towardEye", "projection", "distance", "growth", "pointSize", "beeMode", "haze",
       "weatherMode", "cloudOffset", "opacity", "cloudCover", "riverTime", "rimMode", "fogColor", "fogRange", "light", "lift"]
@@ -172,6 +247,8 @@
     const flowerBuffer = gl.createBuffer();
     const cloudBuffers = [gl.createBuffer(), gl.createBuffer()];
     const rainBuffer = gl.createBuffer();
+    const waterBuffer = gl.createBuffer();
+    const fishBuffer = gl.createBuffer();
     const attributes = [["position", 3, 0], ["color", 3, 12], ["dropTip", 1, 24], ["waterSurface", 1, 28], ["growing", 1, 36], ["fade", 1, 32]]
       .map(([name, size, offset]) => ({ location: gl.getAttribLocation(program, name), size, offset }));
     for (const { location } of attributes) gl.enableVertexAttribArray(location);
@@ -194,6 +271,9 @@
     let flowerVertices = 0;
     let atmosphere;
     let wildlifeBytes = 0;
+    // GAME-038-B B2: water surface and fish, uploaded once per landscape (seed) and per GL context.
+    let waterVertices = 0, waterOpacity = 0, fishFade = 0, surfaceLevel = HiveLandscape.waterLevel;
+    let fishStyles, fishSeed, fishState;
 
     function upload(target, data, usage) {
       gl.bindBuffer(gl.ARRAY_BUFFER, target);
@@ -231,7 +311,33 @@
       atmosphere = { cloudVertices };
     }
 
+    // water: HiveLandscape.water(level); look: one of HiveLandscape.waterLooks (surface opacity and fish tint, tuned
+    // together); level: the surface height the water was built at (the fish swim halfway between it and the bed).
+    function setWater(data, look = HiveLandscape.waterLooks[HiveLandscape.waterLook], level = HiveLandscape.waterLevel) {
+      surfaceLevel = level;
+      gl.bindBuffer(gl.ARRAY_BUFFER, waterBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      waterVertices = data.length / 4;
+      waterOpacity = look.opacity;
+      fishFade = look.fade;
+    }
+
+    // styles: HiveLandscape.fishStyles(seed) for this landscape seed. A new seed or a new context restarts the schedule.
+    // The tree crowns (HiveLandscape.fishCover), set with the near layer.
+    function setFishCover(spheres) {
+      crownCover = spheres;
+    }
+    function setFish(styles, seed) {
+      upload(fishBuffer, styles.data, gl.STATIC_DRAW);
+      fishStyles = styles;
+      fishSeed = seed;
+      fishState = undefined;
+    }
+
+    // GAME-038-B B2: the hive cells and the tree crowns hide river spots from the fish schedule (HiveLandscape.riverFocus).
+    let cellCover = [], crownCover = [];
     function setCells(cells, growFrom = cells.length, portal) {
+      cellCover = cells.map((cell) => [...HiveGrowth.center(cell), 1.1]);
       const { data, center, radius } = HiveShell.create(cells, growFrom, portal);
       bounds = { center, radius, count: upload(buffer, data, gl.STATIC_DRAW) };
     }
@@ -308,7 +414,89 @@
       gl.useProgram(program);
     }
 
-    function draw({ yaw, pitch, zoom }, { growth = 1, workers = [], overview = false, emergence, weather, wildlife } = {}) {
+    // Switch the enabled vertex arrays from one program's attributes to another's (enabled arrays are global GL state).
+    function swap(from, to) {
+      for (const { location } of from) gl.disableVertexAttribArray(location);
+      for (const { location } of to) gl.enableVertexAttribArray(location);
+    }
+    function setFog(target, env) {
+      gl.uniform3fv(target.fogColor, env.fog);
+      gl.uniform2f(target.fogRange, env.fogStart, env.fogEnd);
+      gl.uniform1f(target.haze, 1);
+    }
+
+    // A live group is drawn only while one of its ends is on screen and a fish there is at least 1.5 px long
+    // (HiveLandscape.riverFocus decides new groups; this stops submitting a group that swam or zoomed out of view).
+    function fishVisible(group, clock, matrix, lift, halfHeight, size) {
+      const m = matrix, scale = Math.hypot(m[1], m[5], m[9]) * halfHeight;
+      const last = fishStyles.templates[group.template].members.length - 1;
+      const y = lift + (HiveLandscape.riverBed + surfaceLevel) / 2;
+      return [0, last].some((member) => {
+        const { x, z } = HiveLandscape.fishPoint(group, member, clock, fishStyles);
+        const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+        if (w <= 0 || HiveLandscape.fish.length * size * scale / w < 1.5) return false;
+        return Math.abs((m[0] * x + m[4] * y + m[8] * z + m[12]) / w) < 1.1 && Math.abs((m[1] * x + m[5] * y + m[9] * z + m[13]) / w) < 1.1;
+      });
+    }
+
+    function drawFish(matrix, clock, env, halfHeight, { center, toward, distance }) {
+      const lift = worldBounds.ground, size = HiveLandscape.fishScale(distance);
+      const avoid = { eye: center.map((v, i) => v + toward[i] * distance), spheres: cellCover.concat(crownCover) };
+      fishState = HiveLandscape.fishStep(fishState, { seed: fishSeed, clock, styles: fishStyles,
+        focus: () => HiveLandscape.riverFocus(matrix, { lift, halfHeight, avoid, scale: size }) });
+      const live = fishState.groups.filter((group) => clock >= group.start && fishVisible(group, clock, matrix, lift, halfHeight, size));
+      if (!live.length) return;
+      const { length, wag, sway, life, grow: growTime } = HiveLandscape.fish;
+      const level = surfaceLevel, bed = HiveLandscape.riverBed;
+      gl.useProgram(fishProgram);
+      gl.uniformMatrix4fv(fishUniforms.view, false, matrix);
+      gl.uniform1f(fishUniforms.lift, lift);
+      gl.uniform4f(fishUniforms.surface, level, bed, wag, sway);
+      gl.uniform3fv(fishUniforms.waterColor, HiveLandscape.waterDeep);
+      gl.uniform3fv(fishUniforms.light, env.light);
+      setFog(fishUniforms, env);
+      swap(attributes, fishAttributes);
+      gl.bindBuffer(gl.ARRAY_BUFFER, fishBuffer);
+      for (const { location, size, offset } of fishAttributes) gl.vertexAttribPointer(location, size, gl.FLOAT, false, floatsPerVertex * 4, offset);
+      for (const group of live) {
+        const { from, count } = fishStyles.templates[group.template];
+        const age = clock - group.start;
+        gl.uniform4f(fishUniforms.swim, group.x0, group.dir, age, group.speed);
+        gl.uniform4f(fishUniforms.look, length * size, (bed + level) / 2, Math.min(1, age / growTime, (life - age) / growTime), fishFade);
+        gl.drawArrays(gl.TRIANGLES, from, count);
+      }
+      swap(fishAttributes, attributes);
+      gl.useProgram(program);
+    }
+
+    // The half-transparent water surface: blended, depth test on, no depth writes (bees above it stay untouched, the bed
+    // and the fish under it are tinted).
+    function drawWater(matrix, env, riverTime) {
+      gl.useProgram(waterProgram);
+      gl.uniformMatrix4fv(waterUniforms.view, false, matrix);
+      gl.uniform1f(waterUniforms.lift, worldBounds.ground);
+      gl.uniform1f(waterUniforms.riverTime, riverTime);
+      gl.uniform1f(waterUniforms.opacity, waterOpacity);
+      gl.uniform3fv(waterUniforms.shallow, HiveLandscape.waterShallow);
+      gl.uniform3fv(waterUniforms.deep, HiveLandscape.waterDeep);
+      gl.uniform3fv(waterUniforms.light, env.light);
+      setFog(waterUniforms, env);
+      const surface = [{ location: waterAt }];
+      swap(attributes, surface);
+      gl.bindBuffer(gl.ARRAY_BUFFER, waterBuffer);
+      gl.vertexAttribPointer(waterAt, 4, gl.FLOAT, false, 16, 0);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.drawArrays(gl.TRIANGLES, 0, waterVertices);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      swap(surface, attributes);
+      gl.useProgram(program);
+    }
+
+    // fishClock: presentation seconds for the fish (not the game clock); undefined draws no fish (reduced motion).
+    function draw({ yaw, pitch, zoom }, { growth = 1, workers = [], overview = false, emergence, weather, wildlife, fishClock } = {}) {
       const dpr = Math.min(devicePixelRatio, 2);
       const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
       const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
@@ -331,7 +519,8 @@
       gl.uniform1f(uniforms.rimMode, 0);
       gl.uniform1f(uniforms.haze, worldBounds ? 1 : 0);
       gl.uniform1f(uniforms.cloudCover, cover);
-      gl.uniform1f(uniforms.riverTime, ((weather?.motion ?? 0) * 2.2) % (2 * Math.PI));
+      const riverTime = ((weather?.motion ?? 0) * 2.2) % (2 * Math.PI);
+      gl.uniform1f(uniforms.riverTime, riverTime);
       gl.uniform1f(uniforms.weatherMode, 0);
       if (weather) gl.clearColor(...env.clear, 1);
       const f = 1 / Math.tan(halfAngle);
@@ -341,7 +530,11 @@
       gl.uniform3f(uniforms.up, -sy * sp, cp, -cy * sp);
       gl.uniform3f(uniforms.towardEye, sy * cp, sp, cy * cp);
       gl.uniform1f(uniforms.distance, distance);
-      gl.uniform4f(uniforms.projection, f / aspect, f, (far + near) / (far - near), 2 * far * near / (far - near));
+      const projection = [f / aspect, f, (far + near) / (far - near), 2 * far * near / (far - near)];
+      gl.uniform4f(uniforms.projection, ...projection);
+      const eye = { center: framing.center, right: [cy, 0, -sy], up: [-sy * sp, cp, -cy * sp], toward: [sy * cp, sp, cy * cp], distance, projection };
+      const showFish = fishStyles && worldBounds && fishClock !== undefined, showWater = waterVertices && worldBounds;
+      const matrix = showFish || showWater ? viewMatrix(eye) : null;
       gl.uniform1f(uniforms.growth, growth);
       gl.uniform1f(uniforms.pointSize, Math.min(26, Math.max(12, 17 * Math.sqrt(zoom))) * dpr);
       gl.uniform1f(uniforms.beeMode, 0);
@@ -376,21 +569,18 @@
       }
       bind(buffer);
       gl.drawArrays(gl.TRIANGLES, 0, bounds.count);
+      if (showFish) drawFish(matrix, fishClock, env, height / 2, eye);
       if (wildlife) drawWildlife(wildlife);
       if (workers.length) drawWorkers(workers);
       if (emergence) {
         gl.uniform1f(uniforms.pointSize, emergence.size * dpr);
         drawWorkers([emergence], 3);
       }
-      if (atmosphere && weather) {
-        drawAtmosphere(weather, {
-          center: framing.center, right: [cy, 0, -sy], up: [-sy * sp, cp, -cy * sp], toward: [sy * cp, sp, cy * cp], distance,
-          projection: [f / aspect, f, (far + near) / (far - near), 2 * far * near / (far - near)],
-        });
-      }
+      if (showWater) drawWater(matrix, env, riverTime);
+      if (atmosphere && weather) drawAtmosphere(weather, eye);
     }
 
-    return { setCells, setTerrain, setBase, setFlowers, setAtmosphere, draw };
+    return { setCells, setTerrain, setBase, setFlowers, setAtmosphere, setWater, setFish, setFishCover, draw };
   }
 
   globalThis.HiveRenderer = Object.freeze({ create });

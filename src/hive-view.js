@@ -16,6 +16,9 @@
     // seed it was last uploaded to. Expansion keeps both; a new GL context or another save uploads it again.
     let landscapeBase;
     let baseShown;
+    // GAME-038-B B2: the water surface (no seed) and the fish styles of this landscape seed, cached like the base.
+    let waterSurface;
+    let fishLook;
     const overview = true;
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const duration = reducedMotion ? 0 : 850;
@@ -58,10 +61,15 @@
         if (landscapeBase?.seed !== landscapeSeed) landscapeBase = { seed: landscapeSeed, ...HiveLandscape.baseParts(landscapeSeed) };
         if (baseShown?.renderer !== renderer || baseShown.seed !== landscapeSeed) {
           renderer.setBase(landscapeBase.data, landscapeBase.solidFrom);
+          waterSurface ??= HiveLandscape.water();
+          if (fishLook?.seed !== landscapeSeed) fishLook = { seed: landscapeSeed, styles: HiveLandscape.fishStyles(landscapeSeed) };
+          renderer.setWater(waterSurface);
+          renderer.setFish(fishLook.styles, landscapeSeed);
           baseShown = { renderer, seed: landscapeSeed };
         }
         const nearLayer = HiveLandscape.nearParts(scene, landscapeSeed);
         renderer.setTerrain(nearLayer.data, scene.camera, nearLayer.solidFrom);
+        renderer.setFishCover(HiveLandscape.fishCover(scene, landscapeSeed));
         renderer.setAtmosphere([HiveLandscape.clouds(scene, false), HiveLandscape.clouds(scene, true)], HiveLandscape.rain(scene));
         nectarSignature = undefined;
         layout = state.hive3d;
@@ -87,7 +95,9 @@
       const weather = HiveWeather.sample(state.tick, state.weatherStart, fraction);
       weather.motion = reducedMotion ? 0 : (state.tick + fraction) * Colony.settings.stepMs / 1000;
       const wildlife = butterflies(scene.ground, weather.motion, weather.cover);
-      renderer.draw(orbit.camera, { growth, workers, overview, emergence, weather, wildlife });
+      // Fish swim on presentation time, so the game speed buttons do not hurry them; reduced motion shows no fish.
+      const fishClock = reducedMotion ? undefined : time / 1000;
+      renderer.draw(orbit.camera, { growth, workers, overview, emergence, weather, wildlife, fishClock });
       const note = emergence ? "新工蜂羽化。" : elapsed < 5000 ? "蜂群剛擴建到第 " + shownCount + " 格。" : "";
       if (message.textContent !== note) message.textContent = note;
     }
