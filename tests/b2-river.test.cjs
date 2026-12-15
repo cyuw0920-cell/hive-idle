@@ -68,7 +68,17 @@ test("fish look and schedule match their golden snapshot (fishVersion)", () => {
   assert.notDeepEqual(a.data, landscape.fishStyles(landscape.landscapeSeed(424242)).data);
 });
 
-test("river, water sites and flight routes are bit-identical to B1 (de58191)", () => {
+// Flight numbers are compared rounded to 1e-6: a hash of raw doubles differs across Node/V8 versions (the B1 commit
+// itself hashes 1/425 points as dad06740 on Node 22, 5511a7a0 on Node 26). The tolerance is one rounding step, so a
+// value that sits on a rounding boundary and rounds the other way on another machine still matches; a real route
+// change is far bigger.
+const round6 = (v) => Math.round(v * 1e6) / 1e6;
+function sameRounded(actual, expected, label) {
+  assert.equal(actual.length, expected.length, `${label}: length`);
+  actual.forEach((v, i) => assert.ok(Math.abs(round6(v) - expected[i]) <= 1.5e-6, `${label}[${i}]: ${round6(v)} vs ${expected[i]}`));
+}
+
+test("river, water sites and flight routes are the same as B1 (de58191)", () => {
   const river = [];
   for (let x = -110; x <= 110; x += .25) { const s = world.riverSection(x); river.push(s.center, s.halfWidth); }
   assert.equal(fnv(river), worldGolden.river);
@@ -81,7 +91,9 @@ test("river, water sites and flight routes are bit-identical to B1 (de58191)", (
       const p = world.flightPoint(w, { phase: "outbound", target, elapsed: 3, cargo: 0, progress: t }, i, t);
       if (p) points.push(p.x, p.y, p.z);
     }
-    assert.deepEqual({ waterSites: fnv(w.waterSites.flat()), bends: fnv(w.bends.flat()), obstacles: fnv(w.obstacles.flat(2)), points: fnv(points), n: points.length }, expected, key);
+    const now = { waterSites: w.waterSites.flat(), bends: w.bends.flat(), obstacles: w.obstacles.flat(2), points };
+    assert.deepEqual(Object.keys(now), Object.keys(expected), key);
+    for (const name of Object.keys(now)) sameRounded(now[name], expected[name], `${key} ${name}`);
   }
 });
 
