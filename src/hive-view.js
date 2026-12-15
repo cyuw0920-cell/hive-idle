@@ -1,6 +1,20 @@
 (() => {
   "use strict";
 
+  // GAME-038-B B2: the fish clock, in seconds. It adds the real time between frames (never the game speed, so 1/2/4x
+  // do not hurry the fish), adds nothing while paused (the fish and their tails freeze and carry on from there), and
+  // adds at most fishMaxStep per frame, so a tab or a view that comes back after a long gap does not jump the fish
+  // ahead. Reduced motion: no clock, no fish. The fish schedule and the swim are stateless functions of this clock.
+  const fishMaxStep = .1;
+  function fishClockStep(clock, { dt, paused = false, reducedMotion = false } = {}) {
+    if (reducedMotion) return undefined;
+    return (clock ?? 0) + (paused || !(dt > 0) ? 0 : Math.min(dt, fishMaxStep));
+  }
+  if (typeof module === "object") {
+    module.exports = { fishClockStep, fishMaxStep };
+    return;
+  }
+
   const { flowerCapacity } = Colony.settings;
 
   // GAME-030: the close-up framing was removed from the UI; the scene always uses the overview.
@@ -19,6 +33,11 @@
     // GAME-038-B B2: the water surface (no seed) and the fish styles of this landscape seed, cached like the base.
     let waterSurface;
     let fishLook;
+    // The fish clock and the frame time it last advanced at. The game has no pause yet (the pause button is "尚未開放"):
+    // fishPaused stays false until a pause exists to drive it.
+    let fishClock = 0;
+    let fishFrameAt;
+    let fishPaused = false;
     const overview = true;
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const duration = reducedMotion ? 0 : 850;
@@ -95,8 +114,9 @@
       const weather = HiveWeather.sample(state.tick, state.weatherStart, fraction);
       weather.motion = reducedMotion ? 0 : (state.tick + fraction) * Colony.settings.stepMs / 1000;
       const wildlife = butterflies(scene.ground, weather.motion, weather.cover);
-      // Fish swim on presentation time, so the game speed buttons do not hurry them; reduced motion shows no fish.
-      const fishClock = reducedMotion ? undefined : time / 1000;
+      // Fish swim on their own clock (fishClockStep): real time, not game speed; reduced motion shows no fish.
+      fishClock = fishClockStep(fishClock, { dt: fishFrameAt === undefined ? 0 : (time - fishFrameAt) / 1000, paused: fishPaused, reducedMotion });
+      fishFrameAt = time;
       renderer.draw(orbit.camera, { growth, workers, overview, emergence, weather, wildlife, fishClock });
       const note = emergence ? "新工蜂羽化。" : elapsed < 5000 ? "蜂群剛擴建到第 " + shownCount + " 格。" : "";
       if (message.textContent !== note) message.textContent = note;
