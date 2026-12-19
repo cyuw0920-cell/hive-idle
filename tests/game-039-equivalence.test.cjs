@@ -7,21 +7,8 @@
 // EXCLUDED: no field. The whole state is compared with deepEqual. (If a field ever has to be left out, list it
 // here with the reason; a field that any rule reads may never be listed.)
 const EXCLUDED = Object.freeze([]);
-// RELOAD_EXCLUDED, only for the closed-tab route with write → read between sessions: fromCell and fromK of the
-// START pose of a walk (bee.rest/exit/haul/store.walk.from and queen.crawl.from). This is ENGINEERING_BACKLOG
-// TECH-013, known since GAME-036 and unchanged in c06dede: CombWalk.plan caches routes by cell/k/s/z/to only, so a
-// cached route keeps the fromCell/fromK of the bee that planned it first; after a reload the cache is empty and the
-// route gets the current bee's values. Only the 2D dwell heading (CombWalk.idleHeading) and the pose check
-// (validApproach) read them; over 360,000 ticks on F1, F2 and S425 with a reload every 12,000 ticks nothing else
-// differed (039-0 report). 04 stop condition 3 was reported; not fixed here (comb-walk.js may not change in 039-0).
-const RELOAD_EXCLUDED = Object.freeze(["walk.from.fromCell", "walk.from.fromK", "crawl.from.fromCell", "crawl.from.fromK"]);
-function withoutStartHeadings(state) {
-  const copy = structuredClone(state);
-  const clear = (holder) => { if (holder?.from) { delete holder.from.fromCell; delete holder.from.fromK; } };
-  for (const bee of copy.bees) for (const job of [bee.rest, bee.exit, bee.haul, bee.store]) clear(job?.walk);
-  clear(copy.queen?.crawl);
-  return copy;
-}
+// TECH-013 (fixed in CombWalk.plan): the closed-tab route with write → read between sessions used to differ in
+// fromCell/fromK of walk start poses and had its own exclusion list; it is compared whole now, like every route.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const colony = require("../src/colony.js");
@@ -86,8 +73,7 @@ for (const id of starts) {
           sessions++;
         }
         assert.ok(sessions >= 1);
-        if (sessions === 1) compare(save.state, reference, id + " N=" + n + " catch-up ×" + speed);
-        else compare(withoutStartHeadings(save.state), withoutStartHeadings(reference), id + " N=" + n + " catch-up ×" + speed + " in " + sessions + " sessions (RELOAD_EXCLUDED)");
+        compare(save.state, reference, id + " N=" + n + " catch-up ×" + speed + " in " + sessions + " session(s)");
         // the same sessions without a reload in between are compared whole
         const unbroken = { saveVersion: saves.saveVersion, savedAt: 0, state: structuredClone(from) };
         const total = n * stepMs / speed + remainder;

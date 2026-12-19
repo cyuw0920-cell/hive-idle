@@ -235,8 +235,12 @@
       memory = { length: cells.length, graph: buildGraph(cells), plans: new Map() };
       graphs.set(cells, memory);
     }
+    // TECH-013: the key leaves out fromCell/fromK, so an entry keeps only what the key decides (steps, legs) and
+    // whether its start is the caller's pose. Every call gets its own walk and its own `from`: the caller's pose
+    // (with the caller's fromCell/fromK) or, for a walk that never leaves the goal (emptyWalk), the goal pose as
+    // before. plan() no longer depends on which bee filled the cache first, nor on a reload emptying it.
     const cached = memory.plans.get(key);
-    if (cached) return cached;
+    if (cached) return handOut(cached);
     const graph = memory.graph;
     const goalId = graph.node(goalCell, goalK).id;
     const choose = (candidates) => {
@@ -260,15 +264,15 @@
         { id: graph.node(pose.cell, pose.k).id, cost: pose.z,
           leg: { kind: "portal", from: pose.to, to: pose.cell, k: pose.k, z0: ticks - pose.z, ticks: pose.z } },
       ]);
-      if (!chosen) return store(emptyWalk(goal));
-      return store(walkFrom(pose, chosen.prefix.ticks ? [chosen.prefix, ...chosen.legs] : chosen.legs));
+      if (!chosen) return store(emptyWalk(goal), false);
+      return store(walkFrom(pose, chosen.prefix.ticks ? [chosen.prefix, ...chosen.legs] : chosen.legs), true);
     }
     if (pose.s === 0) {
       const start = graph.node(pose.cell, pose.k);
-      if (start.id === goalId) return store(emptyWalk(goal));
+      if (start.id === goalId) return store(emptyWalk(goal), false);
       const search = dijkstra(graph, start.id, goalId);
-      if (!search.dist.has(goalId)) return store(emptyWalk(goal));
-      return store(walkFrom(pose, hops(search.prev, goalId)));
+      if (!search.dist.has(goalId)) return store(emptyWalk(goal), false);
+      return store(walkFrom(pose, hops(search.prev, goalId)), true);
     }
     const chosen = choose([
       { id: graph.node(pose.cell, (pose.k + 1) % 6).id, cost: motion.ticksPerEdge - pose.s,
@@ -276,12 +280,16 @@
       { id: graph.node(pose.cell, pose.k).id, cost: pose.s,
         leg: { kind: "rim", cell: pose.cell, k: pose.k, s0: pose.s, s1: 0, ticks: pose.s } },
     ]);
-    if (!chosen) return store(emptyWalk(goal));
+    if (!chosen) return store(emptyWalk(goal), false);
     const legs = chosen.prefix.ticks ? [chosen.prefix, ...chosen.legs] : chosen.legs;
-    return store(walkFrom(pose, legs));
-    function store(walk) {
-      memory.plans.set(key, walk);
-      return walk;
+    return store(walkFrom(pose, legs), true);
+    function store(walk, fromCaller) {
+      const entry = { walk, fromCaller };
+      memory.plans.set(key, entry);
+      return handOut(entry);
+    }
+    function handOut({ walk, fromCaller }) {
+      return { from: clonePose(fromCaller ? pose : walk.from), steps: walk.steps, legs: walk.legs };
     }
   }
 
