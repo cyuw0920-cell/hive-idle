@@ -11,6 +11,8 @@
 //                 "logic" runs exactly as "full" (the output says so in input.modeNote)
 //   timing        true adds msPerKTick (wall-clock ms per 1,000 ticks since the last sample). Off by default, so
 //                 the same input gives byte-identical output.
+//   shadow        039-A: a tools/sim/shadow.js shadow. The run then stops at every game hour for it and the samples
+//                 fill jobCounts and backlogPressure. Without it the run and its output are exactly as in 039-0.
 // Sample fields are fixed. A field 039-0 cannot measure yet is null; later phases fill it, never rename it.
 const colony = require("../../src/colony.js");
 const storage = require("../../src/hive-storage.js");
@@ -30,7 +32,7 @@ function finiteState(value) {
   return Object.values(value).every(finiteState);
 }
 
-function simulate({ start = "F1", ticks = 12000, rulesVersion = 1, params: overrides, every = 1200, mode = "full", timing = false } = {}) {
+function simulate({ start = "F1", ticks = 12000, rulesVersion = 1, params: overrides, every = 1200, mode = "full", timing = false, shadow = null } = {}) {
   if (mode !== "full" && mode !== "logic") throw new Error("mode must be full or logic");
   params.values(overrides); // refuse unknown keys before running
   const state = typeof start === "string" ? startOf(start) : structuredClone(start);
@@ -61,9 +63,9 @@ function simulate({ start = "F1", ticks = 12000, rulesVersion = 1, params: overr
       honey: stock.honey, nectar: natural ? state.resources.nectar : stock.fresh,
       pollen: natural ? state.resources.pollen : null, bread: natural ? state.resources.bread : null,
       wax: natural ? state.resources.wax : null, water: colony.waterStock(state),
-      starvationDeaths: null, broodCount: brood, jobCounts: null,
+      starvationDeaths: null, broodCount: brood, jobCounts: shadow ? shadow.jobCounts(state) : null,
       cells: state.cells.length, expansions: state.cells.length - first.cells,
-      gameOver: !!state.ended, backlogPressure: null, msPerKTick,
+      gameOver: !!state.ended, backlogPressure: shadow ? shadow.backlogPressure(state) : null, msPerKTick,
     });
   }
 
@@ -71,7 +73,16 @@ function simulate({ start = "F1", ticks = 12000, rulesVersion = 1, params: overr
   const end = state.tick + ticks;
   try {
     while (state.tick < end && !state.ended) {
-      colony.advance(state, Math.min(every - ((state.tick - first.tick) % every), end - state.tick));
+      const chunk = Math.min(every - ((state.tick - first.tick) % every), end - state.tick);
+      if (!shadow) colony.advance(state, chunk);
+      else {
+        for (let left = chunk; left > 0 && !state.ended;) {
+          const piece = Math.min(left, shadow.every - (state.tick % shadow.every));
+          colony.advance(state, piece);
+          left -= piece;
+          if (state.tick % shadow.every === 0) shadow.evaluate(state);
+        }
+      }
       sample();
       if (!finiteState(state)) throw new Error("non-finite number in the state at tick " + state.tick);
     }
@@ -92,8 +103,10 @@ function simulate({ start = "F1", ticks = 12000, rulesVersion = 1, params: overr
   }
   return {
     input: { start: summary.start, ticks, rulesVersion, params: overrides ?? null, paramsVersion: params.paramsVersion, every, mode,
-      modeNote: mode === "logic" ? "039-0: no visual-only state to skip; logic runs as full" : undefined, timing },
+      modeNote: mode === "logic" ? "039-0: no visual-only state to skip; logic runs as full" : undefined, timing,
+      ...(shadow ? { shadow: true } : {}) },
     fields: FIELDS, samples, summary,
+    ...(shadow ? { shadow: require("./shadow.js").report(shadow.rows(state)) } : {}),
   };
 }
 

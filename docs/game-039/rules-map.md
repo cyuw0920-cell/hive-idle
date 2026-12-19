@@ -40,9 +40,9 @@ GAME-039-0 T1. Source: the 03 revision section A list, the 02 review, and the co
 
 | Legacy rule | File:function / constant | Decision | Phase | Note |
 |---|---|---|---|---|
-| Age-ranked roles | colony.js `roleRanks` (l.389), `foragePreference` (l.354), `preferenceByDay` | Replace | A | v2: four dynamic job types, chosen by backlog pressure with hysteresis (`bee.job`, `bee.jobSince`, `bee.jobDebt`) |
-| Seat quotas | colony.js `seatQuotas` (l.428), `takeIds` | Replace | A | |
-| Field budget and crews | colony.js `fieldBudget` (l.365), `fieldCrews` (l.371), `nightNectar` (l.382), `nightFan` | Replace | A, B | Night limits (GAME-036) are kept as a modifier |
+| Age-ranked roles | colony.js `roleRanks` (l.389), `foragePreference` (l.354), `preferenceByDay` | Replace | A | v2: four dynamic job types, chosen by backlog pressure with hysteresis (`bee.job`, `bee.jobSince`, `bee.jobDebt`). **039-A：A 完成控制器（`src/colony-jobs.js`，不在遊戲路徑上），B 才接管**，見 `jobs-design.md` |
+| Seat quotas | colony.js `seatQuotas` (l.428), `takeIds` | Replace | A | **039-A：A 完成控制器（`src/colony-jobs.js`，不在遊戲路徑上），B 才接管**，見 `jobs-design.md`；類別配額 → legacy 角色的對照在 jobs-design 第四節 |
+| Field budget and crews | colony.js `fieldBudget` (l.365), `fieldCrews` (l.371), `nightNectar` (l.382), `nightFan` | Replace | A, B | Night limits (GAME-036) are kept as a modifier. **039-A：A 完成控制器（`src/colony-jobs.js`，不在遊戲路徑上），B 才接管**，見 `jobs-design.md` |
 | Trip planning | colony.js `planTrips` (l.723), `dispatchWorker` (l.762), `startLeave`, `stepLeave` | Replace | A, B | |
 | Fixed flower sites (6) | colony.js `flowerSites` (l.38), `tripSites`, `flightTicks`, `chooseFlower` (l.235), `state.nextFlower` | Retire | B | 03: kept only for future player-directed foraging; ordinary foraging no longer uses them (forager-contract.md) |
 | Flower nectar and regrowth | colony.js `regrowFlowers` (l.329), `state.flowers`, `settings.flowerCapacity`／`regenTicks` | Retire | B | v2 foraging is abstract (season and environment set the yield); `state.flowers` stays in the save for drawing and future use |
@@ -75,7 +75,7 @@ GAME-039-0 T1. Source: the 03 revision section A list, the 02 review, and the co
 |---|---|---|---|---|
 | Offline text「離開期間帶回 N 滴花蜜」 | app.js l.101 (boot) and l.230 (`enterLoaded`), from `catchUp().delivered` | Replace | B | v2 text sums the resources and births and deaths |
 | Stats panel (nectar, stores, bees, cells) | app.js `refreshPanel` (l.607); hive-storage.js `summary` | Replace (add) | B, D | Pollen, bee bread, wax and satiety need a minimal UI (02 §4.3.5) |
-| Activity summary | hud-summary.js `activity` (l.23), `doing` (l.119), `carrying` (l.158) | Replace | A | Four job types instead of phases |
+| Activity summary | hud-summary.js `activity` (l.23), `doing` (l.119), `carrying` (l.158) | Replace | A | Four job types instead of phases. 039-A 不接 HUD；B 接管後再改 |
 | Floors and cell info | hud-summary.js `floors` (l.40), `cellInfo` (l.66) | Replace (add) | B, C | Show `cellStates` (NECTAR, POLLEN, BREAD, DIRTY …) |
 | Bee and queen details | hud-summary.js `beeInfo` (l.185), `queenInfo` (l.196) | Keep ／ add | B, C | Satiety, job, queen emergency |
 | Event log texts | colony.js `record` calls: rain l.343–344, water l.290／307, larva feeding l.715, storage full l.856, store l.882, expansion l.1437; nursery.js laying l.81, emergence l.99 | Keep: rain／emergence. Replace: feeding／store／expansion／laying | A–D | Each phase rewrites only its own texts |
@@ -89,7 +89,7 @@ GAME-039-0 T1. Source: the 03 revision section A list, the 02 review, and the co
 | tick-order.test.cjs | step order | stays as the v1 order (`stepLegacy`); v2 has its own (A) |
 | nursery.test.cjs, growth-cap.test.cjs | worker cap, brood, laying | v1 only; v2 → C |
 | worker-life.test.cjs | lifespan, IDs | kept for both (lifespan kept) |
-| roles.test.cjs | role ranks, quotas | v1 only; v2 → A |
+| roles.test.cjs | role ranks, quotas | v1 only; v2 → A (`tests/game-039-jobs.test.cjs`) |
 | storage.test.cjs, fanning.test.cjs | storage, ripening | v1 only; v2 → B |
 | haul.test.cjs | hauling, feeding trips | v1 only; v2 → A/B/C |
 | water.test.cjs | water hand-over | kept (water kept); adjusted in B if numbers change |

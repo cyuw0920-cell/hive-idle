@@ -66,8 +66,52 @@
       targetPerCell: draft(1.5, "worker per cell", "人口 target 由巢格數推導"),
       hysteresis: draft(0.1, "ratio", "超過 target 多少才停止新 laying cycle"),
     }),
+    // GAME-039-A: the job controller (src/colony-jobs.js, docs/game-039/jobs-design.md). Integers only: shares and
+    // urgencies are permille (1000 = 100 %), work rates are milli-items per bee per game hour. Nothing here is
+    // calibrated against a real natural-rules colony yet: A tests the controller on the legacy shadow (open loop)
+    // and on a synthetic load (tools/sim/plant.js); B re-measures in the first real closed loop.
     jobs: Object.freeze({
       switchDebt: draft(600, "tick", "工作切換遲滯"),
+      evaluateEveryTicks: entry(hour, "tick", true, "06 任務單 A2 性質 9：每遊戲小時評估一次"),
+      minDwellTicks: entry(600, "tick", false, "06 A2 性質 7：沿用 switchDebt 600 tick（12 遊戲小時）；B 校準"),
+      reserveShare: entry(100, "permille of available bees", false, "06 A2 性質 3：暫定 10%；B 校準"),
+      slewPerHour: entry(50, "permille of available bees per hour (at least 1)", false, "06 A2 性質 6：max(1, ⌈5% × 可用人數⌉)／小時；B 校準"),
+      deadband: entry(1, "bee", true, "06 A2 性質 6：死區 ±1"),
+      urgencyEmergency: entry(850, "permille urgency", false, "039-A：來源 urgency ≥ 此值視為緊急（繞過變化率、最短停留與預備池）；B 校準"),
+      pressureCap: entry(1000000, "pressure units per category", false, "039-A：單一類別壓力上限，避免無限放大；B 校準"),
+      ageStepTicks: entry(100, "tick", false, "039-A：等待時間加成每 100 tick（2 遊戲小時）加一階；B／C 校準"),
+      waitStepsMax: entry(4, "step", false, "039-A：等待加成最多 4 階（壓力 ×5）；B／C 校準"),
+      clearHorizonHours: entry(4, "game hour", false, "039-A：殘餘待辦預計在幾小時內清完（決定增援量）；人造負載調定，B 校準"),
+      reversalHoldHours: entry(6, "game hour", false, "039-A：目標人數改變方向後，至少隔幾小時才可再反向（緊急除外）；限制反轉次數 ≤ 24÷6 = 4 次／日；人造負載調定，B 校準"),
+      inflowSmoothing: entry(250, "permille per evaluation", false, "039-A：到達量估計的指數平滑係數；人造負載調定，B 校準"),
+      // Items one bee finishes per game hour, by demand source (a category's sources differ up to 37×).
+      // null: no rate can be derived yet; the controller then gives such a source one seat per pending item.
+      workPerBee: Object.freeze({
+        "forage.nectar": entry(785, "milli-trip per bee-hour", false,
+          "由 legacy 時間常數推導：6 朵花 phaseTicks(outbound+inbound) 平均 43.7 + gatheringTicks 10 + combMotion.unloadTicks 10 = 63.7 tick／趟 → 50÷63.7；未含巢內行走，B 以 forage.tripTicks 重訂"),
+        "forage.water": entry(664, "milli-trip per bee-hour", false,
+          "由 legacy 時間常數推導：3 處水源 phaseTicks(outbound+inbound) 平均 51.3 + 取水 16 + receiveTicks 8 = 75.3 tick／趟 → 50÷75.3；未含等待接水，B 校準"),
+        "indoor.ripen": entry(167, "milli-cell per bee-hour", false,
+          "由 hive-storage.ripenTicks 推導：一格最多需 300 個搧風 tick（一隻蜂每 tick 一次）＝6 蜂時 → 1÷6；B 以 resources.nectarRipenTicks 重訂"),
+        "indoor.water": entry(6250, "milli-handover per bee-hour", false,
+          "由 receiveTicks 8 推導：50÷8；未含走到巢口，B 校準"),
+        "nurse.larva": entry(2500, "milli-meal per bee-hour", false,
+          "由 combMotion.pickupTicks 10 + feedTicks 10 推導：50÷20；未含巢內行走，C 改為蜂糧餵食後重訂"),
+        "nurse.queen": entry(2500, "milli-load per bee-hour", false,
+          "同 nurse.larva（取蜜 10 + 餵食 10 tick，一趟 6 滴）；C 改為女王飽食度後重訂"),
+        "build.expansion": entry(null, "milli-item per bee-hour", false,
+          "待 D：造蠟、施工時間與建築工作出現後校準。legacy 擴建瞬間完成，沒有可推導的工作量；未校準前每個待辦項目給一席"),
+      }),
+      // Pressure weight per item-hour of work, by source (used only to split bees when demand exceeds them).
+      urgencyWeight: Object.freeze({
+        "forage.nectar": entry(1, "weight", false, "039-A 暫定：一般外勤"),
+        "forage.water": entry(3, "weight", false, "039-A 暫定：水是短期緩衝，缺水影響全群"),
+        "indoor.ripen": entry(2, "weight", false, "039-A 暫定"),
+        "indoor.water": entry(4, "weight", false, "039-A 暫定：採水蜂在巢口等待，逾時（unloadTimeout）就白跑"),
+        "nurse.larva": entry(5, "weight", false, "039-A 暫定：幼蟲錯過餵食會延誤發育"),
+        "nurse.queen": entry(5, "weight", false, "039-A 暫定：女王等蜜才能產卵"),
+        "build.expansion": entry(1, "weight", false, "039-A 暫定；D 校準"),
+      }),
     }),
     build: Object.freeze({
       springOnly: draft(true, "flag", "03 D：僅春季自動擴建"),
