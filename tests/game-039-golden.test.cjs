@@ -1,0 +1,141 @@
+"use strict";
+// GAME-039-0 T9 — the red-line test: under rulesVersion 1 the game plays exactly as c06dede.
+// Starts: F1, F2 (Owner fixtures, read as v14 and migrated to v15) and 20 synthetic new games (initialState(seed)
+// + 6,000 ticks, see tools/sim/lib.js). After 1,000 / 12,000 / 48,000 ticks the legacy projection (state without
+// any v15 field, keys sorted, numbers rounded to 1e-6) must hash to the value c06dede gives.
+// EXPECTED was made on c06dede with tools/sim/golden.js (before any 039-0 change) and must never be edited.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const colony = require("../src/colony.js");
+const { start, startIds, legacyHash } = require("../tools/sim/lib.js");
+
+const EXPECTED = {
+ "F1": {
+  "1000": "efb81da433d63dc5d998cd30a553e1e569498a1d4ab90358166acbd30dd00868",
+  "12000": "232632f25317d8da676c5cf35a8975d166b976a3297613276c9766a18c93ec1d",
+  "48000": "f2e107ac3785a796f46e881bd07ed5991ce2444c164a5c1c8202f786b5e93f67"
+ },
+ "F2": {
+  "1000": "e70568d612bc587ba2ca5b6f7ed40b3f77a56d0d0079f8ccaf10be7ac9186ade",
+  "12000": "f8b38ea22e100b7f9193100c154d1683bb7b030182d33dfbf533cce52a335df4",
+  "48000": "eedac32fbd2abc60a1ca210e9c36724fe8ce723e88102797869e8da1faa246cc"
+ },
+ "S1": {
+  "1000": "f7b6550a4a13af0199bb10c2033cb9078a0736ae2d7b255421303cd49dee2e90",
+  "12000": "ef0c00a6b8b81695a3312f962aafc9d793f8eb555cc8ff416483463f992d61ec",
+  "48000": "683e6a1879f86f51f026a9a37942032b736e01e2c468c6c0f7e6d6e2995a101a"
+ },
+ "S7": {
+  "1000": "73d4feae3bd92e2f3aba319c77ff46b5d7336e92f2f61968e382461e75abf37f",
+  "12000": "078cf993fa8553d2501766f47b6009f9f4959cb8e1f576c9b66e9866046d8898",
+  "48000": "98df63c5b0004bd9d1beea668250dd3f8fdb5d0902b8967264b619a9c0ba4c78"
+ },
+ "S42": {
+  "1000": "cff7dfdf15ac2699b0625cd754738efc3ca391fba7871694951e05a5e1ee71aa",
+  "12000": "0f03dc5ee38ae34fd7ad1fa0965a6e2f032d2ff24915b549b10e208e13dfa3a4",
+  "48000": "52eb1c9a9554f23219c03e77353d59f41238b996549b445a6b0433d1fdfaecfa"
+ },
+ "S99": {
+  "1000": "28b2ec918cf221b4bbe82a1580dbc91f323bcc4fc4641d4792da677df6189b3d",
+  "12000": "52c463a7b6cb894db3e310fb3d39e9d479d33e86b9b311e1c502739bfd29c49b",
+  "48000": "aa66eab74fc6c253aa51b10aa0c808c8036f9881a91f2b7c9b4a3ae2a01ff188"
+ },
+ "S123": {
+  "1000": "61270f13735f8b140238afa8feec54154c850ccab58585a1e1080d7bb2bc2e56",
+  "12000": "f230b73a071df8e86a0923bc52f9f18b266fe1b2226f51ea8cdf7d635af1e095",
+  "48000": "e4af9a9e4aa1d17514e8865761452af818b59febf230935e0e67cd8112692485"
+ },
+ "S425": {
+  "1000": "7a58069453ef8ab54f3e8332496fbfad0c7f162d5c4576f4c8eacfe99498579c",
+  "12000": "0fa6cbba7819fabf75b77487733e3c461b79a98ca053e94d7eeb810f08a92981",
+  "48000": "bc5c05ab4ee5af2cf61e5e586765a9e06358f6aac3dbc03286d504f9ba6e896f"
+ },
+ "S777": {
+  "1000": "486a6116bc15eca52a1ad7dd7dbf6393e9f1b9518f6837f7821e50f0e272c9db",
+  "12000": "88882fb669543d444c0e32403eb2fccc8ba978a6142a91befd01b2863e0b49d7",
+  "48000": "57865e223cd21802ec85af19491405b5b98dd491c2ab26ee7d297f2a6deef32c"
+ },
+ "S1000": {
+  "1000": "dd420c53ff9a916f064cde6f96ca1e2e9366fc5d054fa5372d632c28f3b19784",
+  "12000": "3a1f8b05e7267154c223cc4a9d618d4e82b06e73d99cd4b7628efd5cec67f2a1",
+  "48000": "df0b2577dc1cbb05844d2efd762920b039040978f5ec66bbb65e4813f00c7b4f"
+ },
+ "S2024": {
+  "1000": "5fc5d4653af36052012fc2735e514f1710d752cadbd9d5982a3807b92cb7e907",
+  "12000": "bae19335283218ee90b1c0d2140d8d304d0530f4c5a33081bc273cd21fd6e010",
+  "48000": "17600177be2730fe814aa98e97e55419a37d24006de50f2f4d38405a43097cf9"
+ },
+ "S4096": {
+  "1000": "12ad2c0b722fe38a7bb4f4b21e30bdcf1d26d4e7f269c42a712e961a60351ac3",
+  "12000": "b9a7e7f30ed75b82b974564c582270d9d906ddca32b9d7f81c06a38489fc2b08",
+  "48000": "b19d7c4fddd52598496dba375d45b53ae5d79d07e8b9e372411adb95780ed4f2"
+ },
+ "S9001": {
+  "1000": "3a8317b6fc84e0d6cddd11ac740a28fd7b6bba7d238b2d28de69471168fa3d02",
+  "12000": "cd70caf0b4d0a41c2a4483685fe3208a150a88640df3762c83fbd49285daec37",
+  "48000": "065b07ddc612e295ab48400a6670cc63ca19fec75576d08de306aaf3625b9102"
+ },
+ "S12345": {
+  "1000": "556ab656e052943e30fbe6b3b641764742f3b9cb1895067bd43fb7b5c3816403",
+  "12000": "c9ef0e7d8a0a40bbd4e436bd79a65c54754a64661fdac460ae89918c27fe0fb1",
+  "48000": "a2f50af719c6aa5737e044d1123f40de30e66323d120f1c46e068b747b1a6b29"
+ },
+ "S31337": {
+  "1000": "7344b0270438f7642ebae5cb0e84e212714208fc45af876683ffa29a2cb80783",
+  "12000": "5db7df4704647e3f2a1f3a82f516b7847757bfb1f33001d1a42000ac6d1bd865",
+  "48000": "7fce74e3d27e043523dfea6225bc26d66628def0a815a8cbba56d4f169cbee9d"
+ },
+ "S65535": {
+  "1000": "d8f783a8b2160b6e68fdd0e766e8832bbaca11f15e978e34f6d24ceff867a2df",
+  "12000": "fecb6cec7e7705b57d487571345694c4085d0986d6c1d492c6a528482c7dfc0e",
+  "48000": "915a0212b2d9d08f2639422c0e51c97befbdb4180d465da4dbf4607ca5c19736"
+ },
+ "S100000": {
+  "1000": "13c071429baf50ea4e603c793d2b1b4dc44d3b33cb71a89d164daf74ee20ee86",
+  "12000": "982635dcbdc25448197171e114ab7ae73b38936af6e022952e6938ce5236f4d2",
+  "48000": "8b05defda5a348cb55d248b0214c1917b1b4625a811e751d205803b862be4a6f"
+ },
+ "S123456": {
+  "1000": "89ce0cca091d60680e7bb3ad1f87449af0aecf2218834305c7c3f8736da280c2",
+  "12000": "ae02f281cb95af7945d9e8e3f6accbd785e5eb4e4bd50b01fa9dd3f619d82fa0",
+  "48000": "98965e71fbbb1dfce9052e74230df32847192c962c0e69aa1b3b3c7b7c1478e3"
+ },
+ "S424242": {
+  "1000": "f4defe8f73b9a8dfa8ddd785d6d352a580771a242cf4a132870139c5f8ae3c5b",
+  "12000": "611b07a1524c33299270683769dbde52eb07d3645d9201f444bf511c1d327a1f",
+  "48000": "04b484d788b797a8d6df64995f3f56447bb8e43944b714e906c0fc62a45eeb37"
+ },
+ "S999999": {
+  "1000": "bc2a734dbd46ce861095fd2d457fd44b6291d15aec82f6fc3cab24d7df56d3e6",
+  "12000": "d4e5693a21a845766cc8a3f70ecbf5659510a210759481ef5812dda954d74771",
+  "48000": "82df3a42db989bcab5522e8f50801b7d8ea9d73fd276b4ae21995f2aa08a88d9"
+ },
+ "S2160289453": {
+  "1000": "c5743ccdff7630e3ba060f7bd5278db2f683bfbf6e6f8855f375ae4b5841d234",
+  "12000": "201b77534223be355209abc24986e1c7ae82f07e3f15480cc3f94893905cb6e9",
+  "48000": "4f776f933ef911aad0b7cb8ae3cd939854063734b4f69fda67448cb4cb9d9c69"
+ },
+ "S4294967295": {
+  "1000": "8b31ea4fb37a64deaf0fbfe51c4648e7ad9614d2a84be4b21e85cb6b1017d0fc",
+  "12000": "535d367310e3c1f5dc43207b87f2ce3b43875d170064a82ff33612c586d17864",
+  "48000": "20dff260b4dec33579925abe358d2b4036fb4db70fecfef51841e139c6540a2f"
+ }
+};
+
+test("T9: the expected table covers F1, F2 and 20 synthetic starts at 1,000 / 12,000 / 48,000 ticks", () => {
+  assert.deepEqual(Object.keys(EXPECTED), startIds);
+  assert.equal(startIds.length, 22);
+});
+
+for (const id of startIds) {
+  test("T9: " + id + " under the legacy rules hashes exactly as c06dede", () => {
+    const state = start(id);
+    assert.equal(state.rulesVersion, 1);
+    let done = 0;
+    for (const mark of [1000, 12000, 48000]) {
+      colony.advance(state, mark - done);
+      done = mark;
+      assert.equal(legacyHash(state), EXPECTED[id][mark], id + " after " + mark + " ticks");
+    }
+  });
+}

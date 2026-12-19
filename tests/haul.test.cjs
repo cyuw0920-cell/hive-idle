@@ -1,4 +1,5 @@
 const { test } = require("node:test");
+const { withoutV15 } = require("./helpers/v15.cjs"); // GAME-039-0: save v15 fields
 const assert = require("node:assert/strict");
 const colony = require("../src/colony");
 const interior = require("../src/hive-interior");
@@ -170,7 +171,7 @@ test("picked-up cargo survives a save and matches a continuous run", () => {
   assert.ok(carrier);
   const saved = saves.read(saves.write(state, 20));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 14);
+  assert.equal(saved.save.saveVersion, 15);
   assert.deepEqual(saved.save.state, state);
   const live = structuredClone(state);
   colony.advance(live, 30);
@@ -261,7 +262,7 @@ test("a v8 save keeps its honey, credits larva gates already passed, and does no
   const loaded = saves.read(JSON.stringify(raw));
   assert.equal(loaded.kind, "ready");
   assert.equal(loaded.sourceVersion, 8);
-  assert.equal(loaded.save.saveVersion, 14);
+  assert.equal(loaded.save.saveVersion, 15);
   assert.equal(loaded.save.state.queen.wait, null);
   assert.equal(loaded.save.state.brood.length, brood);
   assert.equal(loaded.save.state.brood[0].feeds, 1);
@@ -377,7 +378,7 @@ test("a v10 in-flight haul keeps its cargo and does not take honey while migrati
   const loaded = saves.read(JSON.stringify(raw));
   assert.equal(loaded.kind, "ready");
   assert.equal(loaded.sourceVersion, 10);
-  assert.equal(loaded.save.saveVersion, 14);
+  assert.equal(loaded.save.saveVersion, 15);
   const carrier = loaded.save.state.bees.find((bee) => bee.cargo > 0);
   assert.equal(carrier.haul.stage === "toTarget" || carrier.haul.stage === "feed", true);
   assert.equal(storage.summary(loaded.save.state).honey, storage.summary(state).honey);
@@ -392,7 +393,7 @@ test("an actual GAME-025 snapshot round-trips through v8 migration", () => {
   const { state } = parsed.save;
   const { brood, queen, bees, ...rest } = state;
   const { brood: oldBrood, queen: oldQueen, bees: oldBees, water, ...oldRest } = old;
-  assert.deepEqual(rest, oldRest);
+  assert.deepEqual(withoutV15(rest), oldRest);
   assert.deepEqual(bees.map(({ heldWater, stamina, ...bee }) => bee), oldBees);
   assert.equal(colony.waterStock(state), water);
   assert.deepEqual(queen, { ...oldQueen, wait: null });

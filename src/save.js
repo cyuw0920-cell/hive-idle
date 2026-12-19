@@ -8,7 +8,7 @@
   const storage = typeof module === "object" ? require("./hive-storage.js") : HiveStorage;
   const { settings } = colony;
   const key = "hive-idle.save";
-  const saveVersion = 14;
+  const saveVersion = 15;
   const offlineLimitMs = 20 * 60 * 1000;
   const migrations = Object.freeze({
     1(save) {
@@ -119,7 +119,17 @@
       for (const bee of save.state.bees) bee.stamina = colony.stamina.max;
       return { ...save, saveVersion: 14, state: save.state };
     },
+    // GAME-039-0: the one schema step for all of GAME-039. A v14 save must be a valid v14 save; it gains the new
+    // top-level fields at their defaults (Colony.naturalDefaults) and nothing else changes: no bee, brood, queen,
+    // store or in-progress trip is touched, so the legacy rules carry on exactly where they were.
+    14(save) {
+      // A real v14 save has none of these fields; whatever a hand-made one carries is replaced by the defaults.
+      if (!validCurrentV14(save)) return null;
+      return { ...save, saveVersion: 15, state: Object.assign(save.state, colony.naturalDefaults(save.state)) };
+    },
   });
+  const NATURAL_KEYS = Object.freeze(["rulesVersion", "paramsVersion", "naturalSince", "transitionGraceUntil", "ended",
+    "resources", "cellStates", "zones", "temperature", "stats"]);
   const integer = (value, min, max = Number.MAX_SAFE_INTEGER) =>
     Number.isSafeInteger(value) && value >= min && value <= max;
   const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -380,6 +390,39 @@
       && (state.queen.crawl === undefined || comb.routeOk(cells, state.queen.crawl));
   }
 
+  // The checks a save of the current legacy schema must pass (the v14 load checks, unchanged).
+  function validCurrentV14(save) {
+    return validSnapshot(save, 0, validFanStores, true, true) && validLife(save.state) && validFeedingTrips(save.state) &&
+      !save.state.bees.some((bee) => bee.phase === "haul" && bee.haul.stage === undefined) && validRoutes(save.state) &&
+      validStamina(save.state);
+  }
+
+  // GAME-039-0 (v15). Under the legacy rules every new field holds its default: the legacy rules never use them.
+  // stats.peakPopulation is the one counter kept up to date (by Colony.step, after the rules).
+  const nonNegative = (value) => integer(value, 0);
+  function validNaturalFields(state, rulesVersion) {
+    const { resources, stats } = state;
+    if (state.rulesVersion !== rulesVersion || !integer(state.paramsVersion, 1) ||
+        !object(resources) || Object.keys(resources).length !== 4 || !["nectar", "pollen", "bread", "wax"].every((name) => nonNegative(resources[name])) ||
+        !object(stats) || !nonNegative(stats.peakPopulation) ||
+        state.zones !== null || state.temperature !== null) return false;
+    if (rulesVersion !== colony.rulesVersions.legacy) return true;
+    const sparse = (item, defaults) => !item || Object.keys(defaults).every((name) => !Object.hasOwn(item, name));
+    return state.naturalSince === null && state.transitionGraceUntil === 0 && state.cellStates === null &&
+      Object.values(resources).every((value) => value === 0) &&
+      state.bees.every((bee) => sparse(bee, colony.beeDefaults)) && state.brood.every((young) => sparse(young, colony.broodDefaults)) &&
+      sparse(state.queen, { ...colony.queenDefaults, deadAt: 0 });
+  }
+
+  // A finished colony (Game Over): its snapshot and the state it ended in. It is never simulated again.
+  function validEnded(state) {
+    const ended = state.ended;
+    const count = (value) => value === null || nonNegative(value);
+    return object(ended) && typeof ended.cause === "string" && integer(ended.tick, 0, state.tick) && object(ended.at) &&
+      nonNegative(ended.ageDays) && count(ended.totalBorn) && count(ended.peakPopulation) && nonNegative(ended.finalPopulation) &&
+      integer(ended.finalCells, 1, colony.maxCells) && nonNegative(ended.expansions);
+  }
+
   function read(raw) {
     if (raw === null) return { kind: "empty" };
     try {
@@ -393,9 +436,16 @@
         save = migrations[version](save);
         if (!object(save) || save.saveVersion !== version + 1) return { kind: "invalid" };
       }
-      if (!validSnapshot(save, 0, validFanStores, true, true) || !validLife(save.state) || !validFeedingTrips(save.state) ||
-          save.state.bees.some((bee) => bee.phase === "haul" && bee.haul.stage === undefined) || !validRoutes(save.state) ||
-          !validStamina(save.state)) return { kind: "invalid" };
+      if (!object(save.state)) return { kind: "invalid" };
+      // A colony that ended is a record, not a game: it never loads as ready, so it can never be played again.
+      if (save.state.ended !== null && save.state.ended !== undefined) {
+        return integer(save.savedAt, 0) && object(save.state) && validEnded(save.state) ? { kind: "ended", save, sourceVersion } : { kind: "invalid" };
+      }
+      // Natural rules (rulesVersion 2) are not built yet: such a save is kept, never simulated by this version.
+      if (save.state.rulesVersion !== colony.rulesVersions.legacy) {
+        return integer(save.state.rulesVersion, 2) ? { kind: "unsupportedRules", save, sourceVersion } : { kind: "invalid" };
+      }
+      if (!validCurrentV14(save) || !validNaturalFields(save.state, colony.rulesVersions.legacy)) return { kind: "invalid" };
       return { kind: "ready", save, sourceVersion };
     } catch {
       return { kind: "invalid" };
@@ -515,6 +565,17 @@
     } catch {}
   }
 
+  // GAME-039-0: the original string of a slot's save from before v15 (v14 or older), written the first time the
+  // slot is read by this version and never overwritten. If it cannot be written and read back, the slot does not load.
+  const preV15Key = (slot) => slotKey(slot) + ".v14";
+  function keepPreV15(slot, raw, result) {
+    if (result.kind !== "ready" || result.sourceVersion >= saveVersion) return true;
+    const backup = preV15Key(slot);
+    if (localStorage.getItem(backup) !== null) return true;
+    localStorage.setItem(backup, raw);
+    return localStorage.getItem(backup) === raw;
+  }
+
   function readSlot(slot) {
     migrateLegacyIfNeeded();
     try {
@@ -527,7 +588,9 @@
           if (held.kind !== "ready" && held.kind !== "empty") return held;
         }
       }
-      return read(raw);
+      const result = read(raw);
+      if (raw !== null && isSlot(slot) && !keepPreV15(slot, raw, result)) return { kind: "backupFailed" };
+      return result;
     } catch {
       return { kind: "invalid" };
     }
@@ -560,6 +623,9 @@
     if (kind === "empty") return { rename: false, export: false, delete: false, newGame: true, import: true, switch: false };
     if (kind === "ready") return { rename: true, export: true, delete: true, newGame: false, import: false, switch: true };
     if (kind === "invalid" || kind === "future") return { rename: false, export: false, delete: true, newGame: false, import: false, switch: false };
+    // GAME-039-0: a finished colony shows its results and can be deleted; it can never be switched to.
+    if (kind === "ended") return { rename: false, export: false, delete: true, newGame: false, import: false, switch: false, results: true };
+    if (kind === "unsupportedRules") return { rename: false, export: false, delete: true, newGame: false, import: false, switch: false };
     return { rename: false, export: false, delete: false, newGame: false, import: false, switch: false };
   }
 
@@ -624,13 +690,14 @@
         activeSlot = slot;
         savedRaw = rawOf(slot);
         if (load.kind === "ready") return { kind: "ready", slot, save: load.save, sourceVersion: load.sourceVersion };
-        if (load.kind === "empty") {
+        if (load.kind === "empty" || load.kind === "ended") {
           activeSlot = null;
           savedRaw = null;
           setActiveSlot(null);
-          return { kind: "none" };
+          return { kind: "none", ended: load.kind === "ended" ? slot : null };
         }
-        lock(load.kind === "future" ? "存檔來自較新版本，已保留舊資料" : "存檔無法讀取，已保留原始資料");
+        lock(load.kind === "future" || load.kind === "unsupportedRules" ? "存檔來自較新版本，已保留舊資料"
+          : load.kind === "backupFailed" ? "無法建立舊版存檔備份，已保留原始資料" : "存檔無法讀取，已保留原始資料");
         return { kind: load.kind, slot };
       } catch {
         lock("瀏覽器儲存不可用");
@@ -706,6 +773,15 @@
       return { ok: true, name: setSlotName(slot, name) };
     }
 
+    // GAME-039-0: after the final save of a colony that ended, nothing is active (the next start is a new game).
+    function retire() {
+      if (!isSlot(activeSlot)) return false;
+      activeSlot = null;
+      savedRaw = null;
+      setActiveSlot(null);
+      return true;
+    }
+
     function noteExternal(changedKey) {
       if (!writable || !isSlot(activeSlot)) return;
       if (changedKey !== slotKey(activeSlot) && changedKey !== null) return;
@@ -717,7 +793,7 @@
     }
 
     return {
-      boot, persist, newGame, switchTo, deleteRecord, importToEmpty, rename, noteExternal, lock,
+      boot, persist, newGame, switchTo, deleteRecord, importToEmpty, rename, noteExternal, lock, retire,
       get activeSlot() { return activeSlot; },
       get savedRaw() { return savedRaw; },
       get writable() { return writable; },
@@ -738,7 +814,7 @@
     key, saveVersion, offlineLimitMs, read, write, catchUp,
     getActiveSlot, setActiveSlot, getSlotNames, setSlotName,
     readSlot, writeSlot, commitSlot, deleteSlot, slotKey, activeSlotKey, slotNamesKey,
-    legacyBackupKey, legacyDoneKey, slotControls, resolveStartupSlot, createSlotSession
+    legacyBackupKey, legacyDoneKey, slotControls, resolveStartupSlot, createSlotSession, preV15Key, NATURAL_KEYS
   });
   if (typeof module === "object") module.exports = saves;
   else globalThis.HiveSaves = saves;

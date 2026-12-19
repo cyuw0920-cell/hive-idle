@@ -2,6 +2,7 @@
 "use strict";
 
 const test = require("node:test");
+const { withoutV15 } = require("./helpers/v15.cjs"); // GAME-039-0: save v15 fields
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -226,10 +227,10 @@ test("a v11 save loads unchanged and the first step gives each idle bee a spot",
   const read = saves.read(raw);
   assert.equal(read.kind, "ready");
   assert.equal(read.sourceVersion, 11);
-  assert.equal(read.save.saveVersion, 14);
+  assert.equal(read.save.saveVersion, 15);
   // GAME-036: v14 adds only a full stamina to every bee.
   assert.ok(read.save.state.bees.every((bee) => bee.stamina === colony.stamina.max));
-  assert.deepEqual(withoutStamina(read.save.state), old.state, "loading changes nothing");
+  assert.deepEqual(withoutV15(withoutStamina(read.save.state)), old.state, "loading changes nothing");
   const state = read.save.state;
   assert.ok(state.bees.some((bee) => bee.phase === "haul" && bee.haul.stage === "toTarget" && bee.cargo > 0));
   colony.advance(state, 1);

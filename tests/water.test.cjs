@@ -1,4 +1,5 @@
 const { withoutLife } = require("./helpers/worker-life.cjs");
+const { withoutV15 } = require("./helpers/v15.cjs"); // GAME-039-0: save v15 fields
 const stock = require("../src/hive-storage.js");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -107,7 +108,7 @@ test("v4 rain saves retain weather, shelter records and worker cargo while the c
   assert.equal(upgraded.kind, "ready");
   assert.equal(old.state.nectar, 0);
   const { nectar, ...oldState } = old.state;
-  assert.deepEqual({ ...upgraded.save, state: withoutLife(upgraded.save.state) }, { ...old, saveVersion: 14,
+  assert.deepEqual({ ...upgraded.save, state: withoutV15(withoutLife(upgraded.save.state)) }, { ...old, saveVersion: 15,
     state: { ...oldState, queen: { ...oldState.queen, wait: null }, water: colony.initialWater(old.state.bees.length), stores: [null], legacyReserve: 0 } });
   const v5 = upgraded.save.state;
   assert.ok(v5.bees.some((bee) => bee.phase === "shelter"));
@@ -272,12 +273,12 @@ test("the real GAME-026 v9 fixture migrates without losing water or mail in flig
   const old = JSON.parse(raw).state;
   const parsed = saves.read(raw);
   assert.equal(parsed.sourceVersion, 9);
-  assert.equal(parsed.save.saveVersion, 14);
+  assert.equal(parsed.save.saveVersion, 15);
   const { state } = parsed.save;
   const { water, bees, ...core } = old;
   assert.deepEqual(state.bees.map(({ heldWater, stamina, ...bee }) => bee), bees);
   assert.ok(state.bees.every((bee) => bee.stamina === colony.stamina.max));
-  assert.deepEqual({ ...state, bees }, { ...core, bees });
+  assert.deepEqual(withoutV15({ ...state, bees }), { ...core, bees });
   assert.equal(colony.waterStock(state), water);
   assert.deepEqual(saves.read(raw), parsed);
   for (const count of [0, 1, 2, 6]) {

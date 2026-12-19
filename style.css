@@ -208,6 +208,10 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   overflow-y: auto; color: #fdf6e2;
 }
 .records-modal[hidden] { display: none; }
+/* GAME-039-0: Game Over results, a plain list. */
+.results-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 8px 0; }
+.results-list dt { opacity: .75; }
+.results-list dd { margin: 0; font-variant-numeric: tabular-nums; }
 .records-header { display: flex; align-items: center; justify-content: space-between; }
 .records-header h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
 .records-list { display: grid; gap: 10px; }

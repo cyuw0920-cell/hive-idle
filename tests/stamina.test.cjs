@@ -2,6 +2,7 @@
 "use strict";
 
 const test = require("node:test");
+const { withoutV15 } = require("./helpers/v15.cjs"); // GAME-039-0: save v15 fields
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -424,18 +425,18 @@ test("a real v13 save and a v12 save load as v14 with full stamina and nothing e
   const read = saves.read(raw);
   assert.equal(read.kind, "ready");
   assert.equal(read.sourceVersion, 13);
-  assert.equal(read.save.saveVersion, 14);
+  assert.equal(read.save.saveVersion, 15);
   const state = read.save.state;
   assert.ok(state.bees.every((bee) => bee.stamina === stamina.max));
   assert.deepEqual(state.bees.map(({ stamina: _, ...bee }) => bee), old.state.bees);
-  assert.deepEqual({ ...state, bees: [] }, { ...old.state, bees: [] });
+  assert.deepEqual(withoutV15({ ...state, bees: [] }), { ...old.state, bees: [] });
   assert.ok(!state.bees.some((bee) => bee.phase === "sleep"));
   colony.advance(state, 10);
   assert.equal(saves.read(saves.write(state)).kind, "ready");
 
   const seam = saves.read(fixture("game-034-seam-save-v12.json"));
   assert.equal(seam.kind, "ready");
-  assert.equal(seam.save.saveVersion, 14);
+  assert.equal(seam.save.saveVersion, 15);
   assert.ok(seam.save.state.bees.every((bee) => bee.stamina === stamina.max));
   const oldBees = JSON.parse(fixture("game-034-seam-save-v12.json")).state.bees;
   assert.deepEqual(seam.save.state.bees.map((bee) => [bee.id, bee.phase, bee.cargo, bee.target]),

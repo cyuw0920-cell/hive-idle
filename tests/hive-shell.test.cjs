@@ -1,4 +1,5 @@
 const { withoutLife } = require("./helpers/worker-life.cjs");
+const { withoutV15 } = require("./helpers/v15.cjs"); // GAME-039-0: save v15 fields
 const stock = require("../src/hive-storage.js");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -86,7 +87,7 @@ test("v3 nursery fields survive migration and deriving both geometry views", () 
     delete young.feeds;
     delete young.paused;
   }
-  assert.deepEqual(restored, oldState);
+  assert.deepEqual(withoutV15(restored), oldState);
   assert.equal(water, Colony.initialWater(saved.state.bees.length));
   assert.equal(weatherStart, saved.state.tick);
   assert.equal(stock.summary(parsed.save.state).total + legacyReserve, nectar);

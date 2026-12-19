@@ -1,4 +1,5 @@
 const { test } = require("node:test");
+const { withoutV15 } = require("./helpers/v15.cjs"); // GAME-039-0: save v15 fields
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -47,7 +48,7 @@ test("v6 migration preserves trips and staggers age and natural death deadlines"
   const legacy = JSON.parse(fixture);
   const result = saves.read(fixture);
   assert.equal(result.sourceVersion, 6);
-  assert.equal(result.save.saveVersion, 14);
+  assert.equal(result.save.saveVersion, 15);
   const { state } = result.save;
   const comparable = structuredClone(withoutLife(state));
   delete comparable.queen.wait;
@@ -55,7 +56,7 @@ test("v6 migration preserves trips and staggers age and natural death deadlines"
     delete young.feeds;
     delete young.paused;
   }
-  assert.deepEqual(comparable, legacy.state);
+  assert.deepEqual(withoutV15(comparable), legacy.state);
   assert.deepEqual(saves.read(fixture), result);
   assert.ok(new Set(state.bees.map(b => b.bornAt)).size > state.bees.length / 2);
   const deadlines = state.bees.map(b => b.bornAt + b.lifespanTicks);

@@ -1,4 +1,5 @@
 const { withoutLife } = require("./helpers/worker-life.cjs");
+const { withoutV15 } = require("./helpers/v15.cjs"); // GAME-039-0: save v15 fields
 const stock = require("../src/hive-storage.js");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -20,10 +21,10 @@ test("the v2 fixture round-trips unchanged and world layout derives only from sa
   const original = JSON.parse(v2);
   const restored = saves.read(v2);
   assert.equal(restored.sourceVersion, 2);
-  assert.equal(restored.save.saveVersion, 14);
+  assert.equal(restored.save.saveVersion, 15);
   const { queen, buildAt, emergence, brood, weatherStart, water, stores, legacyReserve, ...core } = withoutLife(restored.save.state);
   const { brood: oldBrood, nectar, ...legacyCore } = original.state;
-  assert.deepEqual(core, legacyCore);
+  assert.deepEqual(withoutV15(core), legacyCore);
   assert.equal(stock.summary(restored.save.state).total + legacyReserve, nectar);
   assert.equal(weatherStart, core.tick);
   assert.equal(water, colony.initialWater(core.bees.length));
@@ -37,7 +38,7 @@ test("the v2 fixture round-trips unchanged and world layout derives only from sa
 
   const legacy = saves.read(loadFixture("game-001-save-v1.json"));
   assert.equal(legacy.sourceVersion, 1);
-  assert.equal(legacy.save.saveVersion, 14);
+  assert.equal(legacy.save.saveVersion, 15);
   assert.equal(world.create(legacy.save.state.hive3d.cells).flowers.length, colony.flowerSites.length);
 });
 

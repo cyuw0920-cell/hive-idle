@@ -150,6 +150,10 @@
         const timeStr = load.save.savedAt ? clock.format(load.save.savedAt) : "";
         statusDesc = isActive ? "目前使用中" : "已有存檔";
         metaDesc = `工蜂 ${load.save.state.bees.length} · 巢格 ${load.save.state.cells.length} · ${timeStr}`;
+      } else if (load.kind === "ended") {
+        const ended = load.save.state.ended;
+        statusDesc = "已結束";
+        metaDesc = `存活 ${ageText(ended.ageDays)} · 最高 ${ended.peakPopulation ?? "—"} 隻 · 巢格 ${ended.finalCells}`;
       } else if (load.kind === "invalid") {
         statusDesc = "存檔無法讀取";
       } else if (load.kind === "future") {
@@ -164,6 +168,7 @@
       if (controls.rename) actions.push(button("rename", "改名", allowWrite));
       if (controls.export) actions.push(button("export", "匯出", true));
       if (controls.switch && !isActive) actions.push(button("switch", "切換", allowWrite));
+      if (controls.results) actions.push(button("results", "成績", true));
       if (controls.newGame) actions.push(button("new", "新遊戲", allowWrite));
       if (controls.import) {
         actions.push(`<label class="slot-import-label">匯入<input type="file" class="slot-file-input" data-import-slot="${slot}" accept=".json,application/json"${allowWrite ? "" : " disabled"}></label>`);
@@ -297,6 +302,9 @@
         switchSlot(slot);
       } else if (action === "new") {
         startSlot(slot);
+      } else if (action === "results") {
+        const load = saves.readSlot(slot);
+        if (load.kind === "ended") showResults(load.save.state.ended, (saves.getSlotNames()[slot] || ("遊戲紀錄 " + slot)));
       } else if (action === "export") {
         const load = saves.readSlot(slot);
         if (load.kind === "ready") {
@@ -663,6 +671,40 @@
     lastFrame = Math.max(lastFrame, now);
     if (session.activeSlot == null) return;
     if (advanceElapsed(state, elapsed)) refreshPanel();
+    if (state.ended) finishColony();
+  }
+
+  // ---- GAME-039-0: Game Over ----
+  // The legacy rules never end a colony (the queen cannot die), so under rulesVersion 1 nothing here runs in play.
+  const resultsModal = byId("results-modal");
+  // A declaration, not a const: the records cards use it while the page boots, before this point runs.
+  function ageText(days) {
+    return days == null ? "—" : (days >= 360 ? Math.floor(days / 360) + " 年 " : "") + (days % 360) + " 日";
+  }
+  const causes = { queen: "女王死亡", preview: "預覽（開發用，未存檔）" };
+
+  function showResults(ended, name, note = "") {
+    if (!resultsModal || !ended) return;
+    const rows = [
+      ["紀錄", name || "—"], ["結束原因", causes[ended.cause] || ended.cause], ["結束時間", WorldTime.label(ended.tick)],
+      ["存活", ageText(ended.ageDays)], ["總出生蜜蜂數", ended.totalBorn ?? "—"], ["最高蜂群人口", ended.peakPopulation ?? "—"],
+      ["最後工蜂數", ended.finalPopulation ?? "—"], ["最終蜂巢格數", ended.finalCells], ["擴建次數", ended.expansions],
+    ];
+    byId("results-list").innerHTML = rows.map(([label, value]) => `<dt>${label}</dt><dd>${escapeHtml(String(value))}</dd>`).join("");
+    byId("results-note").textContent = note;
+    resultsModal.hidden = false;
+  }
+  byId("results-close")?.addEventListener("click", () => { resultsModal.hidden = true; });
+
+  function finishColony() {
+    const slot = session.activeSlot;
+    if (slot == null) return;
+    const name = saves.getSlotNames()[slot] || ("遊戲紀錄 " + slot);
+    persist(state);
+    session.retire();
+    ui.status.textContent = "這一局已結束";
+    showRecordGate(false);
+    showResults(state.ended, name, "這份紀錄保留為終局成績，可以在遊戲紀錄裡查看或刪除。");
   }
 
   function saveNow() {
@@ -981,6 +1023,16 @@
   // GAME-030 R7.1: every load starts in 3D with its default camera; 2D keeps its own camera for the session.
   selectView("hive");
   if (bootResult && bootResult.kind === "ready") persist();
+  // GAME-039-0: a catch-up that ended the colony (never under the legacy rules) ends it before play.
+  if (bootResult && bootResult.kind === "ready" && state.ended) finishColony();
+  // GAME-039-0 dev switch, not saved and not in the UI: ?terminalPreview=1 shows the results window for the
+  // current colony as if it had ended now. It works on a copy; the game and its save are not touched.
+  if (new URLSearchParams(location.search).get("terminalPreview") === "1") {
+    const copy = structuredClone(state);
+    Colony.endGame(copy, "preview");
+    showResults(copy.ended, session.activeSlot != null ? (saves.getSlotNames()[session.activeSlot] || "遊戲紀錄 " + session.activeSlot) : "（沒有紀錄）",
+      "開發預覽：這一局沒有結束，也沒有存檔。");
+  }
   setInterval(saveNow, 5000);
   requestAnimationFrame(frame);
 })();

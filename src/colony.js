@@ -224,7 +224,7 @@
     };
     state.bees.push(newWorker(state));
     state.bees[0].heldWater = initialWater(1);
-    return state;
+    return Object.assign(state, naturalDefaults(state));
   }
 
   function record(state, text) {
@@ -1438,7 +1438,8 @@
     }
   }
 
-  function step(state) {
+  // GAME-039-0: the legacy rules, rulesVersion 1. This is the body of the old step(), moved here unchanged.
+  function stepLegacy(state) {
     state.tick++;
     expireWorkers(state);
     storage.restore(state);
@@ -1455,8 +1456,106 @@
     settleRest(state);
   }
 
+  // ---- GAME-039-0: rules version, Game Over, calendar and the save v15 defaults ----
+  // Every rule entry (advance, advanceElapsed, offline catch-up through advanceElapsed) goes through step(), and
+  // step() is the only caller of stepLegacy / stepNatural, so the two rule sets can never run on the same state.
+  const rulesVersions = Object.freeze({ legacy: 1, natural: 2 });
+  let naturalSteps = 0;
+  let colonyParams;
+  const paramsOf = () => colonyParams ??= typeof module === "object" ? require("./colony-params.js") : globalThis.ColonyParams;
+
+  function step(state) {
+    if (state.ended) return;
+    const rules = state.rulesVersion ?? rulesVersions.legacy;
+    if (rules === rulesVersions.legacy) stepLegacy(state);
+    else if (rules === rulesVersions.natural) stepNatural(state);
+    else throw new Error("GAME-039: unknown rulesVersion " + rules);
+    afterStep(state);
+  }
+
+  // The natural rules (039-A～D). Not built in 039-0: no save of a real player can reach rulesVersion 2.
+  function stepNatural() {
+    naturalSteps++;
+    throw new Error("GAME-039-0: the natural colony rules (rulesVersion 2) are not built yet");
+  }
+
+  // Bookkeeping after either rule set. It only writes the new v15 fields (stats, ended); no rule reads them.
+  function afterStep(state) {
+    const stats = state.stats;
+    if (stats && state.bees.length > stats.peakPopulation) stats.peakPopulation = state.bees.length;
+    if (detectQueenDeath(state)) endGame(state, "queen");
+  }
+
+  // The one queen-death check. The legacy rules never remove the queen or mark her dead (039-0 report), so under
+  // rulesVersion 1 this is always false. The natural rules (039-C) mark a death with queen.deadAt = tick.
+  function detectQueenDeath(state) {
+    return state.queen === null || Number.isSafeInteger(state.queen?.deadAt);
+  }
+
+  // The terminal snapshot. Game date, not wall-clock time: the save's savedAt says when it was written, and a
+  // catch-up that ends the colony must give the same snapshot however it is split.
+  function endGame(state, cause) {
+    state.ended = {
+      cause, tick: state.tick, at: clock().date(state.tick),
+      ageDays: Math.floor(state.tick / ticksPerDay),
+      totalBorn: state.nextWorkerId - 1,
+      peakPopulation: state.stats?.peakPopulation ?? null,
+      finalPopulation: state.bees.length,
+      finalCells: state.cells.length,
+      expansions: state.cells.length - 1,
+    };
+    record(state, "女王死亡，這一局在此結束。");
+  }
+
   function advance(state, ticks) {
-    for (let i = 0; i < ticks; i++) step(state);
+    for (let i = 0; i < ticks && !state.ended; i++) step(state);
+    return state;
+  }
+
+  // Save v15 top-level fields and their safe defaults. Per-bee (satiety, job, jobSince, jobDebt, weakUntil),
+  // per-brood (food, devProgress, deathCause) and queen (emergency, layCycle, deadAt) fields are sparse: absent
+  // means the default, because the legacy rules create and rebuild those objects (newWorker, nursery.js) and must
+  // not be taught about them. upgradeToNatural writes them.
+  const beeDefaults = Object.freeze({ satiety: 100, job: null, jobSince: 0, jobDebt: 0, weakUntil: 0 });
+  const broodDefaults = Object.freeze({ food: 0, devProgress: 0, deathCause: null });
+  const queenDefaults = Object.freeze({ emergency: false, layCycle: null });
+  function naturalDefaults(state) {
+    return {
+      rulesVersion: rulesVersions.legacy, paramsVersion: paramsOf().paramsVersion,
+      naturalSince: null, transitionGraceUntil: 0, ended: null,
+      resources: { nectar: 0, pollen: 0, bread: 0, wax: 0 },
+      cellStates: null, zones: null, temperature: null,
+      stats: { peakPopulation: state.bees.length },
+    };
+  }
+
+  // One state per cell, from the legacy stores and brood (single source of truth: derived at the switch, not kept
+  // in step with the legacy rules, which never read it).
+  function deriveCellStates(state) {
+    const states = state.cells.map((_, index) => {
+      const room = state.stores[index];
+      if (!room) return "EMPTY";
+      return room.fresh.some((batch) => batch.amount > 0) ? "NECTAR" : room.honey > 0 ? "HONEY" : "EMPTY";
+    });
+    for (const young of state.brood) states[young.cell] = nursery.stage(young, state.tick) === "capped" ? "CAPPED" : "BROOD";
+    return states;
+  }
+
+  // GAME-039-0 skeleton, not called by the game: what the switch to the natural rules must do (04 T5). Dates and
+  // seasons stay as they are. Still to be written with the natural rules (039-A/B): bringing in-flight, hauling,
+  // walking and feeding bees to a safe idle state, and the queen's laying state.
+  function upgradeToNatural(state, overrides) {
+    if ((state.rulesVersion ?? rulesVersions.legacy) !== rulesVersions.legacy || state.ended) throw new Error("upgradeToNatural: not a living legacy colony");
+    const p = paramsOf().values(overrides);
+    for (const bee of state.bees) Object.assign(bee, beeDefaults, { satiety: p.satiety.max });
+    for (const young of state.brood) Object.assign(young, broodDefaults);
+    Object.assign(state.queen, queenDefaults);
+    state.resources = { nectar: 0, pollen: 0, bread: state.brood.length * p.transition.breadPerBrood, wax: 0 };
+    state.cellStates = deriveCellStates(state);
+    state.naturalSince = state.tick;
+    state.transitionGraceUntil = state.tick + p.transition.graceTicks;
+    state.paramsVersion = paramsOf().paramsVersion;
+    state.rulesVersion = rulesVersions.natural;
     return state;
   }
 
@@ -1507,6 +1606,8 @@
     lifeDraw, foragePreference, fieldBudget, interiorTravel, restingIn, validRest, haulTravel, migrateCombWalk, combMotion: comb.motion, seatQuotas,
     routeDistance, migrateEntrances, validTrip, maxCargo, unloadNectar, tripSites,
     stamina, isNight, lowAt, staminaOf, fieldCrews, nightNectar, nightFan, workPhases, activityState, sleepsOutside, planTrips,
+    rulesVersions, step, naturalDefaults, beeDefaults, broodDefaults, queenDefaults, detectQueenDeath, endGame,
+    upgradeToNatural, deriveCellStates, naturalStepCount: () => naturalSteps,
   });
   if (typeof module === "object") module.exports = colony;
   else globalThis.Colony = colony;

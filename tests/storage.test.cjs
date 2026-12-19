@@ -1,4 +1,5 @@
 const { withoutLife } = require("./helpers/worker-life.cjs");
+const { withoutV15 } = require("./helpers/v15.cjs"); // GAME-039-0: save v15 fields
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
@@ -131,7 +132,7 @@ test("oversized v5 savings and ongoing jobs survive migration; reserves drain in
     delete young.feeds;
     delete young.paused;
   }
-  assert.deepEqual(migrated, core);
+  assert.deepEqual(withoutV15(migrated), core);
   assert.equal(total(s), nectar);
   assert.ok(legacyReserve > storage.summary(s).capacity);
   assert.ok(s.brood.length > 0 && s.brood.every(({ cell }) => stores[cell] === null));

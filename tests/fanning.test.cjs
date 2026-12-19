@@ -195,7 +195,7 @@ test("fanning survives a save, and drawing fewer bees does not change the simula
 
   const saved = saves.read(saves.write(state, 50));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 14);
+  assert.equal(saved.save.saveVersion, 15);
   assert.deepEqual(saved.save.state, state);
   const live = structuredClone(state);
   colony.advance(live, 80);
@@ -216,7 +216,7 @@ test("a v7 readyAt clock becomes an unfanned batch and does not mature on the fi
   const loaded = saves.read(JSON.stringify(raw));
   assert.equal(loaded.kind, "ready");
   assert.equal(loaded.sourceVersion, 7);
-  assert.equal(loaded.save.saveVersion, 14);
+  assert.equal(loaded.save.saveVersion, 15);
   assert.equal(loaded.save.state.stores[1].honey, 16);
   assert.deepEqual(loaded.save.state.stores[1].fresh, [{ amount: 20, fan: 0 }]);
   loaded.save.state.bees = [];

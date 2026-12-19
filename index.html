@@ -12,6 +12,7 @@
   <script defer src="src/nursery.js"></script>
   <script defer src="src/weather.js"></script>
   <script defer src="src/hive-storage.js"></script>
+  <script defer src="src/colony-params.js"></script>
   <script defer src="src/colony.js"></script>
   <script defer src="src/world-time.js"></script>
   <script defer src="src/save.js"></script>
@@ -107,6 +108,18 @@
       <div class="records-list" id="records-list"></div>
       <div class="records-footer">
         <p id="records-status" role="status"></p>
+      </div>
+    </section>
+
+    <!-- GAME-039-0: the results of a colony that ended (Game Over). Shown only for a finished colony or ?terminalPreview=1. -->
+    <section class="hud-panel records-modal results-modal" id="results-modal" aria-label="蜂群存活成績" hidden>
+      <div class="records-header">
+        <h2 id="results-title">蜂群存活成績</h2>
+        <button id="results-close" class="icon-btn icon-close" type="button" aria-label="關閉" title="關閉">×</button>
+      </div>
+      <dl class="results-list" id="results-list"></dl>
+      <div class="records-footer">
+        <p id="results-note" role="status"></p>
       </div>
     </section>
 

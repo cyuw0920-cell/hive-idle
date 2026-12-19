@@ -145,7 +145,7 @@ test("a v7 save still loads and a short run keeps the worker cap", () => {
   colony.advance(state, 2 * day);
   const saved = saves.read(saves.write(state));
   assert.equal(saved.kind, "ready");
-  assert.equal(saved.save.saveVersion, 14);
+  assert.equal(saved.save.saveVersion, 15);
   assert.ok(saved.save.state.bees.length <= nursery.maxWorkers);
   assert.ok(saved.save.state.cells.length <= colony.maxCells);
 });
