@@ -39,6 +39,13 @@
     let fishFrameAt;
     let fishPaused = false;
     const overview = true;
+    // GAME-038-C: the outside look is the habitat tier of cells.length (HiveHabitat.tierFor). Development and acceptance
+    // switch, never in the game UI and never saved: ?habitat=small|medium|large forces a tier, ?habitat=cells shows the
+    // previous per-cell look (kept as the fallback until the Owner accepts the habitats). No parameter: the normal game.
+    const habitatParam = new URLSearchParams(location.search).get("habitat");
+    const cellLook = habitatParam === "cells";
+    const forcedTier = HiveHabitat.named(habitatParam);
+    let shownTier;
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const duration = reducedMotion ? 0 : 850;
     const butterflies = HiveScenery.butterflies();
@@ -69,28 +76,44 @@
     canvas.addEventListener("webglcontextrestored", connect);
     connect();
 
+    // Builds the outside world: the habitat of `tier`, or the per-cell look (fallback) when tier is undefined.
+    function rebuild(state, tier, animate) {
+      const cells = state.hive3d.cells;
+      if (tier) {
+        scene = HiveWorld.habitat(tier);
+        renderer.setHabitat(HiveHabitat.mesh(tier), scene.cover);
+      } else {
+        scene = HiveWorld.create(cells);
+        renderer.setCells(cells, animate && duration ? shownCount : cells.length, scene.portal);
+      }
+      const landscapeSeed = HiveLandscape.landscapeSeed(state.hive3d.seed);
+      if (landscapeBase?.seed !== landscapeSeed) landscapeBase = { seed: landscapeSeed, ...HiveLandscape.baseParts(landscapeSeed) };
+      if (baseShown?.renderer !== renderer || baseShown.seed !== landscapeSeed) {
+        renderer.setBase(landscapeBase.data, landscapeBase.solidFrom);
+        waterSurface ??= HiveLandscape.water();
+        if (fishLook?.seed !== landscapeSeed) fishLook = { seed: landscapeSeed, styles: HiveLandscape.fishStyles(landscapeSeed) };
+        renderer.setWater(waterSurface);
+        renderer.setFish(fishLook.styles, landscapeSeed);
+        baseShown = { renderer, seed: landscapeSeed };
+      }
+      const nearLayer = HiveLandscape.nearParts(scene, landscapeSeed);
+      renderer.setTerrain(nearLayer.data, scene.camera, nearLayer.solidFrom);
+      renderer.setFishCover(HiveLandscape.fishCover(scene, landscapeSeed));
+      renderer.setAtmosphere([HiveLandscape.clouds(scene, false), HiveLandscape.clouds(scene, true)], HiveLandscape.rain(scene));
+      nectarSignature = undefined;
+    }
+
     function draw(state, fraction, time) {
       if (!renderer) return;
       const cells = state.hive3d.cells;
       if (layout !== state.hive3d || cells.length !== shownCount) {
         const animate = layout === state.hive3d && cells.length > shownCount;
-        scene = HiveWorld.create(cells);
-        renderer.setCells(cells, animate && duration ? shownCount : cells.length, scene.portal);
-        const landscapeSeed = HiveLandscape.landscapeSeed(state.hive3d.seed);
-        if (landscapeBase?.seed !== landscapeSeed) landscapeBase = { seed: landscapeSeed, ...HiveLandscape.baseParts(landscapeSeed) };
-        if (baseShown?.renderer !== renderer || baseShown.seed !== landscapeSeed) {
-          renderer.setBase(landscapeBase.data, landscapeBase.solidFrom);
-          waterSurface ??= HiveLandscape.water();
-          if (fishLook?.seed !== landscapeSeed) fishLook = { seed: landscapeSeed, styles: HiveLandscape.fishStyles(landscapeSeed) };
-          renderer.setWater(waterSurface);
-          renderer.setFish(fishLook.styles, landscapeSeed);
-          baseShown = { renderer, seed: landscapeSeed };
-        }
-        const nearLayer = HiveLandscape.nearParts(scene, landscapeSeed);
-        renderer.setTerrain(nearLayer.data, scene.camera, nearLayer.solidFrom);
-        renderer.setFishCover(HiveLandscape.fishCover(scene, landscapeSeed));
-        renderer.setAtmosphere([HiveLandscape.clouds(scene, false), HiveLandscape.clouds(scene, true)], HiveLandscape.rain(scene));
-        nectarSignature = undefined;
+        const tier = cellLook ? undefined : forcedTier ?? HiveHabitat.tierFor(cells.length);
+        // A habitat only changes when the tier does (or on a new save or GL context): growth inside a tier rebuilds
+        // nothing, and a new tier replaces only the hive tree, the nest and what depends on them (near layer, clouds and
+        // rain shelter); the cached landscape base is never rebuilt. A new world object also starts new flight routes.
+        if (cellLook || layout !== state.hive3d || tier !== shownTier) rebuild(state, tier, animate);
+        shownTier = tier;
         layout = state.hive3d;
         shownCount = cells.length;
         startedAt = animate ? time : -Infinity;

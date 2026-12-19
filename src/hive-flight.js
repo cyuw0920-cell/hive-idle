@@ -36,6 +36,17 @@
         [[min[0], -y, min[2]], [back, y, -z]],
         [[min[0], -y, z], [back, y, max[2]]]);
     });
+    return result.concat(treeBoxes(tree));
+  }
+
+  // GAME-038-C: the obstacles of a habitat tier: its nest boxes (HiveHabitat.nestBoxes), then the tree. The roots are
+  // obstacles too (a large tree's roots rise well above the meadow).
+  function solids(nest, tree) {
+    return nest.concat(treeBoxes(tree), treeBoxes({ crowns: [], branches: tree.roots ?? [] }));
+  }
+
+  function treeBoxes(tree) {
+    const result = [];
     for (const { center, radii, turn } of tree.crowns) {
       const c = Math.cos(turn), s = Math.sin(turn);
       const spread = [Math.hypot(radii[0] * c, radii[2] * s), radii[1], Math.hypot(radii[0] * s, radii[2] * c)];
@@ -131,7 +142,7 @@
     return point(curves[index], scaled - index);
   }
 
-  const flight = Object.freeze({ obstacles, plan, at });
+  const flight = Object.freeze({ obstacles, solids, plan, at });
   if (typeof module === "object") module.exports = flight;
   else globalThis.HiveFlight = flight;
 })();

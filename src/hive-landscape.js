@@ -744,12 +744,16 @@
     const mesh = shapes(true);
     const { triangle, tube, oval, disk, finish } = mesh;
     const pick = (layerName, item, purpose) => draw(seed, layerName, item, purpose);
-    disk(tx + .25, y + .007, tz + .32, 1.44, .92, [.47, .60, .33]);
+    // GAME-038-C: a habitat tree (HiveHabitat.tree) brings its own roots, grass clearance and worn patch size; the cell
+    // look keeps the old ones (same output as before).
+    const [patchX, patchZ] = tree.patch ?? [1.44, .92];
+    const clear = tree.clear ?? .85;
+    disk(tx + .25, y + .007, tz + .32, patchX, patchZ, [.47, .60, .33]);
     for (let i = 0; i < 245; i++) {
       const x = (pick("grass", i, 0) - .5) * 32;
       const z = (pick("grass", i, 1) - .5) * 28;
       const { center, halfWidth } = riverSection(x);
-      if (Math.abs(z - center) < halfWidth * 1.12 || Math.hypot(x - tx, z - tz) < .85) continue;
+      if (Math.abs(z - center) < halfWidth * 1.12 || Math.hypot(x - tx, z - tz) < clear) continue;
       const tip = .12 + pick("grass", i, 2) * .22;
       const tint = i % 4 === 0 ? [.79, .81, .45] : shade(green, 1.03 + pick("grass", i, 3) * .35);
       triangle([x - .058, y + .013, z], [x + .06, y + .013, z], [x + .17, y + tip, z - .05], tint);
@@ -760,8 +764,12 @@
     for (const { from, to, start, end, sides, tone } of tree.branches) {
       tube(from, to, start, end, shade(bark, tone), sides);
     }
-    for (const [dx, dz] of [[.78, .25], [-.61, .73], [-.42, -.84], [.30, -.92]]) {
-      tube([tx, y + .41, tz], [tx + dx, y + .025, tz + dz], .25, .065, shade(bark, .94), 6);
+    if (tree.roots) {
+      for (const { from, to, start, end } of tree.roots) tube(from, to, start, end, shade(bark, .94), 7);
+    } else {
+      for (const [dx, dz] of [[.78, .25], [-.61, .73], [-.42, -.84], [.30, -.92]]) {
+        tube([tx, y + .41, tz], [tx + dx, y + .025, tz + dz], .25, .065, shade(bark, .94), 6);
+      }
     }
     for (const { center, radii, tint, sides, turn } of tree.crowns) {
       oval(center, radii, tint, sides, turn);

@@ -5,6 +5,8 @@
   const space = typeof module === "object" ? require("./hive-space.js") : HiveGrowth;
   const flight = typeof module === "object" ? require("./hive-flight.js") : HiveFlight;
   const shell = typeof module === "object" ? require("./hive-shell.js") : HiveShell;
+  // GAME-038-C habitat tiers (absent on pages that only load the cell look, e.g. the 3D prototype).
+  const habitats = typeof module === "object" ? require("./hive-habitat.js") : globalThis.HiveHabitat;
   const routes = new WeakMap();
   const indoors = new Set(["rest", "fan", "haul", "leave", "store"]);
 
@@ -66,12 +68,7 @@
     const portal = shell.entrance(cells);
     const entrance = portal.point;
 
-    // The array index is the same target ID used by Colony. Y is presentation-only.
-    const plane = sites();
-    const flowers = colony.flowerSites.map((site, id) => ({
-      id, name: site.name, bloom: [plane.flowers[id][0], ground + .87 + id % 3 * .1, plane.flowers[id][1]],
-    }));
-    const waterSites = plane.water.map(([x, z]) => [x, ground + .34, z]);
+    const { flowers, waterSites } = targets(ground);
     const sky = Math.max(3.2, highest + 1.02);
     const worldCenter = [Math.min(0, (trunk[0] + 5.3) * .38), (ground + Math.max(1.8, highest + .42)) * .5 - .45, .38];
     const hiveExtent = Math.max(...centers.map((point) =>
@@ -86,6 +83,38 @@
       [left, gz + 2], [left, gz - 4], [right, gz + 3], [right, gz - 3]];
     return { ground, trunk, foot, entrance, portal, flowers, waterSites, sky, camera, tree, bends,
       obstacles: flight.obstacles(centers, tree, cells.findIndex((cell) => space.key(cell) === portal.cell), portal) };
+  }
+
+  // The array index is the same target ID used by Colony. Y is presentation-only.
+  function targets(ground) {
+    const plane = sites();
+    return {
+      flowers: colony.flowerSites.map((site, id) => ({
+        id, name: site.name, bloom: [plane.flowers[id][0], ground + .87 + id % 3 * .1, plane.flowers[id][1]],
+      })),
+      waterSites: plane.water.map(([x, z]) => [x, ground + .34, z]),
+    };
+  }
+
+  // GAME-038-C: the world of one habitat tier (HiveHabitat). Fixed per tier: no cell is read, so the ground, the targets,
+  // the river and every landscape layer stay where they are when the tier changes. The fields are those of create();
+  // nest (the blobs) and cover (what hides the river from the fish) are added.
+  function habitat(tier) {
+    const ground = habitats.ground;
+    const tree = habitats.tree(tier);
+    const portal = habitats.portal(tier);
+    const entrance = portal.point;
+    const nestBoxes = habitats.nestBoxes(tier);
+    const { flowers, waterSites } = targets(ground);
+    const reach = [...nestBoxes, ...tree.crowns.map(({ center, radii }) => [[center[0] - radii[0], 0, 0], [center[0] + radii[0], 0, 0]])];
+    const left = Math.min(...reach.map(([min]) => min[0])) - 3.0;
+    const right = Math.max(...reach.map(([, max]) => max[0])) + 2.6;
+    const [gx, , gz] = entrance;
+    const bends = [[gx - 2.5, gz], [gx - 2.1, gz + 3], [gx - 2.1, gz - 3],
+      [left, gz + 2], [left, gz - 4], [right, gz + 3], [right, gz - 3]];
+    return { habitat: tier.name, ground, trunk: [0, 0], entrance, portal, flowers, waterSites, sky: habitats.sky,
+      camera: { center: [...tier.camera.center], ground, radius: tier.camera.radius }, tree, bends,
+      nest: habitats.blobs(tier), cover: habitats.cover(tier), obstacles: flight.solids(nestBoxes, tree) };
   }
 
   function travel(world, bloom, target, index, returning, t) {
@@ -138,7 +167,7 @@
     }).filter(Boolean);
   }
 
-  const world = Object.freeze({ create, flightPoint, workers, riverSection, sites });
+  const world = Object.freeze({ create, habitat, flightPoint, workers, riverSection, sites });
   if (typeof module === "object") module.exports = world;
   else globalThis.HiveWorld = world;
 })();

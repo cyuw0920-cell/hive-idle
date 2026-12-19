@@ -341,6 +341,12 @@
       const { data, center, radius } = HiveShell.create(cells, growFrom, portal);
       bounds = { center, radius, count: upload(buffer, data, gl.STATIC_DRAW) };
     }
+    // GAME-038-C: a habitat nest (HiveHabitat.mesh) in place of the cell shell: the same buffer and draw (one static
+    // buffer, no culling, nothing growing). cover: spheres [x, y, z, r] around the blobs for the fish schedule.
+    function setHabitat({ data, center, radius }, cover) {
+      cellCover = cover;
+      bounds = { center, radius, count: upload(buffer, data, gl.STATIC_DRAW) };
+    }
 
     function drawWorkers(workers, mode = 1) {
       const data = new Float32Array(workers.length * floatsPerVertex);
@@ -580,7 +586,7 @@
       if (atmosphere && weather) drawAtmosphere(weather, eye);
     }
 
-    return { setCells, setTerrain, setBase, setFlowers, setAtmosphere, setWater, setFish, setFishCover, draw };
+    return { setCells, setHabitat, setTerrain, setBase, setFlowers, setAtmosphere, setWater, setFish, setFishCover, draw };
   }
 
   globalThis.HiveRenderer = Object.freeze({ create });
