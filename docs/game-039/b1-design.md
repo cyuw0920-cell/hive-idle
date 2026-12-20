@@ -2,7 +2,7 @@
 
 - 依據：`rounds/GAME-039/07 GAME-039-B-1 正式任務單.md`。對照表、需求來源、存檔欄位、注入與預估各表在 `rounds/GAME-039/B-1 B0 報告.md`。
 - 基線：`game-039-a` `62dfc80`。本文件的行號都指這個 commit 的 `src/colony.js`。
-- 狀態：**設計，尚未施工**。標「待裁決」的項目在 B0 報告第六節，核准前不寫程式。
+- 狀態：B0 設計（以下第一～九節，原文保留）；**B1 施工實況與裁決後的變更見第十節**，兩者不一致時以第十節為準。
 
 ## 一、原則
 
@@ -154,3 +154,52 @@ state.jobs = {
 
 - `forage.nectar` 在 B-2 會換成「抽象採集的供應速率」。B-1 的花朵上限定義只是過渡。
 - 預定的欄位名稱建議：`state.jobs.supply`（B-2）、`state.jobs.bread`（B-3）。只寫在報告，B-1 不建立。
+
+## 十、B1 施工實況（2026-12-20，依 07 任務單第十四～十七節裁決）
+
+### 10.1 裁決後的變更
+
+- **D2 轉換**：採「不打斷」。job 對照照第六節，另加 `unload` → forage、`receive` → indoor（`jobOfPhase`）。測試：`tests/game-039-natural.test.cjs`。
+  - 轉換前後資源總量相同（花蜜、蜂蜜、水，含攜帶中的）。
+  - 每隻蜂除了新增的 natural 欄位外完全相同。
+- **轉換後 1 tick 的比較（D2 ③，可成立的範圍）**：
+  - 原本在途中的蜂（不在 `rest`／`fan`），階段與 legacy 相同。
+  - 資源總量相同。
+  - **閒著或搧風的蜂可能拿到不同的新工作**：legacy 每 48 tick 重抽，控制器每 50 tick 評估，評估 tick 的重抽對象不同。748 組（全部起點、轉換點 0～99）實測只有 7 隻蜂不同，都是 `rest` 或 `fan`。
+- **D1 外勤需求**：用過渡的花朵上限定義；`forage.nectar` 速率採 R4 的 floor。
+- **差異清單 #11（R6，16.3）**：接水恢復 legacy 語意。任何有空位的閒蜂都可接水，不看 job、不占席、不改 job；排序用 legacy 的 `roleRanks(state).fan`。natural 的 `indoor.water` 需求固定為 0。
+- **公平席**：見 jobs-design 第三節第 5 點。R1 一席屬非緊急反轉，不豁免（16.2）。
+- **R5 → R7（17.2）**：
+  - R5 只把 nurse 的到達量平滑改為 42‰（`naturalInflowSmoothing`），但沒有效果。原因是 need 公式在 count = 0 時直接歸 0，平滑後的到達量用不上。16.2 的判斷有誤，已更正為 R7。
+  - R7：natural 對 `naturalStandby` 標記的類別，count = 0 時 need = floor((inflow + 500) ÷ 1000)。
+  - 依 17.4：先只開 nurse；內勤仍不過，再依登記的第二步對 indoor 套同一設定（待命與 42‰）。
+  - 數值與理由在 `colony-params.js` 的 source 欄。
+
+### 10.2 `advanceWorkersNatural` 與 `advanceWorkers` 的機械 diff
+
+- 證據：`rounds/GAME-039/039-B-1施工證據/B1-續工3/aw.diff`。共 52 行 `+`／`-`，全部落在第二節差異 #1、#2、#4～#8、#9、#11 的範圍。
+- 逐蜂迴圈一字不改。
+- #10（搧風蜂 job 不是 indoor 時放手）由 `keepers` 只取 `pools.indoor` 達成，不另加條件。
+
+### 10.3 存檔與驗證
+
+- `state.jobs` 實際多一個欄位 `at`（上次評估的 tick），格式同第五節。
+- `save.js` 新增 `validNaturalState(state)`，只給 sim 與測試使用。檢查：
+  - jobs 結構、各類 direction 與範圍；
+  - order 的 id 存在、不重複，且屬於該類別，有 job 的蜂都在 order 裡；
+  - lastJob 依 id 排序，只放 job 為 null 的蜂；
+  - jobDebt = max(0, jobSince + minDwellTicks − jobs.at)；
+  - ripenSince 依格排序、格子存在；
+  - queenSince ≤ tick。
+- `read()` 不改，rulesVersion 2 仍回 `unsupportedRules`。
+- 存讀等價：在評估 tick 前、當下、後 1 tick 及其他時點，存讀後再跑 1300 tick，整個 state 的 JSON 相同，零排除。
+- 守恆帳本 `tools/sim/ledger.js` 逐 tick 核對花蜜與蜂蜜總量 Q、水 W 的變化，legacy 與 natural 都適用。
+  - 帳本本身先在 legacy 上驗過：5 個起點 × 20 天，無不符。
+  - 驗證時找到一條原本漏記的路徑：採水蜂逾時放棄後，同一個 tick 就入睡。已補入帳本，未改規則。
+
+### 10.4 sim
+
+- `tools/sim/natural.js`：A／B 兩級起點、注入、閉環執行與指標，指標共用 `plant.js` 的 `newMetrics`／`collect`／`finish`。
+- `tools/sim/gate-b1.js`：第六節矩陣的執行與判定。
+- `tools/sim/ledger.js`：上面說的守恆帳本。
+- 第八節原先計畫的 `tools/sim/inject.js` 併入 `natural.js`。
