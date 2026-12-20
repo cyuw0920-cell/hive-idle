@@ -49,6 +49,8 @@
 
 **`build.expansion` 的差異（停止條件 4 的回報，未自行改定義）：** legacy `expandHive` 除了格數與 `buildAt` 兩個條件，還要 `storage.spend` 扣得到蜂蜜。蜂蜜不夠時擴建不會發生，條件會一直成立，所以在 F1、F2 這個值**長期是 1**（F1 等待約 397 萬 tick），而不是任務單說的「只產生 0 或 1 的瞬間值」。A 依任務單的定義實作，沒有把蜂蜜條件加進來。要不要加，請小6在 B 前裁決。在 A 的影響只有建築類多佔一席。
 
+**裁決（2026-12-20，06 任務單第九節第 5 點）：照現狀接受，不補蜂蜜條件。** 目前的 `build.expansion` **只供 legacy 影子做結構驗證，不代表 natural gameplay 的正式建築需求**。B 不得把這個 legacy 瞬間擴建需求直接當成正式建築需求；真正的 `build.expansion` 等 D 有造蠟、材料、施工時間與建築工作後重新定義與校準（可併入蜂蜜／造蠟條件）。
+
 **旁路等待時間：** `indoor.ripen` 與 `nurse.queen` 在 legacy 狀態裡沒有逐項時間戳。影子模式把「第一次看到」的 tick 記在 WeakMap 旁路（`waitKeys`、`nextFirstSeen`），不寫進 `state`。**B 之後的新來源，等待時間必須能由狀態推導，或存在格子狀態裡，不能依賴旁路。**
 
 ## 三、控制器規格（`ColonyJobs.allocate`）
