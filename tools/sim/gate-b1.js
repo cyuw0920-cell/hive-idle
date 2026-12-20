@@ -326,7 +326,9 @@ function judge(results) {
         if (o.daysOver2) fail(run, "overload daily share > 2 seats", o.worstDaily + " (" + o.daysOver2 + " days)");
         if (o.whole > 1) fail(run, "overload whole-span share > 1 seat", o.whole);
       }
-      if (run.burst) {
+      // b1-design 10.5: an injection of nothing (no free cell for a larva or a batch) is "not injected": listed, not judged.
+      const injectedNothing = run.injected && (run.injected.larvae === 0 || run.injected.filled === 0);
+      if (run.burst && !injectedNothing) {
         const x = run.burst;
         if (x.fairness.emptyOver1h || x.fairness.droppedToZero) fail(run, "burst fairness / starved", JSON.stringify(x.fairness));
         if (run.kind === "ripen-to-0") {
