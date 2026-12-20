@@ -1,0 +1,156 @@
+# GAME-039-B-1 設計：控制器接管 `stepNatural`（B0 產出，待 Claude 核准）
+
+- 依據：`rounds/GAME-039/07 GAME-039-B-1 正式任務單.md`。對照表、需求來源、存檔欄位、注入與預估各表在 `rounds/GAME-039/B-1 B0 報告.md`。
+- 基線：`game-039-a` `62dfc80`。本文件的行號都指這個 commit 的 `src/colony.js`。
+- 狀態：**設計，尚未施工**。標「待裁決」的項目在 B0 報告第六節，核准前不寫程式。
+
+## 一、原則
+
+1. **legacy 一行不改。** natural 用新函式，legacy 函式（`advanceWorkers`、`roleRanks`、`seatQuotas` 等）的程式碼與行為都不變。legacy golden、equivalence、bench 以零變動證明。
+2. **natural 與 legacy 共用逐蜂的階段機器。** 飛行、存蜜、搧風、搬運、接水、避雨、睡眠的逐 tick 程式完全相同；只換「誰可以接哪種工作」的決定。B-1 不改採集、不加資源，所以這是最小改動。
+3. **控制器決定類別人數，legacy 決定類別內的工作。** 控制器每遊戲小時把可用的蜂分到外勤、內勤、保母（建築在 natural 為 0）。每個 tick，legacy 的項目數（開放的搧風格、待餵的幼蟲、女王的餐、外勤預算、等人接水的採水蜂）照舊算，但只能從「該類別、閒著的蜂」裡取人。
+
+## 二、共用函式：選 (a) 複製
+
+新增 `advanceWorkersNatural(state, workers, room, raining, capacity, water)`，由 `advanceWorkers`（`colony.js:999-1193`）複製，原函式不動。理由：
+
+- (b) 的注入點要在原函式加分支；即使預設不作用，也要靠 golden、equivalence 和 bench 證明。(a) 則是 legacy 程式碼一個字元都不變，證明更直接。
+- 兩份大約有 190 行相同。差異只在「角色分配」那一段，逐 tick 的階段機器呼叫的都是同一批共用 helper（`stepStore`、`stepLeave`、`stepHaul`、`startFan`、`dispatchWorker`、`gatherCargo`、`deliverCargo`…），所以將來改 helper 會兩邊一起改。
+
+**與 `advanceWorkers` 的差異清單（B1 的 diff 以此為限）：**
+
+| # | 原本（行號） | natural |
+|---|---|---|
+| 1 | `const ranks = roleRanks(state)`（1003） | 刪去。排序改用最近一次評估的 `order`（存在 `state.jobs`，見第五節）。 |
+| 2 | `rebalance = tick % 48 === 0`（1005） | `rebalance = tick % 50 === 0`，也就是評估 tick。搧風蜂在評估 tick 回到類別內的候選池，和 legacy 的 48 tick 重抽同一個作用。 |
+| 3 | `turn = floor(tick / 48)`（1006） | **保留**。只用於類別內的輪流（`seatQuotas` 的 ring 與 `mealOrder`）。 |
+| 4 | （無） | 在 `updateStamina`、`planTrips` 之後，若是評估 tick 就呼叫 `evaluateJobs(state)`（第四節），寫入 `bee.job`、`jobSince`、`jobDebt` 與 `state.jobs`。 |
+| 5 | `pool = resting`（1030） | 依 `bee.job` 拆成 `pools.forage`、`pools.indoor`、`pools.nurse`；`job === null`（預備池）的蜂不進任何候選池。 |
+| 6 | `receivers` 的同分排序用 `fanRank`（1059） | 改用 `order.indoor` 的名次。 |
+| 7 | `seatQuotas(pool.size, [fan, queen, larva, field, receive], turn)`（1061-1067） | 分三次呼叫同一個 `seatQuotas`：`seatQuotas(pools.indoor.size, [fan, receive], turn)`、`seatQuotas(pools.nurse.size, [queen, larva], turn)`；外勤為 `min(fieldNeed, pools.forage.size)`。項目數的算法（含 `nightFan`、`nightNectar`、雨天 `fieldNeed = 0`）一字不改。 |
+| 8 | `takeIds(ranks.field / fan / queen / larva, pool, …)`（1070、1089、1095） | `takeIds(order.forage / indoor / nurse, pools.<類別>, …)`。 |
+| 9 | 搬運中、未撿貨的蜂（1038-1043） | 多一個條件：`bee.job !== "nurse"` 時放手，和疲勞同樣處理。已撿貨的照舊先送達。 |
+| 10 | 搧風中的蜂（1045-1049） | 多一個條件：`bee.job !== "indoor"` 時，在評估 tick 放手。 |
+
+逐蜂的迴圈（1098-1192）一字不改。
+
+## 三、`stepNatural` 的順序
+
+```
+stepNatural(state):
+  state.tick++
+  expireWorkers(state)                       // 同 legacy（178）
+  storage.restore(state)
+  stock = storage.summary(state); room = capacity − total; workers = bees.length
+  consumeWater(state, workers)               // 同 legacy（264）
+  water = advanceWater(state, workers)       // 同 legacy（277，含 unloadTimeout 與 receive）
+  regrowFlowers(state)                       // 同 legacy（329）
+  raining = updateWeather(state)             // 同 legacy（340）
+  advanceWorkersNatural(state, workers, room, raining, stock.capacity, water)   // 唯一不同
+  expandHive(state)                          // 暫沿用 legacy 的瞬間擴建（佔位，D 取代）
+  nursery.step(state, newWorker, record, storage)
+  settleRest(state)
+```
+
+`step()` 的分派（1467-1474）與 `afterStep` 不變；`naturalSteps++` 保留給既有測試的計數。
+
+## 四、A → B 的接線（`evaluateJobs`，每 50 tick 一次）
+
+位置：`advanceWorkersNatural` 內、`updateStamina` 與 `planTrips` 之後，`tick % 50 === 0` 時執行。它在疲勞與入睡更新之後，和 legacy 的工作許可看到同一個門檻。
+
+**輸入（全部由真實 state 取得）：**
+
+- `demands = ColonyJobs.measureAll(state, ctx)`。natural 的來源定義見 B0 報告表 2。`ctx.firstSeen` 由 `state.jobs.ripenSince` 與 `state.jobs.queenSince` 組成，**不用 WeakMap 旁路**。
+- `bees = state.bees.map(bee => ({ id, age: tick − bornAt, available: ColonyJobs.available(state, bee), job: bee.job ?? null, jobSince: bee.jobSince ?? 0, lastJob: bee.job ?? lastJobOf(id) }))`。`lastJobOf` 查 `state.jobs.lastJob`。
+- `prev = state.jobs.categories`（加上 `tick: state.jobs.at`）。
+- `working[c]`：`bee.job === c` 且正在做工作階段（`workPhases`，或在野外睡著）的蜂數。這是實際工作人數，不用 `granted`，讓到達量估計反映「分到了但沒事做」的情況。
+- `params = ColonyParams.values(state 的覆寫)`。sim 的 `--params` 只用於注入情境。
+
+**輸出如何落到 state：**
+
+- `result.next.jobs` → 每隻蜂的 `job`、`jobSince`；`jobDebt = max(0, jobSince + minDwellTicks − tick)`。
+- 睡著或疲勞的蜂保留原類別（A 的語意）。
+- `job` 從類別變成 `null` 而停留未滿的蜂，寫入 `state.jobs.lastJob`。停留期滿或改回有類別時移除。
+- `result.order` → `state.jobs.order`。只存「該類別目前有 job 的蜂」的名次，供逐 tick 的 `takeIds` 使用，詳見第五節。
+- `result.next.categories` → `state.jobs.categories`；`state.jobs.at = tick`。
+
+**逐 tick 的工作許可：**
+
+- 一隻蜂只有在 `bee.job === c` 而且閒著時，才會被類別 c 的項目取用。
+- 正在外勤飛行的蜂若被改派，**先完成這一趟**（不中途取消），回巢閒下來後才換類別。
+
+**與 A 規格的偏差：**
+
+- 外勤的實際派出 = `min(legacy fieldNeed, 外勤候選池)`。legacy 的外勤預算（`fieldCrews`、`nightNectar`）留作上限，這是 A wiring sketch 原本的設計。
+- 控制器的 `granted.forage` 是「可以出外勤的蜂」，不是「正在外面的蜂」。
+
+## 五、存檔（`saveVersion` 維持 15）
+
+欄位逐項見 B0 報告表 3。重點：
+
+- **`state.jobs` 只在 natural 存在。** 寫入者是 `upgradeToNatural`，`naturalDefaults` 不加這個欄位。legacy 存檔多一個欄位就會改變 legacy golden 的完整雜湊，所以不加。
+- 格式（陣列依 id 或格子排序，JSON 有唯一的序列化）：
+
+```
+state.jobs = {
+  at: tick | null,                                // 上次評估的 tick
+  categories: { forage|indoor|nurse|build: { work, inflow, desired, granted, direction, turnedAt } } | null,
+  order: { forage: [id…], indoor: [id…], nurse: [id…] },   // 上次評估的名次（只含該類別的蜂）
+  lastJob: [[id, 類別]…],                           // job 為 null、停留未滿的蜂
+  ripenSince: [[cell, tick]…],                     // indoor.ripen 的等待起點（格子第一次可搧的評估 tick）
+  queenSince: tick | null,                         // nurse.queen 的等待起點
+}
+```
+
+- `order` 也可以在讀檔後重建（由 `bee.job` 與 A 的穩定 `score` 重算）。依任務單第五節「預設存」，B1 先存，再以存讀等價測試確認。
+- `save.js`：`read()` 不改，natural 存檔在遊戲裡仍是 `unsupportedRules`。新增一個只供 sim 與測試的驗證函式 `validNaturalState(state)`：檢查 `bee.job`、`jobSince`、`jobDebt` 的型別與範圍，以及 `state.jobs` 的結構。玩家路徑不會呼叫它。
+
+## 六、`upgradeToNatural` 補完（只給 sim 與測試）
+
+**建議（待裁決 D2）：不打斷任何蜂。** B-1 的 natural 與 legacy 共用逐蜂階段機器，legacy 的每個合法階段在 natural 裡都合法。所以轉換時：
+
+- 飛行中、搬運中、走動中、搧風中、接水中、野外睡眠的蜂，**原狀繼續**。
+- 每隻蜂的 `job` 依目前在做的事決定：
+  - `leave`、`outbound`、`gather`、`inbound`、`shelter`、野外睡眠，以及 `store`、`unload`（外勤這一趟的回程）→ `forage`；
+  - `fan`、`receive` → `indoor`；
+  - `haul` → `nurse`；
+  - `rest`、室內睡眠 → `null`。
+- `jobSince = tick`、`jobDebt = minDwellTicks`。正在做的蜂留在原類別，不會一轉換就重洗。
+- `state.jobs.categories`：每類的 `desired` 與 `granted` = 依上面算出的人數，`direction = 0`，`turnedAt = tick`，`work` 與 `inflow` 為 0。第一次評估就受變化率限制，不會一口氣分完。
+- 守恆：沒有任何貨物或水被移動，花蜜、蜂蜜、水的總量不變（含攜帶中的）。測試逐項比對。
+- 女王：`queen.wait`、`crawl`、`layAt`、`moveAt` 原樣保留。`nursery.step` 在 natural 與 legacy 相同。
+
+**備案（若裁決要求「帶到安全閒置」）：**
+
+| 蜂的狀態 | 處理 | 貨物去向 |
+|---|---|---|
+| `leave`／`outbound`／`gather` | 回到巢口閒置 | 沒有貨 |
+| `inbound`／`store`（花蜜） | 閒置 | `storage.deposit`；巢滿時無處可放（**會遺失，或須留在蜂身上，但閒置狀態不允許有貨**） |
+| `inbound`／`unload`（水） | 閒置 | 轉入 `heldWater`；超過 `heldWaterCapacity` 的部分**會遺失** |
+| `haul`（已撿貨） | 閒置 | `storage.deposit(cargo, true)`；巢滿時同上 |
+| 野外睡眠 | 改為室內睡眠 | 依 `resume.phase`，同上 |
+
+備案在巢滿時會讓資源不守恆，這正是建議不打斷的主要理由。
+
+## 七、需求來源（natural）
+
+見 B0 報告表 2。B1 在 `colony-jobs.js` 以 `ctx.rules === "natural"` 切換兩處：
+
+- `forage.nectar` 的定義（待裁決 D1）；
+- `build.expansion` 恆為 0。
+
+`indoor.ripen` 與 `nurse.queen` 的等待時間來自 `ctx.firstSeen`，B1 改由 `state.jobs` 提供。A 的影子與人造負載照舊用自己的旁路，結果不變。
+
+## 八、sim
+
+- 現有的 `--rules 2`（`tools/sim/sim.js:39`，039-0）就是 natural 旗標：`upgradeToNatural` 後執行。不新增旗標。
+- 不加旗標時輸出逐位元不變（既有測試）。
+- 新增工具：
+  - `tools/sim/inject.js`：B0 報告表 4 的注入操作，皆為對 state 的明確操作，記錄在輸出中；
+  - `tools/sim/gate-b1.js`：真實閉環矩陣與指標，指標函式沿用 `plant.js`；
+  - `tools/sim/bench-natural.js`：natural 對同分支 legacy 的每 tick 成本、離線 48k、每次評估的 µs。
+
+## 九、B-2 之後的接點（只記錄，不預留行為）
+
+- `forage.nectar` 在 B-2 會換成「抽象採集的供應速率」。B-1 的花朵上限定義只是過渡。
+- 預定的欄位名稱建議：`state.jobs.supply`（B-2）、`state.jobs.bread`（B-3）。只寫在報告，B-1 不建立。
