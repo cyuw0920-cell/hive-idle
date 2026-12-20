@@ -1252,26 +1252,31 @@
     const fanRank = new Map(ranks.indoor.map((id, index) => [id, index]));
     const assignable = (role) => openHaulJobs(state, haulAssign, role);
     const fanSeats = rebalance ? openCells.length : openCells.filter((cell) => ![...fanAssign.values()].includes(cell)).length;
-    const receivers = water.ready.length ? [...pools.indoor].filter((id) => {
+    // B-1 R6 (07 任務單 16.3): receiving water is a short handover, not a category's work, as in legacy: any idle
+    // bee with room may receive, whatever its job, in the legacy order (age near 15 days, then the legacy fan
+    // draw). It changes no job and counts in no seat.
+    let legacyFanRank;
+    const receivers = water.ready.length ? [...pool].filter((id) => {
       const bee = byId.get(id);
       return bee.elapsed >= 0 &&
         (bee.heldWater || 0) < heldWaterCapacity;
     }).sort((a, b) => {
+      legacyFanRank ??= new Map(roleRanks(state).fan.map((id, index) => [id, index]));
       const ageDistance = (id) => Math.abs((state.tick - byId.get(id).bornAt) / ticksPerDay - 15);
-      return ageDistance(a) - ageDistance(b) || (fanRank.get(a) ?? Infinity) - (fanRank.get(b) ?? Infinity) || a - b;
+      return ageDistance(a) - ageDistance(b) || legacyFanRank.get(a) - legacyFanRank.get(b);
     }) : [];
     const quotas = {
       ...seatQuotas(pools.indoor.size, [
         { name: "fan", count: night ? nightFan(fanSeats) : fanSeats },
-        { name: "receive", count: Math.min(receivers.length, water.ready.length) },
       ], turn),
+      receive: Math.min(receivers.length, water.ready.length),
       ...seatQuotas(pools.nurse.size, [
         { name: "queen", count: assignable("queen").length },
         { name: "larva", count: assignable("larva").length },
       ], turn),
       field: Math.min(fieldNeed, pools.forage.size),
     };
-    const receiverIds = takeIds(receivers, pools.indoor, quotas.receive, taken);
+    const receiverIds = takeIds(receivers, pool, quotas.receive, taken);
     const receiveAssign = new Map(receiverIds.map((id, index) => [id, water.ready[index].id]));
     const fieldIds = new Set(takeIds(ranks.forage, pools.forage, quotas.field, taken));
     if (rebalance) {
@@ -1754,7 +1759,9 @@
       return { id: bee.id, age: tick - bee.bornAt, available: J.available(state, bee), job,
         jobSince: bee.jobSince ?? 0, lastJob: job ?? lastJob.get(bee.id) ?? null };
     });
-    const result = J.allocate({ demands, bees, tick, prev: { tick: ledger.at, categories: ledger.categories }, params: p, working });
+    // B-1 R5: the natural rules smooth the arrival estimate per category (jobs.naturalInflowSmoothing).
+    const params = { ...p, inflowSmoothingByCategory: p.naturalInflowSmoothing };
+    const result = J.allocate({ demands, bees, tick, prev: { tick: ledger.at, categories: ledger.categories }, params, working });
     const next = result.next.jobs;
     const held = [];
     for (const bee of state.bees) {

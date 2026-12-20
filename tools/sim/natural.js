@@ -20,6 +20,7 @@ const hour = 50;
 const day = 1200;
 const year = 360 * day;
 const categories = ["forage", "indoor", "nurse", "build"];
+const emergencyAt = require("../../src/colony-params.js").defaults.jobs.urgencyEmergency;
 const fieldPhases = new Set(["leave", "outbound", "gather", "inbound", "shelter"]);
 
 // Test selection settings, NOT game rules (07 任務單 15.4): never in colony-params.js, the game or a golden.
@@ -128,7 +129,7 @@ function addLarvae(state, waited) {
 // options: { hours, natural (upgrade first), overrides (controller params from the start), stepOverrides (params
 // from gate.stepHour, D5), inject (a name of `injections`), deaths ([min, max] extra share per day, seeded) }
 function run(start, options = {}) {
-  const { hours = 2 * 360 * 24, natural = true, overrides, stepOverrides, inject, deaths, seed = 1 } = options;
+  const { hours = 2 * 360 * 24, natural = true, overrides, stepOverrides, inject, deaths, seed = 1, onTick } = options;
   const state = start;
   if (natural && state.rulesVersion !== 2) colony.upgradeToNatural(state, overrides);
   else if (natural && overrides) colony.setNaturalParams(state, overrides);
@@ -149,6 +150,7 @@ function run(start, options = {}) {
   for (let t = 1; t <= hours * hour; t++) {
     colony.advance(state, 1);
     const tick = state.tick;
+    onTick?.(state);
     // the economy, every tick
     const stock = colony.waterStock(state);
     if (stock < colony.lowWater(state.bees.length)) econ.lowWaterTicks++;
@@ -243,11 +245,12 @@ function evaluationRow(state, result, demands, lastJobs, h) {
     }
   }
   const need = Object.fromEntries(categories.map((name) => [name, result.reasons[name].need]));
+  const emergencySources = demands.filter((item) => result.reasons[item.category].emergency && item.urgency >= emergencyAt).map((item) => item.source + ":" + item.urgency);
   return {
     h, bees: state.bees.length, available: result.available, reserve: result.reserve, planBudget: result.planBudget, budget: result.budget,
     demand, sources, desired: result.desired, granted: result.granted, need,
     emergency: categories.filter((name) => result.reasons[name].emergency), limits: Object.fromEntries(categories.map((name) => [name, result.reasons[name].limits])),
-    changes, switches, load: need, jobCount, field, forageIdle, forageAwake,
+    changes, switches, load: need, emergencySources, jobCount, field, forageIdle, forageAwake,
   };
 }
 
@@ -296,11 +299,50 @@ function finishNatural(acc, rows) {
   out.forage = { grantedMean: mean((r) => r.granted.forage), fieldMean: mean((r) => r.field), jobMean: mean((r) => r.jobCount.forage),
     idleMean: mean((r) => r.forageIdle), idleShareOfJob: +(rows.reduce((s, r) => s + r.forageIdle, 0) / Math.max(1, rows.reduce((s, r) => s + r.jobCount.forage, 0))).toFixed(4),
     needMean: mean((r) => r.need.forage) };
+  out.reversalClasses = reversalClasses(rows);
   out.jobsMean = { forage: mean((r) => r.jobCount.forage), indoor: mean((r) => r.jobCount.indoor), nurse: mean((r) => r.jobCount.nurse), reserve: mean((r) => r.jobCount.reserve) };
   // numeric checks beyond plant's: no negative, Σgranted ≤ available, granted ≤ desired (plant), desired finite
   out.checks.nonNegative = rows.every((r) => categories.every((name) => r.granted[name] >= 0 && r.desired[name] >= 0 && r.need[name] >= 0));
   return out;
 }
+// Reversals of desired (plant's definition), classified (07 任務單 16.2): emergency = the category is in emergency
+// in that hour (each one proven by a source with urgency ≥ urgencyEmergency); R1 = the hold's one-seat floor
+// (0 → 1 while "hold"); the rest after the hold. The gate counts every reversal that is NOT emergency (R1 included).
+function reversalClasses(rows) {
+  const out = {};
+  for (const name of ["forage", "indoor", "nurse"]) {
+    let sign = 0;
+    const byDay = new Map(), emergencyByDay = new Map();
+    const count = { nonEmergency: 0, r1OneSeat: 0, emergency: 0, emergencyUnproven: 0 };
+    const sources = {};
+    for (let i = 1; i < rows.length; i++) {
+      const row = rows[i], prev = rows[i - 1];
+      const s = Math.sign(row.desired[name] - prev.desired[name]);
+      if (s && sign && s !== sign) {
+        const d = Math.floor(row.h / 24);
+        if (row.emergency.includes(name)) {
+          count.emergency++;
+          emergencyByDay.set(d, (emergencyByDay.get(d) ?? 0) + 1);
+          const proof = row.emergencySources.filter((item) => item.startsWith(name + "."));
+          if (!proof.length) count.emergencyUnproven++;
+          for (const item of proof) { const key = item.split(":")[0]; sources[key] = (sources[key] ?? 0) + 1; }
+        } else {
+          count.nonEmergency++;
+          if (prev.desired[name] === 0 && row.desired[name] === 1 && row.limits[name].includes("hold")) count.r1OneSeat++;
+          byDay.set(d, (byDay.get(d) ?? 0) + 1);
+        }
+      }
+      if (s) sign = s;
+    }
+    const days = Math.max(1, Math.floor(rows.length / 24));
+    const values = [...byDay.values()], emergencyValues = [...emergencyByDay.values()];
+    out[name] = { ...count, nonEmergencyMaxPerDay: values.length ? Math.max(...values) : 0, nonEmergencyMeanPerDay: +(count.nonEmergency / days).toFixed(3),
+      daysOver4: values.filter((v) => v > 4).length,
+      emergencyMaxPerDay: emergencyValues.length ? Math.max(...emergencyValues) : 0, emergencyMeanPerDay: +(count.emergency / days).toFixed(3), emergencySources: sources };
+  }
+  return out;
+}
+
 // Mean Σneed ÷ planning budget over rows [from, to) (D5's registered measure: days 3–5 after the step).
 function ratio(rows, from, to) {
   let s = 0, n = 0;

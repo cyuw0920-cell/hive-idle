@@ -84,11 +84,20 @@
       clearHorizonHours: entry(4, "game hour", false, "039-A：殘餘待辦預計在幾小時內清完（決定增援量）；人造負載調定，B 校準"),
       reversalHoldHours: entry(6, "game hour", false, "039-A：目標人數改變方向後，至少隔幾小時才可再反向（緊急除外）；限制反轉次數 ≤ 24÷6 = 4 次／日；人造負載調定，B 校準"),
       inflowSmoothing: entry(250, "permille per evaluation", false, "039-A：到達量估計的指數平滑係數；人造負載調定，B 校準"),
+      // B-1 R5 (07 任務單 16.2): per-category smoothing under the natural rules only (null = inflowSmoothing).
+      // tools/sim/plant.js and the A defaults never read it.
+      naturalInflowSmoothing: Object.freeze({
+        forage: entry(null, "permille per evaluation", false, "null：沿用 inflowSmoothing"),
+        indoor: entry(null, "permille per evaluation", false, "null：沿用 inflowSmoothing"),
+        nurse: entry(42, "permille per evaluation", false,
+          "B-1 R5 預先登記單一值：1 ÷ 24 小時 ≈ 41.7‰（時間常數約一遊戲日）。推導：女王約每 20 小時一餐、每餐約 17 趟，加幼蟲餐約 20 趟／日 ÷ 每蜂時 0.4 趟 ≈ 持續約 2 隻蜂的工作量；脈衝間隔長於 250‰（約 4 小時）的時間常數，估計會在餐間衰退到 0。C（女王飽食度、幼蟲新規則）重訂"),
+        build: entry(null, "permille per evaluation", false, "null：沿用 inflowSmoothing"),
+      }),
       // Items one bee finishes per game hour, by demand source (a category's sources differ up to 37×).
       // null: no rate can be derived yet; the controller then gives such a source one seat per pending item.
       workPerBee: Object.freeze({
         "forage.nectar": entry(351, "milli-trip per bee-hour", false,
-          "B-1 R2 legacy 逐趟實測（30 天，leave 到卸貨／入庫結束，含巢內行走、等待與庇護）：F1 368、F2 438、S7 385、S2024 351；中位數 376 與原值 785（由步驟 tick 推導、未含行走）差 2.09 倍 > 2，依 07 任務單 15.3 改值，取最慢值 351（同 R2）；B-2 環境供應後重訂"),
+          "B-1 R2 legacy 逐趟實測（30 天，leave 到卸貨／入庫結束，含巢內行走、等待與庇護）：F1 368、F2 438、S7 385、S2024 351；中位數 376 與原值 785（由步驟 tick 推導、未含行走）差 2.09 倍 > 2，依 07 任務單 15.3 改值，取最慢值 351（同 R2）；2.09，邊界值，B-2 重訂（07 任務單 16.4）"),
         "forage.water": entry(664, "milli-trip per bee-hour", false,
           "由 legacy 時間常數推導：3 處水源 phaseTicks(outbound+inbound) 平均 51.3 + 取水 16 + receiveTicks 8 = 75.3 tick／趟 → 50÷75.3；未含等待接水，B 校準"),
         "indoor.ripen": entry(167, "milli-cell per bee-hour", false,

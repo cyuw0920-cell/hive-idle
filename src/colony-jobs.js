@@ -92,8 +92,10 @@
     Object.freeze({
       name: "indoor.water", category: "indoor",
       // Water carriers waiting at the entrance with water (phase unload, cargo > 0); their elapsed is the wait.
-      measure(state) {
+      // 0 under the natural rules (B-1 R6): any idle bee with room receives, as in legacy; no seat is sent for it.
+      measure(state, ctx) {
         const { colony } = deps();
+        if (ctx?.rules === "natural") return { count: 0, oldestWaitTicks: null, urgency: 0 };
         let count = 0;
         let oldest = null;
         for (const bee of state.bees) {
