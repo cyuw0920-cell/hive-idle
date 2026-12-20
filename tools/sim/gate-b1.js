@@ -207,7 +207,12 @@ function burst(rows, at, name, drop) {
   const out = { category: name, before: +before.toFixed(2), prev, peak, peakHour, band: +band.toFixed(2),
     day5Mean: +meanOf(rows, at + 96, at + 120, (row) => row.granted[name]).toFixed(2), hour119: rows[at + 119].granted[name],
     fairness: starved(rows, at, at + 72) };
+  // Fourth version (19.2): granted against need. R9-3 day 5; R9-4 hours 12–17; R9-5 the 24 h mean as reference.
+  out.day5Need = +meanOf(rows, at + 96, at + 120, (row) => row.need[name]).toFixed(2);
+  out.tracking5 = Math.abs(out.day5Mean - out.day5Need) <= Math.max(1, 0.15 * out.day5Need);
   if (drop) {
+    out.h12to17 = { granted: +meanOf(rows, at + 12, at + 18, (row) => row.granted[name]).toFixed(2), need: +meanOf(rows, at + 12, at + 18, (row) => row.need[name]).toFixed(2) };
+    out.down12to17 = out.h12to17.granted <= out.h12to17.need + Math.max(1, 0.15 * out.h12to17.need);
     let reached = null;
     for (let h = at; h < at + 12; h++) if (rows[h].granted[name] <= band) { reached = h - at; break; }
     out.dropHours = reached;
@@ -222,6 +227,14 @@ function burst(rows, at, name, drop) {
     out.firstRiseHours = rise;
   }
   out.ratchet = Math.abs(out.day5Mean - before) > band;
+  let hB = null;
+  for (let h = at; h < at + 72; h++) if (rows[h].need[name] > before) { hB = h; break; }
+  out.needAboveMeanAt = hB === null ? null : hB - at;
+  if (hB !== null) {
+    let rise = null;
+    for (let h = hB; h < hB + 12; h++) if (rows[h].granted[name] >= before + 1) { rise = h - hB; break; }
+    out.firstRiseOverMeanHours = rise;
+  }
   return out;
 }
 
@@ -300,6 +313,7 @@ function spikes(rows, at) {
 // ---- judging ---------------------------------------------------------------------------------------------------
 function judge(results) {
   const fails = [];
+  const notes = [];
   const fail = (run, what, value) => fails.push({ kind: run.kind, id: run.id, what, value });
   const byKey = new Map(results.map((run) => [run.kind + ":" + run.id + ":" + (run.workers ?? ""), run]));
   for (const run of results) {
@@ -321,27 +335,24 @@ function judge(results) {
         if (run.deterministic === false) fail(run, "near-cap determinism", false);
         if (run.economy.extinctAtDay !== null) fail(run, "near-cap extinct", run.economy.extinctAtDay);
       }
-      if (run.kind === "overload" && run.overloadDaily) {
-        const o = run.overloadDaily;
-        if (o.daysOver2) fail(run, "overload daily share > 2 seats", o.worstDaily + " (" + o.daysOver2 + " days)");
-        if (o.whole > 1) fail(run, "overload whole-span share > 1 seat", o.whole);
-      }
+      // Fourth version (19.2, frozen): the whole span counts; daily and hourly are information.
+      if (run.kind === "overload" && run.overloadDaily && run.overloadDaily.whole > 1) fail(run, "overload whole-span share > 1 seat", run.overloadDaily.whole);
       // b1-design 10.5: an injection of nothing (no free cell for a larva or a batch) is "not injected": listed, not judged.
       const injectedNothing = run.injected && (run.injected.larvae === 0 || run.injected.filled === 0);
       if (run.burst && !injectedNothing) {
         const x = run.burst;
         if (x.fairness.emptyOver1h || x.fairness.droppedToZero) fail(run, "burst fairness / starved", JSON.stringify(x.fairness));
         if (run.kind === "ripen-to-0") {
-          if (x.dropHours === null) fail(run, "ripen-to-0 not down within 12 h", x.before + " band " + x.band);
+          if (!x.down12to17) fail(run, "ripen-to-0 hours 12-17 granted above need", JSON.stringify(x.h12to17));
         } else {
-          if (x.needAbovePrevAt !== null && (x.firstRiseHours === null || x.firstRiseHours === undefined)) fail(run, "burst first rise > 12 h " + x.category, x.needAbovePrevAt);
-          if (x.ratchet) fail(run, "burst ratchet " + x.category, x.day5Mean + " vs " + x.before + " ± " + x.band);
+          if (x.needAboveMeanAt !== null && (x.firstRiseOverMeanHours === null || x.firstRiseOverMeanHours === undefined)) fail(run, "burst first rise > 12 h " + x.category, x.needAboveMeanAt);
+          if (!x.tracking5) fail(run, "burst day-5 granted vs need " + x.category, x.day5Mean + " vs " + x.day5Need);
         }
       }
       if (run.emergencyCheck) {
         const x = run.emergencyCheck;
         const name = run.kind === "nurse-emergency" ? "nurse" : "forage";
-        if (!x.tested) fail(run, "emergency not reached " + name, JSON.stringify(run.injected));
+        if (!x.tested) notes.push({ kind: run.kind, id: run.id, what: "emergency not triggered (urgency ≥ 850 not proven): neither pass nor fail", value: JSON.stringify(run.injected) });
         else if (!(x.firstRiseHours !== null && x.firstRiseHours <= limits.emergencyHours) && !x.grantedAtLeastNeed) {
           fail(run, "emergency help " + name, JSON.stringify(x));
         }
@@ -375,6 +386,7 @@ function judge(results) {
   // exception (reported with its hourly trace), not a stop. More than one, or in a baseline: kept as failures.
   const reversal = fails.filter((item) => item.what.startsWith("non-emergency reversals "));
   fails.exceptions = [];
+  fails.notes = notes;
   if (reversal.length === 1 && reversal[0].kind !== "baseline" && /^5 \(1 days\)$/.test(reversal[0].value)) {
     fails.exceptions.push(reversal[0]);
     fails.splice(fails.indexOf(reversal[0]), 1);
@@ -413,7 +425,7 @@ async function main() {
   })));
   const results = queue.map((job) => fs.existsSync(fileOf(job)) ? JSON.parse(fs.readFileSync(fileOf(job), "utf8")) : { ...job, missing: true });
   const fails = judge(results);
-  fs.writeFileSync(path.join(outDir, "gate.json"), JSON.stringify({ version: 3, limits, fails, exceptions: fails.exceptions, results }, null, 1));
+  fs.writeFileSync(path.join(outDir, "gate.json"), JSON.stringify({ version: 4, limits, fails, exceptions: fails.exceptions, notes: fails.notes, results }, null, 1));
   process.stdout.write("runs " + results.length + ", missing " + results.filter((r) => r.missing).length + ", fails " + fails.length + "\n");
   for (const item of fails.slice(0, 60)) process.stdout.write(JSON.stringify(item) + "\n");
 }

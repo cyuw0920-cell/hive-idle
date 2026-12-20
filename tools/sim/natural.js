@@ -77,11 +77,11 @@ const injections = Object.freeze({
     return { ripened: moved };
   },
   "nurse-burst": (state) => addLarvae(state, 0),
-  // 07 任務單 18.5 / b1-design 10.5: existing larvae set to have waited feedGap, applied by run() in the tick right
-  // before an evaluation (holdHungry absorbs any wait in the next nursery step). Returns null below 3 larvae.
+  // 07 任務單 18.5 / 19.2 R9-1 / b1-design 10.5: all existing larvae (at least 1) set to have waited feedGap, applied
+  // by run() in the tick right before an evaluation (holdHungry absorbs any wait in the next nursery step).
   "nurse-emergency": (state) => {
     const larvae = state.brood.filter((young) => nursery.stage(young, state.tick) === "larva" && (young.feeds || 0) < 4);
-    if (larvae.length < 3) return null;
+    if (larvae.length < 1) return null;
     for (const young of larvae) {
       const gate = nursery.times.egg + (young.feeds || 0) * nursery.feedGap;
       young.bornAt -= gate + nursery.feedGap - nursery.ageOf(young, state.tick);
