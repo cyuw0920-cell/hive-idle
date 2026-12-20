@@ -466,3 +466,22 @@ test("B-1 R1: an emergency is not affected by the one-seat floor (it rises past 
   assert.ok(!result.reasons.nurse.limits.includes("hold"), JSON.stringify(result.reasons.nurse));
   assert.ok(result.desired.nurse > 1 && result.granted.nurse > 1, "nurse " + result.desired.nurse + "/" + result.granted.nurse);
 });
+
+// B-1 R5 (A controller change, 07 任務單 16.2): an optional per-category inflowSmoothing. Absent (the A default and
+// the plant) changes nothing; a value applies to its category only.
+test("B-1 R5: per-category inflowSmoothing is optional and applies to its category only", () => {
+  const tick = 100 * hour;
+  const desired = { forage: 10, indoor: 8, nurse: 3, build: 0 };
+  const prev = heldPrev(tick, desired, { forage: 1, indoor: 1, nurse: 1, build: 0 });
+  const bees = beesFor(desired, 20);
+  const demands = nurseLoad({ count: 18, oldestWaitTicks: 0, urgency: 100 });
+  const base = jobs.allocate({ demands, bees, tick, prev });
+  const same = jobs.allocate({ demands, bees, tick, prev, params: { ...P, inflowSmoothingByCategory: {} } });
+  assert.deepStrictEqual(same.next.categories, base.next.categories, "an empty override is the default");
+  const slow = jobs.allocate({ demands, bees, tick, prev, params: { ...P, inflowSmoothingByCategory: { nurse: 42 } } });
+  for (const name of ["forage", "indoor", "build"]) assert.strictEqual(slow.next.categories[name].inflow, base.next.categories[name].inflow, name);
+  const before = prev.categories.nurse.inflow;
+  const raw = (base.next.categories.nurse.inflow - before) * 1000 / P.inflowSmoothing; // the same raw estimate
+  assert.ok(Math.abs(slow.next.categories.nurse.inflow - (before + Math.trunc(raw * 42 / 1000))) <= 1, "nurse uses 42 ‰");
+  assert.notStrictEqual(slow.next.categories.nurse.inflow, base.next.categories.nurse.inflow);
+});

@@ -239,7 +239,9 @@
         const working = intOf(input.working?.[name] ?? before.granted);
         const residual = Math.max(0, before.work - working * hoursMilli);
         const raw = Math.floor(Math.max(0, entry.work - residual) * 1000 / hoursMilli);
-        inflow = before.inflow + Math.trunc((raw - before.inflow) * p.inflowSmoothing / 1000);
+        // B-1 R5: an optional per-category smoothing (inflowSmoothingByCategory, absent = the global value).
+        const smoothing = p.inflowSmoothingByCategory?.[name] ?? p.inflowSmoothing;
+        inflow = before.inflow + Math.trunc((raw - before.inflow) * smoothing / 1000);
       } else inflow = entry.work;
       entry.inflow = Math.max(0, inflow);
       const backlog = Math.max(0, entry.work - entry.inflow);
