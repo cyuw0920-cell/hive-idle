@@ -315,14 +315,29 @@
       desired[name] = target;
     }
     // Trim back to the planning budget (slowed decreases first, then the lowest pressure), keeping one seat for
-    // every active category while the budget allows.
+    // every active category while the budget allows. The trim obeys the same hold and slew as above, measured on
+    // the final target (039-A rework, plan b): it cuts no category below `legal` — the lowest value that is not a
+    // reversal inside reversalHoldHours and not a fall faster than the slew. Only when the budget cannot be met that
+    // way does it cut past `legal` ("forced"), with the old floors.
+    const legal = {};
+    for (const name of categories) {
+      const last = prev?.categories?.[name];
+      const before = last?.desired;
+      if (before === undefined || cat[name].emergency) { legal[name] = 0; continue; }
+      const holding = last.direction > 0 && tick - last.turnedAt < p.reversalHoldHours * hour;
+      legal[name] = Math.min(desired[name], Math.max(0, before - step, holding ? before : 0));
+    }
     let over = categories.reduce((sum, name) => sum + desired[name], 0) - budget;
     const trimOrder = [...categories].sort((a, b) => cat[a].pressure - cat[b].pressure || categoryIndex[b] - categoryIndex[a]);
-    for (const floorOf of [(name) => alloc[name], (name) => (need[name] > 0 ? 1 : 0), () => 0]) {
-      for (const name of trimOrder) {
-        if (over <= 0) break;
-        const cut = Math.min(over, desired[name] - Math.min(desired[name], floorOf(name)));
-        if (cut > 0) { desired[name] -= cut; over -= cut; reasons[name].push("budget"); }
+    const floors = [(name) => alloc[name], (name) => (need[name] > 0 ? 1 : 0), () => 0];
+    for (const forced of [false, true]) {
+      for (const floorOf of floors) {
+        for (const name of trimOrder) {
+          if (over <= 0) break;
+          const floor = forced ? floorOf(name) : Math.max(floorOf(name), legal[name]);
+          const cut = Math.min(over, desired[name] - Math.min(desired[name], floor));
+          if (cut > 0) { desired[name] -= cut; over -= cut; reasons[name].push(forced ? "forced" : "budget"); }
+        }
       }
     }
 
