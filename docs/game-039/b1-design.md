@@ -239,3 +239,22 @@ state.jobs = {
 - (b) 注入後每類逐時 need 的平均、峰值、p90。尖峰定義為 need > 該類注入後平均 × 1.5 的連續小時，列出持續時間分布（中位數、p90、最大）。另列 granted 高於其平均 × 1.5 的連續小時長度，以及 sd(granted) ÷ sd(need)。
 - (c) F2 與 S7 兩個起點，各跑兩個對照：只把 `reversalHoldHours` 6 → 2，或只把 `slewPerHour` 50 → 25。列出各類的超調、t90，以及 (b) 的持續時間。
 - (d) 資訊掃描 12、16、20 隻工蜂（1 年，20 個 synthetic）：Σneed ÷ 規劃預算的分布（平均、p90、> 1 的小時占比），以及反轉、公平、不餓死的結果。
+
+### 10.6 natural golden（第七節 4）
+
+- **(a) natural 對 legacy**（`node tools/sim/golden-natural.js compare 48000`）：22 個起點，同一起點兩邊同步跑 48,000 tick。
+  - **每個 tick 都逐位元相同的欄位**：tick、weatherStart 與天氣相位、日夜、speed、pendingMs。
+  - **全程沒有分歧的欄位**（每 10 tick 抽樣比較）：legacyReserve、zones、temperature、paramsVersion、ended。
+  - 不同的欄位，以及它們為什麼是分配的直接後果：
+    - `bees`：job 欄位；誰做什麼工作。
+    - `queen`、`brood`：轉換時補上 039-0 的稀疏 natural 預設欄位；之後餵食時機不同。
+    - `rulesVersion`、`naturalSince`、`transitionGraceUntil`、`resources`、`cellStates`：轉換本身寫入；`jobs` 只在 natural 存在。
+    - `stores`、`nextFlower`、`flowers`、`delivered`：誰出外勤、去哪朵花、何時存蜜不同。
+    - `events`：事件文字跟著行為變。
+    - `emergence`、`nextWorkerId`、`stats`：出生時刻不同。
+    - `cells`、`hive3d`、`buildAt`：蜂蜜存量不同，擴建時刻也就不同。22 個起點中有 20 個分歧。
+  - 花朵再生與水消耗用守恆帳本當作**規則**核對：兩邊每個 tick 的變化都等於規則算出的量。它們的狀態值不同，只因為採集與工蜂數不同。
+- **(b)** 守恆與不變量：`tests/game-039-natural.test.cjs`。
+- **(c)** `tests/game-039-natural-golden.test.cjs`：22 個起點 × 1,000／12,000／48,000 tick，兩種雜湊。
+  - **完整**：整個 canonical state，含所有 v15 與 natural 欄位。
+  - **投影**：拿掉 walk 與 crawl 起點朝向（`from.fromCell`、`from.fromK`），與 legacy 投影表相同（TECH-013 的理由）。這是唯一的投影欄位。
