@@ -28,13 +28,16 @@ test("T7: same input, byte-identical output; fixed fields; nulls for what 039-0 
   assert.ok(!JSON.stringify(a).match(/20\d\d-\d\d-\d\dT/), "no timestamps");
 });
 
-test("T7: logic mode equals full mode in 039-0; rules 2 stops with the not-built error; unknown params are refused", () => {
+// B-1 (07 任務單 D3): the natural rules exist now, so rules 2 runs instead of stopping; the purpose is unchanged.
+test("T7: logic mode equals full mode in 039-0; rules 2 runs the natural rules (B-1); unknown params are refused", () => {
   const full = simulate({ start: "S7", ticks: 2400 });
   const logic = simulate({ start: "S7", ticks: 2400, mode: "logic" });
   assert.deepEqual(logic.samples, full.samples);
   assert.match(logic.input.modeNote, /logic runs as full/);
   const natural = simulate({ start: "F1", ticks: 100, rulesVersion: 2 });
-  assert.match(natural.summary.error, /not built yet/);
+  assert.equal(natural.summary.error, null);
+  assert.equal(natural.summary.rulesVersion, 2);
+  assert.equal(natural.summary.endTick, natural.samples[0].tick + 100);
   assert.equal(natural.samples[0].bread, 3 * 6, "F1: 3 brood × breadPerBrood after the switch");
   assert.throws(() => simulate({ start: "F1", ticks: 10, params: { nope: 1 } }), /unknown colony param/);
   const timed = simulate({ start: "F1", ticks: 1200, every: 600, timing: true });

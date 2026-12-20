@@ -92,13 +92,13 @@
         "B-1 R7 登記固定值：四捨五入語意，floor((inflow + 500) ÷ 1000)；預期到達量不到半隻蜂不設待命席，避免截斷後殘留的微小估計值永久占一席。C 重訂"),
       naturalStandby: Object.freeze({
         forage: entry(false, "flag", false, "B-1 R7：不啟用"),
-        indoor: entry(false, "flag", false, "B-1 R7：不啟用（17.4 第 2 點的第二步才可能啟用）"),
+        indoor: entry(true, "flag", false, "B-1 R7 依 17.4 第 2 點第二步啟用：只開保母時 F1／F2 兩年內勤非緊急反轉每日最多 5、超過 4 的天數 18／26（R1 一席 271／319 次）；開啟後 4／0。C／D 重訂"),
         nurse: entry(true, "flag", false, "B-1 R7：保母工作持續到來、中間有空檔（女王約每 20 小時一餐、幼蟲餐間斷），count = 0 的空檔仍保留預期到達量的席位。C 重訂"),
         build: entry(false, "flag", false, "B-1 R7：不啟用"),
       }),
       naturalInflowSmoothing: Object.freeze({
         forage: entry(null, "permille per evaluation", false, "null：沿用 inflowSmoothing"),
-        indoor: entry(null, "permille per evaluation", false, "null：沿用 inflowSmoothing"),
+        indoor: entry(42, "permille per evaluation", false, "B-1 R7 依 17.4 第 2 點第二步，與 nurse 同值（不另試）：內勤到達量（熟成格、間斷）的間隔長於 250‰ 的時間常數。C／D 重訂"),
         nurse: entry(42, "permille per evaluation", false,
           "B-1 R5 預先登記單一值：1 ÷ 24 小時 ≈ 41.7‰（時間常數約一遊戲日）。推導：女王約每 20 小時一餐、每餐約 17 趟，加幼蟲餐約 20 趟／日 ÷ 每蜂時 0.4 趟 ≈ 持續約 2 隻蜂的工作量；脈衝間隔長於 250‰（約 4 小時）的時間常數，估計會在餐間衰退到 0。C（女王飽食度、幼蟲新規則）重訂"),
         build: entry(null, "permille per evaluation", false, "null：沿用 inflowSmoothing"),

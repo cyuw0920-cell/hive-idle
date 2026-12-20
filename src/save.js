@@ -414,6 +414,56 @@
       sparse(state.queen, { ...colony.queenDefaults, deadAt: 0 });
   }
 
+  // GAME-039-B-1 (07 任務單 D4): the natural-rules fields of a colony (state.jobs and the per-bee job fields). read()
+  // still keeps a rulesVersion 2 save as unsupportedRules; this check is for tools/sim and the tests. Absent per-bee
+  // fields mean the defaults (a bee born since the last evaluation). jobDebt is what the evaluation at jobs.at wrote:
+  // max(0, jobSince + minDwellTicks − jobs.at); a bee without a job owes one only while lastJob names it.
+  const jobNames = Object.freeze(["forage", "indoor", "nurse"]);
+  const controllerNames = Object.freeze([...jobNames, "build"]);
+  function validNaturalState(state) {
+    if (!object(state) || !validNaturalFields(state, colony.rulesVersions.natural)) return false;
+    const jobs = state.jobs;
+    const tick = state.tick;
+    if (!object(jobs) || Object.keys(jobs).sort().join() !== "at,categories,lastJob,order,queenSince,ripenSince" ||
+        !integer(jobs.at, 0, tick) || !object(jobs.categories) || Object.keys(jobs.categories).sort().join() !== [...controllerNames].sort().join()) return false;
+    for (const name of controllerNames) {
+      const entry = jobs.categories[name];
+      if (!object(entry) || !["work", "inflow", "desired", "granted"].every((key) => nonNegative(entry[key])) ||
+          ![-1, 0, 1].includes(entry.direction) || !integer(entry.turnedAt, 0, tick) || entry.granted > entry.desired + state.bees.length) return false;
+    }
+    const minDwell = (typeof module === "object" ? require("./colony-params.js") : globalThis.ColonyParams).defaults.jobs.minDwellTicks;
+    const byId = new Map(state.bees.map((bee) => [bee.id, bee]));
+    if (byId.size !== state.bees.length) return false;
+    const lastJob = jobs.lastJob;
+    if (!Array.isArray(lastJob) || !lastJob.every((item, index) => Array.isArray(item) && item.length === 2 &&
+        byId.has(item[0]) && jobNames.includes(item[1]) && (index === 0 || lastJob[index - 1][0] < item[0]))) return false;
+    const held = new Map(lastJob);
+    for (const bee of state.bees) {
+      const job = bee.job ?? null, since = bee.jobSince ?? 0, debt = bee.jobDebt ?? 0;
+      if (job !== null && !jobNames.includes(job)) return false;
+      if (!integer(since, 0, tick) || !integer(debt, 0, minDwell)) return false;
+      const owed = Math.max(0, since + minDwell - jobs.at);
+      if (job !== null && Object.hasOwn(bee, "jobDebt") && debt !== owed) return false;
+      if (job === null && (held.has(bee.id) ? debt !== owed || debt === 0 : debt !== 0)) return false;
+      if (job !== null && held.has(bee.id)) return false;
+    }
+    if (!object(jobs.order) || Object.keys(jobs.order).sort().join() !== [...jobNames].sort().join()) return false;
+    const listed = new Set();
+    for (const name of jobNames) {
+      const ids = jobs.order[name];
+      if (!Array.isArray(ids)) return false;
+      for (const id of ids) {
+        if (listed.has(id) || !byId.has(id) || (byId.get(id).job ?? null) !== name) return false;
+        listed.add(id);
+      }
+    }
+    if (state.bees.some((bee) => bee.job != null && !listed.has(bee.id))) return false;
+    const ripen = jobs.ripenSince;
+    if (!Array.isArray(ripen) || !ripen.every((item, index) => Array.isArray(item) && item.length === 2 &&
+        integer(item[0], 0, state.stores.length - 1) && integer(item[1], 0, tick) && (index === 0 || ripen[index - 1][0] < item[0]))) return false;
+    return jobs.queenSince === null || integer(jobs.queenSince, 0, tick);
+  }
+
   // A finished colony (Game Over): its snapshot and the state it ended in. It is never simulated again.
   function validEnded(state) {
     const ended = state.ended;
@@ -814,7 +864,7 @@
     key, saveVersion, offlineLimitMs, read, write, catchUp,
     getActiveSlot, setActiveSlot, getSlotNames, setSlotName,
     readSlot, writeSlot, commitSlot, deleteSlot, slotKey, activeSlotKey, slotNamesKey,
-    legacyBackupKey, legacyDoneKey, slotControls, resolveStartupSlot, createSlotSession, preV15Key, NATURAL_KEYS
+    legacyBackupKey, legacyDoneKey, slotControls, resolveStartupSlot, createSlotSession, preV15Key, NATURAL_KEYS, validNaturalState
   });
   if (typeof module === "object") module.exports = saves;
   else globalThis.HiveSaves = saves;

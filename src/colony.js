@@ -1760,7 +1760,8 @@
         jobSince: bee.jobSince ?? 0, lastJob: job ?? lastJob.get(bee.id) ?? null };
     });
     // B-1 R5: the natural rules smooth the arrival estimate per category (jobs.naturalInflowSmoothing).
-    const params = { ...p, inflowSmoothingByCategory: p.naturalInflowSmoothing };
+    // B-1 R7: and keep standby seats for the categories in jobs.naturalStandby.
+    const params = { ...p, inflowSmoothingByCategory: p.naturalInflowSmoothing, standbyByCategory: p.naturalStandby };
     const result = J.allocate({ demands, bees, tick, prev: { tick: ledger.at, categories: ledger.categories }, params, working });
     const next = result.next.jobs;
     const held = [];

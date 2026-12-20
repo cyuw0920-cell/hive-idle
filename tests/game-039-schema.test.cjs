@@ -117,14 +117,22 @@ test("T4: the first read of an old save keeps its original bytes once per slot; 
 
 // ---- T5 ----
 
-test("T5: every rule entry goes through one dispatch; rulesVersion 2 is not built and never mixes with 1", () => {
+// B-1 (07 任務單 D3): rulesVersion 2 now runs stepNatural; the purpose (one dispatch, no mixing) is unchanged.
+test("T5: every rule entry goes through one dispatch; rulesVersion 2 runs only stepNatural and never mixes with 1", () => {
   const state = loadFixture("F2");
   const v2 = colony.upgradeToNatural(structuredClone(state));
   assert.equal(v2.rulesVersion, 2);
   const before = colony.naturalStepCount();
-  assert.throws(() => colony.advance(structuredClone(v2), 1), /not built yet/);
-  assert.throws(() => colony.advanceElapsed(structuredClone(v2), 1000), /not built yet/);
-  assert.equal(colony.naturalStepCount(), before + 2);
+  const one = colony.advance(structuredClone(v2), 1);
+  assert.equal(colony.naturalStepCount(), before + 1, "advance: one natural step per tick");
+  const elapsed = structuredClone(v2);
+  colony.advanceElapsed(elapsed, 1000);
+  assert.equal(colony.naturalStepCount(), before + 1 + (elapsed.tick - v2.tick), "advanceElapsed: natural steps only");
+  assert.equal(one.rulesVersion, 2);
+  assert.equal(elapsed.rulesVersion, 2);
+  const legacyCount = colony.naturalStepCount();
+  colony.advance(structuredClone(state), 50);
+  assert.equal(colony.naturalStepCount(), legacyCount, "a legacy colony never runs a natural step");
   assert.throws(() => colony.advance({ ...structuredClone(state), rulesVersion: 3 }, 1), /unknown rulesVersion 3/);
   // a save of the natural rules is kept, never simulated: its own kind, no crash, and the session locks
   const raw = saves.write(v2, 9);

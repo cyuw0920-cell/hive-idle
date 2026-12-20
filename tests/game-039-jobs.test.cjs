@@ -275,10 +275,41 @@ test("039-A: index.html and the service worker do not load colony-jobs, the shad
     const text = fs.readFileSync(path.join(root, file), "utf8");
     assert.ok(!/colony-jobs|shadow\.js|plant\.js/.test(text), file);
   }
+  // B-1 (07 任務單 D3): colony.js may reach colony-jobs only through the lazy jobsOf() (as paramsOf()), and only from
+  // the natural rules; no other game file may name it.
   for (const file of fs.readdirSync(path.join(root, "src"))) {
-    if (file === "colony-jobs.js") continue;
+    if (file === "colony-jobs.js" || file === "colony.js") continue;
     assert.ok(!/require\(["'][^"']*colony-jobs|ColonyJobs/.test(fs.readFileSync(path.join(root, "src", file), "utf8")), file);
   }
+  const source = fs.readFileSync(path.join(root, "src", "colony.js"), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(!/ColonyJobs/.test(source), "colony.js never reads a ColonyJobs global");
+  assert.equal(source.match(/require\("\.\/colony-jobs\.js"\)/g).length, 1, "one require of colony-jobs");
+  assert.match(source, /const jobsOf = \(\) => colonyJobs \?\?= typeof module === "object" \? require\("\.\/colony-jobs\.js"\)/);
+  const natural = new Set(["advanceWorkersNatural", "evaluateJobs", "rankJobs", "upgradeToNatural"]);
+  const callers = new Set();
+  for (const match of source.matchAll(/jobsOf\(\)/g)) {
+    const before = source.slice(0, match.index);
+    if (/const jobsOf = \($/.test(before.slice(-17))) continue; // the definition itself
+    callers.add([...before.matchAll(/\n {2}function (\w+)\(/g)].pop()[1]);
+  }
+  assert.deepEqual([...callers].filter((name) => !natural.has(name)), [], "jobsOf() only on the natural path: " + [...callers]);
+});
+
+test("B-1 (D3): in the browser (no module) the natural rules cannot start: no colony-jobs, upgrade and natural step throw", () => {
+  const vm = require("node:vm");
+  const context = vm.createContext({ console, Math, structuredClone });
+  context.globalThis = context;
+  for (const file of ["hive-space.js", "comb-walk.js", "nursery.js", "weather.js", "hive-storage.js", "colony-params.js", "colony.js", "world-time.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(root, "src", file), "utf8"), context, { filename: file });
+  }
+  const Colony = context.Colony;
+  assert.equal(typeof Colony?.advance, "function");
+  assert.equal(context.ColonyJobs, undefined);
+  const legacy = Colony.advance(Colony.initialState(7), 200); // the legacy rules still run in the page
+  assert.equal(legacy.rulesVersion ?? 1, 1);
+  assert.throws(() => Colony.upgradeToNatural(Colony.advance(Colony.initialState(7), 6000)), /tools\/sim and tests only/);
+  const natural = require("../src/colony.js").upgradeToNatural(require("../tools/sim/lib.js").start("F2"));
+  assert.throws(() => Colony.advance(JSON.parse(JSON.stringify(natural)), 50), /tools\/sim and tests only/);
 });
 
 // ---- the shadow -------------------------------------------------------------------------------------------
