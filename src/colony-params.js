@@ -86,6 +86,16 @@
       inflowSmoothing: entry(250, "permille per evaluation", false, "039-A：到達量估計的指數平滑係數；人造負載調定，B 校準"),
       // B-1 R5 (07 任務單 16.2): per-category smoothing under the natural rules only (null = inflowSmoothing).
       // tools/sim/plant.js and the A defaults never read it.
+      // B-1 R7 (07 任務單 17.2): standby seats. standbyRoundMilli is the rounding of the expected arrivals to whole
+      // bees; naturalStandby marks the categories that keep them under the natural rules (A defaults: none).
+      standbyRoundMilli: entry(500, "milli bee", false,
+        "B-1 R7 登記固定值：四捨五入語意，floor((inflow + 500) ÷ 1000)；預期到達量不到半隻蜂不設待命席，避免截斷後殘留的微小估計值永久占一席。C 重訂"),
+      naturalStandby: Object.freeze({
+        forage: entry(false, "flag", false, "B-1 R7：不啟用"),
+        indoor: entry(false, "flag", false, "B-1 R7：不啟用（17.4 第 2 點的第二步才可能啟用）"),
+        nurse: entry(true, "flag", false, "B-1 R7：保母工作持續到來、中間有空檔（女王約每 20 小時一餐、幼蟲餐間斷），count = 0 的空檔仍保留預期到達量的席位。C 重訂"),
+        build: entry(false, "flag", false, "B-1 R7：不啟用"),
+      }),
       naturalInflowSmoothing: Object.freeze({
         forage: entry(null, "permille per evaluation", false, "null：沿用 inflowSmoothing"),
         indoor: entry(null, "permille per evaluation", false, "null：沿用 inflowSmoothing"),

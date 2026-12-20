@@ -485,3 +485,90 @@ test("B-1 R5: per-category inflowSmoothing is optional and applies to its catego
   assert.ok(Math.abs(slow.next.categories.nurse.inflow - (before + Math.trunc(raw * 42 / 1000))) <= 1, "nurse uses 42 ‰");
   assert.notStrictEqual(slow.next.categories.nurse.inflow, base.next.categories.nurse.inflow);
 });
+
+// B-1 R7 (A controller change, 07 任務單 17.2/17.3): standby seats. With standbyByCategory[c], a category with nothing
+// queued (count 0) needs floor((inflow + standbyRoundMilli) ÷ 1000) bees; count > 0 is unchanged; absent = before.
+const standbyP = (on) => ({ ...P, inflowSmoothingByCategory: { nurse: 42 }, ...(on ? { standbyByCategory: { nurse: true } } : {}) });
+function idleNurse(inflow) {
+  const tick = 100 * hour;
+  const desired = { forage: 10, indoor: 8, nurse: 2, build: 0 };
+  const prev = heldPrev(tick, desired, { forage: 1, indoor: 1, nurse: 1, build: 0 });
+  prev.categories.nurse.inflow = inflow;
+  prev.categories.nurse.work = 0;
+  return { tick, prev, bees: beesFor(desired, 20), demands: nurseLoad({ count: 0, oldestWaitTicks: null, urgency: 0 }) };
+}
+
+test("B-1 R7: standby keeps the expected arrivals as seats while nothing is queued; below half a bee it lets go", () => {
+  const busy = idleNurse(2000);
+  const on = jobs.allocate({ ...busy, params: standbyP(true) });
+  assert.ok(on.reasons.nurse.need >= 1 && on.desired.nurse >= 1, "need " + on.reasons.nurse.need + ", desired " + on.desired.nurse);
+  const off = jobs.allocate({ ...busy, params: standbyP(false) });
+  assert.strictEqual(off.reasons.nurse.need, 0, "without standby count 0 means need 0, as before");
+  const faint = idleNurse(400);
+  const low = jobs.allocate({ ...faint, params: standbyP(true) });
+  assert.ok(low.next.categories.nurse.inflow < 500);
+  assert.strictEqual(low.reasons.nurse.need, 0, "under half a bee of expected arrivals: no standby seat");
+});
+
+test("B-1 R7: standby off (the default) is the behaviour before the change, count > 0 is unchanged", () => {
+  assert.strictEqual(P.standbyByCategory, undefined, "the A defaults mark no category");
+  const busy = idleNurse(2000);
+  const base = jobs.allocate({ ...busy });
+  const empty = jobs.allocate({ ...busy, params: { ...P, standbyByCategory: {} } });
+  assert.deepStrictEqual(empty.next.categories, base.next.categories);
+  assert.deepStrictEqual(empty.desired, base.desired);
+  const queued = { ...busy, demands: nurseLoad({ count: 18, oldestWaitTicks: 0, urgency: 100 }) };
+  const a = jobs.allocate({ ...queued });
+  const b = jobs.allocate({ ...queued, params: { ...P, standbyByCategory: { nurse: true } } });
+  assert.deepStrictEqual(b.reasons.nurse, a.reasons.nurse, "count > 0: the same need");
+});
+
+// A pulsed nurse load in the plant's style (one step = one game hour; queued items served at workPerBee).
+function nursePulse(on, { mealEvery = 20, mealItems = 17, larvaEvery = 0, larvaItems = 0, days = 30 } = {}) {
+  const p = standbyP(on);
+  const rate = p.workPerBee["nurse.queen"];
+  const bees = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, born: -(i + 1) * 500 }));
+  let queue = 0, prev = null;
+  const rows = [];
+  for (let h = 0; h < days * 24; h++) {
+    if (h % mealEvery === 0) queue += mealItems * 1000;
+    if (larvaEvery && h % larvaEvery === 0) queue += larvaItems * 1000;
+    const demands = [
+      { source: "nurse.queen", category: "nurse", count: Math.ceil(queue / 1000), oldestWaitTicks: null, urgency: queue ? 500 : 0 },
+      { source: "indoor.ripen", category: "indoor", count: 1, oldestWaitTicks: null, urgency: 300 },
+    ];
+    const list = jobs.withJobs(bees.map((bee) => ({ id: bee.id, age: (h - bee.born) * hour, available: true })), prev);
+    const result = jobs.allocate({ demands, bees: list, tick: h * hour, prev, params: p });
+    queue = Math.max(0, queue - result.granted.nurse * rate);
+    rows.push({ h, desired: result.desired.nurse, limits: result.reasons.nurse.limits, emergency: result.reasons.nurse.emergency });
+    prev = result.next;
+  }
+  let sign = 0, oneSeat = 0;
+  const byDay = new Map();
+  for (let i = 1; i < rows.length; i++) {
+    const s = Math.sign(rows[i].desired - rows[i - 1].desired);
+    if (s && sign && s !== sign && !rows[i].emergency) {
+      const d = Math.floor(rows[i].h / 24);
+      byDay.set(d, (byDay.get(d) ?? 0) + 1);
+      if (rows[i - 1].desired === 0 && rows[i].desired === 1 && rows[i].limits.includes("hold") && rows[i].h >= 5 * 24) oneSeat++;
+    }
+    if (s) sign = s;
+  }
+  const values = [...byDay.values()];
+  return { maxPerDay: Math.max(0, ...values), daysOver4: values.filter((v) => v > 4).length, oneSeat };
+}
+
+test("B-1 R7 pulse (17.3 as registered): a meal of 17 every 20 h for 30 days, standby on: ≤ 4 reversals a day, no 0 → 1 seat", () => {
+  const on = nursePulse(true);
+  assert.ok(on.maxPerDay <= 4 && on.oneSeat === 0, JSON.stringify(on));
+  // Measured: with standby off this sequence does NOT reproduce the problem (max 3 a day, no 0 → 1 seat): the 11 h
+  // or more between meals outlast the reversal hold. The test below adds the larva meals of the real colony.
+});
+
+test("B-1 R7 pulse with larva meals (queen 17 / 20 h, larva 1 / 3 h): standby off reproduces the problem, on removes it", () => {
+  const shape = { larvaEvery: 3, larvaItems: 1 };
+  const off = nursePulse(false, shape);
+  assert.ok(off.daysOver4 >= 1 && off.oneSeat > 0, "standby off must show the problem: " + JSON.stringify(off));
+  const on = nursePulse(true, shape);
+  assert.ok(on.maxPerDay <= 4 && on.daysOver4 === 0 && on.oneSeat === 0, JSON.stringify(on));
+});

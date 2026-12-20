@@ -248,7 +248,11 @@
       entry.inflow = Math.max(0, inflow);
       const backlog = Math.max(0, entry.work - entry.inflow);
       const milli = entry.inflow + Math.floor(backlog / p.clearHorizonHours);
-      need[name] = entry.count ? Math.min(pool, Math.max(1, ceilDiv(milli, 1000))) : 0;
+      // B-1 R7 (07 任務單 17.2): a category marked for standby (standbyByCategory, absent = none) keeps, while
+      // nothing is queued, the bees its expected arrivals need: the smoothed inflow rounded to whole bees.
+      const standby = !entry.count && p.standbyByCategory?.[name];
+      need[name] = entry.count ? Math.min(pool, Math.max(1, ceilDiv(milli, 1000)))
+        : standby ? Math.min(pool, Math.floor((entry.inflow + p.standbyRoundMilli) / 1000)) : 0;
     }
 
     // 3. Reserve and allocation within the budget.
