@@ -1,0 +1,330 @@
+"use strict";
+// GAME-039-B-1: the natural rules in a real closed loop (07 任務單第六節, 15.4, D5, D6). Not loaded by the game.
+//
+// run(state, options) advances a colony tick by tick (natural or legacy) and keeps
+//   - one row per controller evaluation (natural only), with the same fields as tools/sim/plant.js, so the A5
+//     metrics come from plant.newMetrics / collect / finish unchanged;
+//   - the economy (population, births, nectar brought in, honey, water) for both rule sets, so natural can be put
+//     side by side with legacy from the same start.
+// Starts (15.4): grade A = F1, F2 and synthetic seeds warmed up under the LEGACY rules to the first tick with at
+// least `gate.warmWorkers` workers; grade B = the 1-bee synthetic starts and small warm-ups (robustness only).
+// The injections are the explicit state operations of the B0 report's table 4.
+const colony = require("../../src/colony.js");
+const jobs = require("../../src/colony-jobs.js");
+const storage = require("../../src/hive-storage.js");
+const nursery = require("../../src/nursery.js");
+const lib = require("./lib.js");
+const plant = require("./plant.js");
+
+const hour = 50;
+const day = 1200;
+const year = 360 * day;
+const categories = ["forage", "indoor", "nurse", "build"];
+const fieldPhases = new Set(["leave", "outbound", "gather", "inbound", "shelter"]);
+
+// Test selection settings, NOT game rules (07 任務單 15.4): never in colony-params.js, the game or a golden.
+const gate = Object.freeze({
+  warmWorkers: 16, // source: Owner product direction, candidate 12–20; calibrated: false
+  warmMinimum: 12, // a warm-up that never reaches warmMinimum workers within warmLimitTicks is dropped and listed
+  warmLimitTicks: 2 * year,
+  stepHour: plant.stepAt, // injections at hour 240 (day 10), as plant.js
+  nearCap: [1.0, 1.4], // D5: Σneed ÷ planning budget after the step
+  overload: [2.5, 3.5],
+  calibrated: false,
+});
+
+// The first tick (legacy rules) at which the colony has at least `workers` bees; null if not within the limit.
+function warmUp(id, workers, limit = gate.warmLimitTicks) {
+  const state = lib.start(id);
+  let peak = state.bees.length;
+  for (let t = 0; state.bees.length < workers; t++) {
+    if (t >= limit || state.ended) return { state: null, ticks: t, peak };
+    colony.advance(state, 1);
+    peak = Math.max(peak, state.bees.length);
+  }
+  return { state, ticks: state.tick, peak };
+}
+
+// Grade A start: F1/F2 as they are; a synthetic seed warmed to gate.warmWorkers (fallback gate.warmMinimum).
+function gradeA(id) {
+  if (!id.startsWith("S")) return { id, state: lib.start(id), warm: null };
+  const full = warmUp(id, gate.warmWorkers);
+  if (full.state) return { id, state: full.state, warm: { workers: gate.warmWorkers, tick: full.state.tick } };
+  const low = warmUp(id, gate.warmMinimum);
+  if (low.state) return { id, state: low.state, warm: { workers: gate.warmMinimum, tick: low.state.tick, fallback: true } };
+  return { id, state: null, warm: { dropped: true, peak: full.peak } };
+}
+
+// ---- injections (B0 report table 4), each an explicit operation on the state at gate.stepHour ----------------
+function freeStoreCells(state) {
+  const out = [];
+  for (let i = 0; i < state.cells.length; i++) if (!state.stores[i] && storage.roomAt(state, i) === storage.cellCapacity) out.push(i);
+  return out;
+}
+const processableCount = (state) => state.stores.filter((room) => storage.processable(room)).length;
+const injections = Object.freeze({
+  // Fill n empty usable cells with full fresh nectar: n = factor × the processable cells before. Added nectar is returned.
+  "ripen-x2": (state) => fillCells(state, 1),
+  "ripen-x4": (state) => fillCells(state, 3),
+  "ripen-to-0": (state) => {
+    let moved = 0;
+    for (const room of state.stores) {
+      if (!room) continue;
+      for (const batch of room.fresh) { room.honey += batch.amount; moved += batch.amount; }
+      room.fresh = [];
+    }
+    return { ripened: moved };
+  },
+  "nurse-burst": (state) => addLarvae(state, 0),
+  "nurse-emergency": (state) => addLarvae(state, nursery.feedGap),
+  "water-emergency": (state) => {
+    let removed = 0;
+    for (const bee of state.bees) { removed += bee.heldWater || 0; if (bee.heldWater) bee.heldWater = 0; }
+    return { waterRemoved: removed };
+  },
+  "forage-pulse": (state) => {
+    let added = 0;
+    for (const flower of state.flowers) { added += colony.settings.flowerCapacity - flower.nectar; flower.nectar = colony.settings.flowerCapacity; }
+    return { flowerNectarAdded: added };
+  },
+  // Honey down to 5 % of its total, taken from the fullest cells first (by amount, then index: deterministic).
+  starvation: (state) => {
+    const total = storage.summary(state).honey;
+    let cut = total - Math.floor(total * 5 / 100);
+    const removed = cut;
+    const order = state.stores.map((room, index) => ({ index, honey: room?.honey ?? 0 })).filter((item) => item.honey > 0)
+      .sort((a, b) => b.honey - a.honey || a.index - b.index);
+    while (cut > 0) {
+      let progress = false;
+      for (const item of order) {
+        if (cut <= 0) break;
+        const room = state.stores[item.index];
+        if (room.honey <= 0) continue;
+        room.honey--; cut--; progress = true;
+      }
+      if (!progress) break;
+    }
+    state.stores.forEach((room, index) => { if (room && !room.honey && !room.fresh.length) state.stores[index] = null; });
+    return { honeyRemoved: removed - cut };
+  },
+});
+function fillCells(state, factor) {
+  const want = factor * processableCount(state);
+  const cells = freeStoreCells(state).slice(0, want);
+  for (const index of cells) state.stores[index] = { honey: 0, fresh: [{ amount: storage.cellCapacity, fan: 0 }] };
+  return { wanted: want, filled: cells.length, nectarAdded: cells.length * storage.cellCapacity };
+}
+function addLarvae(state, waited) {
+  const room = nursery.limit(state.cells.length) - state.brood.length;
+  const cells = [];
+  for (let i = 0; i < state.cells.length && cells.length < room; i++) {
+    if (i !== state.queen?.cell && nursery.cellFree(state, i)) cells.push(i);
+  }
+  for (const cell of cells) state.brood.push({ cell, bornAt: state.tick - nursery.times.egg - waited, feeds: 0, paused: 0 });
+  return { larvae: cells.length };
+}
+
+// ---- the run ---------------------------------------------------------------------------------------------------
+// options: { hours, natural (upgrade first), overrides (controller params from the start), stepOverrides (params
+// from gate.stepHour, D5), inject (a name of `injections`), deaths ([min, max] extra share per day, seeded) }
+function run(start, options = {}) {
+  const { hours = 2 * 360 * 24, natural = true, overrides, stepOverrides, inject, deaths, seed = 1 } = options;
+  const state = start;
+  if (natural && state.rulesVersion !== 2) colony.upgradeToNatural(state, overrides);
+  else if (natural && overrides) colony.setNaturalParams(state, overrides);
+  const rows = [];
+  const acc = plant.newMetrics({ name: options.name ?? "natural", group: inject ? "step" : "natural" });
+  let lastJobs = null;
+  let pending = null;
+  if (natural) {
+    colony.observeNatural(state, (result, demands) => { pending = { result, demands }; });
+  }
+  const econ = { births: 0, nectarIn: 0, waterTimeouts: 0, lowWaterTicks: 0, honeyHours: 0, honeySum: 0, honeyZeroHours: 0,
+    popSum: 0, extinctAt: null, startPop: state.bees.length, startBorn: state.nextWorkerId };
+  const daily = [];
+  let injected = null;
+  const rand = deaths ? seeded(seed * 7919 + 11) : null;
+  const startTick = state.tick;
+  const cargo = new Map();
+  for (let t = 1; t <= hours * hour; t++) {
+    colony.advance(state, 1);
+    const tick = state.tick;
+    // the economy, every tick
+    const stock = colony.waterStock(state);
+    if (stock < colony.lowWater(state.bees.length)) econ.lowWaterTicks++;
+    for (const bee of state.bees) {
+      const before = cargo.get(bee.id);
+      if (before && before.phase === "store" && before.cargo > (bee.cargo || 0)) econ.nectarIn += before.cargo - (bee.cargo || 0);
+      if (before && before.phase === "unload" && bee.phase === "rest" && bee.waterRestUntil === tick + 240) econ.waterTimeouts++;
+      if (before) { before.phase = bee.phase; before.cargo = bee.cargo || 0; } else cargo.set(bee.id, { phase: bee.phase, cargo: bee.cargo || 0 });
+    }
+    if (cargo.size > state.bees.length + 64) { const alive = new Set(state.bees.map((b) => b.id)); for (const id of cargo.keys()) if (!alive.has(id)) cargo.delete(id); }
+    if (!state.bees.length && econ.extinctAt === null) econ.extinctAt = tick - startTick;
+    // a controller evaluation happened in this tick: one row
+    if (pending) {
+      const { result, demands } = pending;
+      pending = null;
+      const h = rows.length;
+      const row = evaluationRow(state, result, demands, lastJobs, h);
+      lastJobs = new Map(state.bees.map((bee) => [bee.id, bee.job ?? null]));
+      plant.collect(acc, row, h);
+      rows.push(row);
+      if (h + 1 === gate.stepHour) { // the injection lands right after the row of hour stepHour − 1
+        if (stepOverrides) colony.setNaturalParams(state, stepOverrides);
+        if (inject) injected = injections[inject](state);
+      }
+    } else if (!natural && (tick - startTick) % hour === 0) {
+      const h = Math.floor((tick - startTick) / hour);
+      if (h === gate.stepHour && inject) injected = injections[inject](state);
+    }
+    if ((tick - startTick) % hour === 0) {
+      const honey = storage.summary(state).honey;
+      econ.honeyHours++; econ.honeySum += honey; if (!honey) econ.honeyZeroHours++;
+      econ.popSum += state.bees.length;
+    }
+    if ((tick - startTick) % day === 0) {
+      daily.push({ day: (tick - startTick) / day, pop: state.bees.length, brood: state.brood.length, honey: storage.summary(state).honey,
+        born: state.nextWorkerId - econ.startBorn, nectarIn: econ.nectarIn });
+      if (rand && state.bees.length) {
+        const share = deaths[0] + (deaths[1] - deaths[0]) * rand();
+        const n = Math.round(state.bees.length * share);
+        // the chosen bees reach the end of their life now: expireWorkers removes them in the next step (and the
+        // natural step forgets them in its lists), as an ordinary death
+        const alive = state.bees.filter((bee) => bee.bornAt + bee.lifespanTicks > tick);
+        for (let i = 0; i < n && alive.length; i++) { const [bee] = alive.splice(Math.floor(rand() * alive.length), 1); bee.lifespanTicks = tick - bee.bornAt; }
+      }
+    }
+    if (state.ended) break;
+  }
+  colony.observeNatural(state, null);
+  const days = (state.tick - startTick) / day;
+  econ.births = state.nextWorkerId - econ.startBorn;
+  const economy = {
+    days: +days.toFixed(2), startPop: econ.startPop, endPop: state.bees.length, extinctAtDay: econ.extinctAt === null ? null : +(econ.extinctAt / day).toFixed(2),
+    birthsPerDay: +(econ.births / days).toFixed(3), nectarInPerDay: +(econ.nectarIn / days).toFixed(2),
+    honeyMean: +(econ.honeySum / Math.max(1, econ.honeyHours)).toFixed(1), honeyZeroShare: +(econ.honeyZeroHours / Math.max(1, econ.honeyHours)).toFixed(4),
+    popMean: +(econ.popSum / Math.max(1, econ.honeyHours)).toFixed(2),
+    waterTimeoutsPerDay: +(econ.waterTimeouts / days).toFixed(3), lowWaterHoursPerDay: +(econ.lowWaterTicks / hour / days).toFixed(3),
+  };
+  const metrics = natural ? finishNatural(acc, rows) : null;
+  return { state, rows: natural ? rows : null, metrics, economy, daily, injected };
+}
+
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function evaluationRow(state, result, demands, lastJobs, h) {
+  const demand = Object.fromEntries(categories.map((name) => [name, 0]));
+  const sources = {};
+  for (const item of demands) { demand[item.category] += item.count; sources[item.source] = item.count; }
+  let changes = 0, switches = 0;
+  const jobCount = { forage: 0, indoor: 0, nurse: 0, reserve: 0 };
+  let field = 0, forageIdle = 0, forageAwake = 0;
+  for (const bee of state.bees) {
+    const job = bee.job ?? null;
+    jobCount[job ?? "reserve"]++;
+    if (fieldPhases.has(bee.phase) || colony.sleepsOutside(bee)) field++;
+    if (job === "forage") {
+      const busy = colony.workPhases.has(bee.phase) || colony.sleepsOutside(bee);
+      if (!busy && bee.phase !== "sleep") forageIdle++;
+      if (bee.phase !== "sleep") forageAwake++;
+    }
+    if (lastJobs && lastJobs.has(bee.id)) {
+      const was = lastJobs.get(bee.id);
+      if (was !== job) { changes++; if (was !== null && job !== null) switches++; }
+    }
+  }
+  const need = Object.fromEntries(categories.map((name) => [name, result.reasons[name].need]));
+  return {
+    h, bees: state.bees.length, available: result.available, reserve: result.reserve, planBudget: result.planBudget, budget: result.budget,
+    demand, sources, desired: result.desired, granted: result.granted, need,
+    emergency: categories.filter((name) => result.reasons[name].emergency), limits: Object.fromEntries(categories.map((name) => [name, result.reasons[name].limits])),
+    changes, switches, load: need, jobCount, field, forageIdle, forageAwake,
+  };
+}
+
+// The A5 metrics (plant.finish) plus the B-1 additions: overload by need share, backlog, reserve, forage idle.
+function finishNatural(acc, rows) {
+  const out = plant.finish(acc, rows);
+  if (!rows.length) return out;
+  // Overload (new measure, 07 第六節): Σneed > planning budget and not every active category at the colony cap.
+  let hours = 0, capped = 0, worst = 0, fails = 0;
+  const needShareSum = Object.fromEntries(categories.map((name) => [name, 0]));
+  for (const row of rows) {
+    const active = categories.filter((name) => row.need[name] > 0);
+    const needSum = active.reduce((s, name) => s + row.need[name], 0);
+    if (needSum <= row.planBudget) continue;
+    if (active.every((name) => row.need[name] >= row.bees)) { capped++; for (const name of active) needShareSum[name] += row.need[name] / needSum; continue; }
+    hours++;
+    const grantedSum = active.reduce((s, name) => s + row.granted[name], 0);
+    for (const name of active) {
+      needShareSum[name] += row.need[name] / needSum;
+      const diff = Math.abs(row.granted[name] - grantedSum * row.need[name] / needSum);
+      worst = Math.max(worst, diff);
+      if (diff >= 2) fails++; // 1 seat plus the rounding (< 1)
+    }
+  }
+  const overloadHours = hours + capped;
+  out.overload = { hours, cappedHours: capped, worstSeatDiff: +worst.toFixed(2), seatDiffFails: fails,
+    needShare: Object.fromEntries(categories.map((name) => [name, overloadHours ? +(needShareSum[name] / overloadHours).toFixed(4) : 0])) };
+  // Backlog: per source, the daily mean of its count; bounded = the last 90 days' mean is not above the max of the
+  // first 360 days' daily means (no steady growth) — and the max is listed.
+  const daysN = Math.floor(rows.length / 24);
+  const sourcesSeen = Object.keys(rows[0].sources);
+  out.backlog = {};
+  for (const source of sourcesSeen) {
+    const daily = [];
+    for (let d = 0; d < daysN; d++) { let s = 0; for (let k = 0; k < 24; k++) s += rows[d * 24 + k].sources[source] ?? 0; daily.push(s / 24); }
+    const firstYear = daily.slice(0, Math.min(360, daily.length));
+    const last = daily.slice(-90);
+    const lastMean = last.reduce((a, b) => a + b, 0) / Math.max(1, last.length);
+    out.backlog[source] = { max: +Math.max(...daily, 0).toFixed(2), firstYearMax: +Math.max(...firstYear, 0).toFixed(2), last90Mean: +lastMean.toFixed(2),
+      bounded: daily.length < 450 || lastMean <= Math.max(...firstYear, 0) };
+  }
+  // Reserve, forage idle, field bees, job counts (means; reserve min)
+  const mean = (f) => +(rows.reduce((s, row) => s + f(row), 0) / rows.length).toFixed(2);
+  out.reserve = { mean: mean((r) => r.reserve), min: Math.min(...rows.map((r) => r.reserve)), reserveBeesMean: mean((r) => r.jobCount.reserve),
+    reserveShareMean: mean((r) => (r.bees ? r.jobCount.reserve / r.bees : 0)) };
+  out.forage = { grantedMean: mean((r) => r.granted.forage), fieldMean: mean((r) => r.field), jobMean: mean((r) => r.jobCount.forage),
+    idleMean: mean((r) => r.forageIdle), idleShareOfJob: +(rows.reduce((s, r) => s + r.forageIdle, 0) / Math.max(1, rows.reduce((s, r) => s + r.jobCount.forage, 0))).toFixed(4),
+    needMean: mean((r) => r.need.forage) };
+  out.jobsMean = { forage: mean((r) => r.jobCount.forage), indoor: mean((r) => r.jobCount.indoor), nurse: mean((r) => r.jobCount.nurse), reserve: mean((r) => r.jobCount.reserve) };
+  // numeric checks beyond plant's: no negative, Σgranted ≤ available, granted ≤ desired (plant), desired finite
+  out.checks.nonNegative = rows.every((r) => categories.every((name) => r.granted[name] >= 0 && r.desired[name] >= 0 && r.need[name] >= 0));
+  return out;
+}
+// Mean Σneed ÷ planning budget over rows [from, to) (D5's registered measure: days 3–5 after the step).
+function ratio(rows, from, to) {
+  let s = 0, n = 0;
+  for (let h = from; h < Math.min(to, rows.length); h++) { const r = rows[h]; s += categories.reduce((a, name) => a + r.need[name], 0) / Math.max(1, r.planBudget); n++; }
+  return n ? +(s / n).toFixed(3) : null;
+}
+
+// D5: the smallest integer k for which workPerBee ÷ k puts Σneed ÷ planning budget (days 3–5 after the step) inside [lo, hi].
+function workDivided(k) {
+  const base = require("../../src/colony-params.js").defaults.jobs.workPerBee;
+  const workPerBee = {};
+  for (const [source, value] of Object.entries(base)) if (value !== null) workPerBee[source] = Math.max(1, Math.floor(value / k));
+  return { jobs: { workPerBee } };
+}
+function chooseK(makeStart, [lo, hi], maxK = 40) {
+  const tried = [];
+  for (let k = 1; k <= maxK; k++) {
+    const { rows } = run(makeStart(), { hours: gate.stepHour + 6 * 24, stepOverrides: workDivided(k) });
+    const r = ratio(rows, gate.stepHour + 72, gate.stepHour + 120);
+    tried.push({ k, ratio: r });
+    if (r >= lo && r <= hi) return { k, ratio: r, tried };
+    if (r > hi) return { k: null, ratio: r, tried };
+  }
+  return { k: null, ratio: null, tried };
+}
+
+module.exports = { gate, warmUp, gradeA, injections, run, chooseK, workDivided, ratio, categories };

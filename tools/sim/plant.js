@@ -291,7 +291,8 @@ function burstResponse(rows, name) {
     grantedAfter5Days: backTo, othersMinWhileBurst: othersMin };
 }
 
-module.exports = { run, scenarios, BALANCED, RATE, testOverrides, stepAt, hoursPerYear };
+// newMetrics / collect / finish are shared with the B-1 natural gate (tools/sim/natural.js): one definition of the A5 metrics.
+module.exports = { run, scenarios, BALANCED, RATE, testOverrides, stepAt, hoursPerYear, newMetrics, collect, finish };
 
 if (require.main === module) {
   // node tools/sim/plant.js [years=50] [out.json] [scenario…]

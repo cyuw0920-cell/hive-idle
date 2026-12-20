@@ -55,14 +55,15 @@
       name: "forage.nectar", category: "forage",
       // Free store space in single trips (hive-storage summary: capacity − total; one trip = settings.load).
       // Natural rules (B-1 ruling D1, a transition definition until B-2's supply): no more trips than the flowers
-      // hold now, a flower with any nectar counting as one trip each started load (⌈nectar ÷ load⌉).
+      // hold now, in whole loads (⌊nectar ÷ load⌋). ⌈⌉ was measured too; the registered rule of 07 15.5 chose ⌊⌋
+      // (forage-job idle share 36 % with ⌈⌉ against 24 % with ⌊⌋; nectar income 99.6 % of legacy).
       measure(state, ctx) {
         const { colony, storage } = deps();
         const stock = storage.summary(state);
         const gap = Math.ceil(Math.max(0, stock.capacity - stock.total) / colony.settings.load);
         if (ctx?.rules !== "natural") return { count: gap, oldestWaitTicks: null, urgency: 300 };
         let flowers = 0;
-        for (const flower of state.flowers) flowers += Math.ceil(flower.nectar / colony.settings.load);
+        for (const flower of state.flowers) flowers += Math.floor(flower.nectar / colony.settings.load);
         return { count: Math.min(gap, flowers), oldestWaitTicks: null, urgency: 300 };
       },
     }),

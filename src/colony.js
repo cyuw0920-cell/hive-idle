@@ -1694,6 +1694,14 @@
     else naturalParams.delete(state);
     return state;
   }
+  // tools/sim's view of each evaluation (the controller's result and the demands it saw). Not saved, never read
+  // by a rule: the B-1 gate measures need, reserve and overload from it.
+  const naturalObservers = new WeakMap();
+  function observeNatural(state, observer) {
+    if (observer) naturalObservers.set(state, observer);
+    else naturalObservers.delete(state);
+    return state;
+  }
 
   function stepNatural(state) {
     naturalSteps++;
@@ -1765,6 +1773,7 @@
     ledger.ripenSince = [...firstSeen].filter(([key]) => key.startsWith("ripen:"))
       .map(([key, since]) => [Number(key.slice(6)), since]).sort((a, b) => a[0] - b[0]);
     ledger.queenSince = firstSeen.get("queen") ?? null;
+    naturalObservers.get(state)?.(result, demands);
     return result;
   }
 
@@ -1936,7 +1945,7 @@
     stamina, isNight, lowAt, staminaOf, fieldCrews, nightNectar, nightFan, workPhases, activityState, sleepsOutside, planTrips,
     rulesVersions, step, naturalDefaults, beeDefaults, broodDefaults, queenDefaults, detectQueenDeath, endGame,
     upgradeToNatural, deriveCellStates, naturalStepCount: () => naturalSteps,
-    setNaturalParams, jobOfPhase, evaluateJobs,
+    setNaturalParams, observeNatural, jobOfPhase, evaluateJobs,
   });
   if (typeof module === "object") module.exports = colony;
   else globalThis.Colony = colony;
