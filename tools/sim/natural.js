@@ -77,7 +77,17 @@ const injections = Object.freeze({
     return { ripened: moved };
   },
   "nurse-burst": (state) => addLarvae(state, 0),
-  "nurse-emergency": (state) => addLarvae(state, nursery.feedGap),
+  // 07 任務單 18.5 / b1-design 10.5: existing larvae set to have waited feedGap, applied by run() in the tick right
+  // before an evaluation (holdHungry absorbs any wait in the next nursery step). Returns null below 3 larvae.
+  "nurse-emergency": (state) => {
+    const larvae = state.brood.filter((young) => nursery.stage(young, state.tick) === "larva" && (young.feeds || 0) < 4);
+    if (larvae.length < 3) return null;
+    for (const young of larvae) {
+      const gate = nursery.times.egg + (young.feeds || 0) * nursery.feedGap;
+      young.bornAt -= gate + nursery.feedGap - nursery.ageOf(young, state.tick);
+    }
+    return { larvae: larvae.length, cells: larvae.map((young) => young.cell) };
+  },
   "water-emergency": (state) => {
     let removed = 0;
     for (const bee of state.bees) { removed += bee.heldWater || 0; if (bee.heldWater) bee.heldWater = 0; }
@@ -151,6 +161,11 @@ function run(start, options = {}) {
     colony.advance(state, 1);
     const tick = state.tick;
     onTick?.(state);
+    // the nurse emergency (18.5): armed from gate.stepHour, applied in the tick before an evaluation
+    if (inject === "nurse-emergency" && natural && !injected && rows.length >= gate.stepHour && (tick + 1) % hour === 0) {
+      const done = injections[inject](state);
+      if (done) injected = { ...done, hour: rows.length };
+    }
     // the economy, every tick
     const stock = colony.waterStock(state);
     if (stock < colony.lowWater(state.bees.length)) econ.lowWaterTicks++;
@@ -173,7 +188,7 @@ function run(start, options = {}) {
       rows.push(row);
       if (h + 1 === gate.stepHour) { // the injection lands right after the row of hour stepHour − 1
         if (stepOverrides) colony.setNaturalParams(state, stepOverrides);
-        if (inject) injected = injections[inject](state);
+        if (inject && inject !== "nurse-emergency") injected = { ...injections[inject](state), hour: gate.stepHour };
       }
     } else if (!natural && (tick - startTick) % hour === 0) {
       const h = Math.floor((tick - startTick) / hour);

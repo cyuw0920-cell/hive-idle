@@ -36,6 +36,9 @@ function jobList(only) {
     for (const workers of [2, 4, 8]) list.push({ kind: "robust", grade: "B", id, workers });
   }
   for (const id of syntheticIds) for (const workers of sweepSizes) list.push({ kind: "sweep", grade: "info", id, workers });
+  // 18.7 diagnostics (sim overrides only, never committed as values)
+  for (const id of ["F2", "S7"]) for (const kind of ["diag-hold", "diag-slew"]) list.push({ kind, grade: "diag", id });
+  for (const id of syntheticIds) for (const workers of [12, 16, 20]) list.push({ kind: "sweep-diag", grade: "diag", id, workers });
   return only ? list.filter((job) => only.includes(job.kind)) : list;
 }
 
@@ -48,7 +51,7 @@ function runJob(job) {
   const hours = 2 * hoursPerYear;
   const startA = () => N.gradeA(job.id);
   const out = { ...job };
-  if (job.kind === "legacy" || job.kind === "baseline" || stressKinds.includes(job.kind)) {
+  if (job.kind === "legacy" || job.kind === "baseline" || stressKinds.includes(job.kind) || job.kind.startsWith("diag-")) {
     const a = startA();
     out.warm = a.warm;
     if (!a.state) { out.dropped = true; return out; }
@@ -57,22 +60,50 @@ function runJob(job) {
       return out;
     }
     const options = { hours, name: job.kind };
-    if (job.kind === "near-cap" || job.kind === "overload") {
-      const range = job.kind === "near-cap" ? N.gate.nearCap : N.gate.overload;
+    const diagExtra = { "diag-hold": { reversalHoldHours: 2 }, "diag-slew": { slewPerHour: 25 } }[job.kind];
+    if (diagExtra) options.hours = N.gate.stepHour + 24 * 30;
+    if (job.kind === "near-cap" || job.kind === "overload" || diagExtra) {
+      const range = job.kind === "overload" ? N.gate.overload : N.gate.nearCap;
       const choice = N.chooseK(() => N.gradeA(job.id).state, range);
       out.k = choice;
       if (choice.k === null) return out;
-      options.stepOverrides = N.workDivided(choice.k);
+      const divided = N.workDivided(choice.k);
+      options.stepOverrides = diagExtra ? { jobs: { ...divided.jobs, ...diagExtra } } : divided;
       options.group = "step";
     } else if (job.kind === "deaths") options.deaths = [0.01, 0.03];
     else if (job.kind !== "baseline") options.inject = job.kind;
+    let larvaeMax = 0;
+    if (job.kind === "nurse-emergency") {
+      const nursery = require("../../src/nursery.js");
+      options.onTick = (state) => {
+        if ((state.tick + 1) % 50) return;
+        const n = state.brood.filter((young) => nursery.stage(young, state.tick) === "larva" && (young.feeds || 0) < 4).length;
+        if (n > larvaeMax) larvaeMax = n;
+      };
+    }
     const r = N.run(a.state, options);
+    if (job.kind === "nurse-emergency") out.larvaeMax = larvaeMax;
     out.economy = r.economy;
     out.injected = r.injected;
     out.metrics = r.metrics;
     if (r.rows.length > N.gate.stepHour + 120) {
+      const at = r.injected?.hour ?? N.gate.stepHour;
       out.ratioAfterStep = N.ratio(r.rows, N.gate.stepHour + 72, N.gate.stepHour + 120);
-      out.response = responses(r.rows, N.gate.stepHour);
+      out.response = responses(r.rows, at);
+      const affected = { "ripen-x2": "indoor", "ripen-x4": "indoor", "ripen-to-0": "indoor", "forage-pulse": "forage", "nurse-burst": "nurse" }[job.kind];
+      if (affected) out.burst = burst(r.rows, at, affected, job.kind === "ripen-to-0");
+      const urgent = { "nurse-emergency": "nurse", "water-emergency": "forage" }[job.kind];
+      if (urgent) out.emergencyCheck = emergency(r.rows, at, urgent, job.kind === "nurse-emergency" ? "nurse.larva" : null);
+      if (job.kind === "overload") out.overloadDaily = overloadDaily(r.rows, at);
+      if (job.kind === "near-cap" || diagExtra) out.spikes = spikes(r.rows, at);
+    }
+    if (job.kind === "near-cap") {
+      // counted for near-cap (18.7 2): conservation for 3 days after the step, determinism for 30 days
+      const before = N.run(N.gradeA(job.id).state, { hours: N.gate.stepHour + 1, stepOverrides: options.stepOverrides });
+      out.ledger = ledger.check(before.state, 3 * 1200);
+      const one = N.run(N.gradeA(job.id).state, { hours: N.gate.stepHour + 720, stepOverrides: options.stepOverrides }).state;
+      const two = N.run(N.gradeA(job.id).state, { hours: N.gate.stepHour + 720, stepOverrides: options.stepOverrides }).state;
+      out.deterministic = JSON.stringify(one) === JSON.stringify(two);
     }
     return out;
   }
@@ -96,6 +127,19 @@ function runJob(job) {
       saveLoadEqual: JSON.stringify(base) === JSON.stringify(loaded), validSave,
       checks: r.metrics?.checks ?? null, extinctAtDay: r.economy.extinctAtDay, births: r.economy.birthsPerDay * r.economy.days,
     };
+    out.economy = r.economy;
+    return out;
+  }
+  if (job.kind === "sweep-diag") {
+    const warm = N.warmUp(job.id, job.workers);
+    if (!warm.state) { out.dropped = true; return out; }
+    const r = N.run(warm.state, { hours: hoursPerYear });
+    const ratios = r.rows.map((row) => categories3.reduce((s, name) => s + row.need[name], 0) / Math.max(1, row.planBudget)).sort((a, b) => a - b);
+    out.load = { mean: +(ratios.reduce((a, b) => a + b, 0) / ratios.length).toFixed(3), p90: +ratios[Math.floor(ratios.length * 0.9)].toFixed(3),
+      max: +ratios[ratios.length - 1].toFixed(3), overShare: +(ratios.filter((x) => x > 1).length / ratios.length).toFixed(4) };
+    out.reversals = Object.fromEntries(Object.entries(r.metrics.reversalClasses).map(([k, v]) => [k, v.nonEmergencyMaxPerDay]));
+    out.fairness = r.metrics.fairnessEpisodes;
+    out.starved = starved(r.rows, 0, r.rows.length);
     out.economy = r.economy;
     return out;
   }
@@ -135,6 +179,124 @@ function responses(rows, at) {
   return out;
 }
 
+const categories3 = ["forage", "indoor", "nurse"];
+const meanOf = (rows, from, to, f) => { let s = 0, n = 0; for (let h = from; h < Math.min(to, rows.length); h++) { s += f(rows[h]); n++; } return n ? s / n : 0; };
+
+// Fairness and starvation in a window: episodes of a category with need > 0 at 0 seats for more than 1 hour while
+// the reserve is open; and drops to 0 seats from > 0 while need > 0.
+function starved(rows, from, to) {
+  const out = { emptyOver1h: 0, droppedToZero: 0 };
+  for (const name of categories3) {
+    let run = 0;
+    for (let h = Math.max(1, from); h < Math.min(to, rows.length); h++) {
+      const row = rows[h];
+      if (row.need[name] > 0 && row.granted[name] === 0 && row.reserve > 0) { run++; if (run === 2) out.emptyOver1h++; } else run = 0;
+      if (row.need[name] > 0 && row.granted[name] === 0 && rows[h - 1].granted[name] > 0) out.droppedToZero++;
+    }
+  }
+  return out;
+}
+
+// 18.4 (b1-design 10.5): a one-off injection, judged with A's burstResponse readings and criteria 1–5.
+function burst(rows, at, name, drop) {
+  const before = meanOf(rows, at - 24, at, (row) => row.granted[name]);
+  const prev = rows[at - 1].granted[name];
+  const band = Math.max(1, 0.15 * before);
+  let peak = prev, peakHour = null;
+  for (let h = at; h < at + 72; h++) if (rows[h].granted[name] > peak) { peak = rows[h].granted[name]; peakHour = h - at; }
+  const out = { category: name, before: +before.toFixed(2), prev, peak, peakHour, band: +band.toFixed(2),
+    day5Mean: +meanOf(rows, at + 96, at + 120, (row) => row.granted[name]).toFixed(2), hour119: rows[at + 119].granted[name],
+    fairness: starved(rows, at, at + 72) };
+  if (drop) {
+    let reached = null;
+    for (let h = at; h < at + 12; h++) if (rows[h].granted[name] <= band) { reached = h - at; break; }
+    out.dropHours = reached;
+    return out;
+  }
+  let h0 = null;
+  for (let h = at; h < at + 72; h++) if (rows[h].need[name] > prev) { h0 = h; break; }
+  out.needAbovePrevAt = h0 === null ? null : h0 - at;
+  if (h0 !== null) {
+    let rise = null;
+    for (let h = h0; h < h0 + 12; h++) if (rows[h].granted[name] > prev) { rise = h - h0; break; }
+    out.firstRiseHours = rise;
+  }
+  out.ratchet = Math.abs(out.day5Mean - before) > band;
+  return out;
+}
+
+// 18.5: the first emergency hour of the category (for the nurse: proven by nurse.larva at urgency ≥ 850).
+function emergency(rows, at, name, source) {
+  let e = null;
+  for (let h = at; h < at + 24; h++) {
+    const row = rows[h];
+    if (!row.emergency.includes(name)) continue;
+    if (source && !row.emergencySources.some((item) => item.startsWith(source + ":"))) continue;
+    e = h; break;
+  }
+  if (e === null) return { tested: false };
+  const prev = rows[e - 1].granted[name];
+  let rise = null;
+  for (let h = e; h < e + 24; h++) if (rows[h].granted[name] > prev) { rise = h - e; break; }
+  const row = rows[e];
+  return { tested: true, hour: e - at, sources: row.emergencySources, need: row.need[name], desired: row.desired[name], granted: row.granted[name], prev,
+    firstRiseHours: rise, grantedAtLeastNeed: row.granted[name] >= row.need[name] };
+}
+
+// 18.6: overload shares by day (after the step), the whole span, and the hourly worst (information).
+function overloadDaily(rows, at) {
+  const days = [];
+  const fresh = () => { const x = { hours: 0, g: {}, n: {}, gSum: 0 }; for (const name of categories3) { x.g[name] = 0; x.n[name] = 0; } return x; };
+  const total = fresh();
+  let worstHourly = 0;
+  for (let d = at; d + 24 <= rows.length; d += 24) {
+    const day = fresh();
+    for (let h = d; h < d + 24; h++) {
+      const row = rows[h];
+      const active = categories3.filter((name) => row.need[name] > 0);
+      const needSum = active.reduce((s, name) => s + row.need[name], 0);
+      if (needSum <= row.planBudget || active.every((name) => row.need[name] >= row.bees)) continue;
+      const grantedSum = active.reduce((s, name) => s + row.granted[name], 0);
+      for (const target of [day, total]) {
+        target.hours++; target.gSum += grantedSum;
+        for (const name of categories3) {
+          target.g[name] += grantedSum && active.includes(name) ? row.granted[name] / grantedSum : 0;
+          target.n[name] += active.includes(name) ? row.need[name] / needSum : 0;
+        }
+      }
+      for (const name of active) worstHourly = Math.max(worstHourly, Math.abs(row.granted[name] - grantedSum * row.need[name] / needSum));
+    }
+    if (day.hours) days.push(day);
+  }
+  const diff = (item) => Math.max(...categories3.map((name) => Math.abs(item.g[name] - item.n[name]) / item.hours * (item.gSum / item.hours)));
+  const dailyDiffs = days.map(diff);
+  return { days: days.length, worstDaily: +Math.max(0, ...dailyDiffs).toFixed(3), daysOver2: dailyDiffs.filter((x) => x > 2).length,
+    whole: total.hours ? +diff(total).toFixed(3) : 0, worstHourly: +worstHourly.toFixed(2),
+    needShare: Object.fromEntries(categories3.map((name) => [name, total.hours ? +(total.n[name] / total.hours).toFixed(4) : 0])),
+    grantedShare: Object.fromEntries(categories3.map((name) => [name, total.hours ? +(total.g[name] / total.hours).toFixed(4) : 0])) };
+}
+
+// 18.7 (b): spikes of need and granted after the step, and sd(granted) ÷ sd(need).
+function spikes(rows, at) {
+  const out = {};
+  const runs = (values, limit) => { const list = []; let run = 0; for (const v of values) { if (v > limit) run++; else if (run) { list.push(run); run = 0; } } if (run) list.push(run); return list.sort((a, b) => a - b); };
+  const q = (list, p) => list.length ? list[Math.min(list.length - 1, Math.floor(list.length * p))] : null;
+  const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const sd = (xs) => { const m = mean(xs); return Math.sqrt(mean(xs.map((x) => (x - m) ** 2))); };
+  for (const name of categories3) {
+    const need = rows.slice(at).map((row) => row.need[name]);
+    const granted = rows.slice(at).map((row) => row.granted[name]);
+    const sortedNeed = [...need].sort((a, b) => a - b);
+    const needRuns = runs(need, 1.5 * mean(need)), grantedRuns = runs(granted, 1.5 * mean(granted));
+    out[name] = { needMean: +mean(need).toFixed(2), needMax: sortedNeed[sortedNeed.length - 1], needP90: q(sortedNeed, 0.9),
+      needSpikes: needRuns.length, needSpikeHours: { median: q(needRuns, 0.5), p90: q(needRuns, 0.9), max: needRuns[needRuns.length - 1] ?? null },
+      grantedMean: +mean(granted).toFixed(2), grantedHighRuns: grantedRuns.length,
+      grantedHighHours: { median: q(grantedRuns, 0.5), p90: q(grantedRuns, 0.9), max: grantedRuns[grantedRuns.length - 1] ?? null },
+      sdRatio: +(sd(granted) / Math.max(1e-9, sd(need))).toFixed(3) };
+  }
+  return out;
+}
+
 // ---- judging ---------------------------------------------------------------------------------------------------
 function judge(results) {
   const fails = [];
@@ -152,20 +314,34 @@ function judge(results) {
       for (const [name, n] of Object.entries(m.fairnessEpisodes)) if (n > limits.fairness) fail(run, "fairness " + name, n);
       for (const [key, value] of Object.entries(m.checks)) if (!value) fail(run, "check " + key, value);
       for (const [source, b] of Object.entries(m.backlog)) if (!b.bounded) fail(run, "backlog " + source, b);
-      if (run.kind === "overload" && m.overload.seatDiffFails) fail(run, "overload seat share", m.overload.worstSeatDiff + " (" + m.overload.seatDiffFails + ")");
-      // Step readings only where B0 表 4 measures them: the expected category of each injection; near-cap: all.
-      const measured = { "near-cap": ["forage", "indoor", "nurse"], "ripen-x2": ["indoor"], "ripen-x4": ["indoor"], "ripen-to-0": ["indoor"],
-        "nurse-burst": ["nurse"], "forage-pulse": ["forage"] }[run.kind] ?? [];
-      if (run.response) {
-        for (const [name, r] of Object.entries(run.response)) {
-          if (!measured.includes(name)) continue;
-          if (r.t90Hours !== undefined && (r.t90Hours === null || r.t90Hours > limits.t90Hours)) fail(run, "t90 " + name, r.t90Hours);
-          if (r.overshoot !== undefined && r.overshoot > r.overshootLimit) fail(run, "overshoot " + name, r.overshoot + " > " + r.overshootLimit);
+      // Third version (b1-design 10.5, 07 第十八節).
+      // near-cap overshoot and t90: known limitation with diagnosis (18.7), not judged.
+      if (run.kind === "near-cap") {
+        if (run.ledger) fail(run, "near-cap ledger", JSON.stringify(run.ledger));
+        if (run.deterministic === false) fail(run, "near-cap determinism", false);
+        if (run.economy.extinctAtDay !== null) fail(run, "near-cap extinct", run.economy.extinctAtDay);
+      }
+      if (run.kind === "overload" && run.overloadDaily) {
+        const o = run.overloadDaily;
+        if (o.daysOver2) fail(run, "overload daily share > 2 seats", o.worstDaily + " (" + o.daysOver2 + " days)");
+        if (o.whole > 1) fail(run, "overload whole-span share > 1 seat", o.whole);
+      }
+      if (run.burst) {
+        const x = run.burst;
+        if (x.fairness.emptyOver1h || x.fairness.droppedToZero) fail(run, "burst fairness / starved", JSON.stringify(x.fairness));
+        if (run.kind === "ripen-to-0") {
+          if (x.dropHours === null) fail(run, "ripen-to-0 not down within 12 h", x.before + " band " + x.band);
+        } else {
+          if (x.needAbovePrevAt !== null && (x.firstRiseHours === null || x.firstRiseHours === undefined)) fail(run, "burst first rise > 12 h " + x.category, x.needAbovePrevAt);
+          if (x.ratchet) fail(run, "burst ratchet " + x.category, x.day5Mean + " vs " + x.before + " ± " + x.band);
         }
-        const emergencyCategory = { "nurse-emergency": "nurse", "water-emergency": "forage" }[run.kind];
-        if (emergencyCategory) {
-          const r = run.response[emergencyCategory];
-          if (r.emergencyHours && (r.firstRiseHours === null || r.firstRiseHours > limits.emergencyHours)) fail(run, "emergency help " + emergencyCategory, r.firstRiseHours);
+      }
+      if (run.emergencyCheck) {
+        const x = run.emergencyCheck;
+        const name = run.kind === "nurse-emergency" ? "nurse" : "forage";
+        if (!x.tested) fail(run, "emergency not reached " + name, JSON.stringify(run.injected));
+        else if (!(x.firstRiseHours !== null && x.firstRiseHours <= limits.emergencyHours) && !x.grantedAtLeastNeed) {
+          fail(run, "emergency help " + name, JSON.stringify(x));
         }
       }
       if (run.kind === "near-cap" || run.kind === "overload") {
@@ -192,6 +368,14 @@ function judge(results) {
       if (!r.saveLoadEqual || !r.validSave) fail(run, "B save/load", r);
       if (r.checks) for (const [key, value] of Object.entries(r.checks)) if (!value) fail(run, "B check " + key, value);
     }
+  }
+  // 18.8: exactly one non-emergency reversal day over 4 in the whole matrix, not in a grade A baseline: a known
+  // exception (reported with its hourly trace), not a stop. More than one, or in a baseline: kept as failures.
+  const reversal = fails.filter((item) => item.what.startsWith("non-emergency reversals "));
+  fails.exceptions = [];
+  if (reversal.length === 1 && reversal[0].kind !== "baseline" && /^5 \(1 days\)$/.test(reversal[0].value)) {
+    fails.exceptions.push(reversal[0]);
+    fails.splice(fails.indexOf(reversal[0]), 1);
   }
   return fails;
 }
@@ -227,7 +411,7 @@ async function main() {
   })));
   const results = queue.map((job) => fs.existsSync(fileOf(job)) ? JSON.parse(fs.readFileSync(fileOf(job), "utf8")) : { ...job, missing: true });
   const fails = judge(results);
-  fs.writeFileSync(path.join(outDir, "gate.json"), JSON.stringify({ limits, fails, results }, null, 1));
+  fs.writeFileSync(path.join(outDir, "gate.json"), JSON.stringify({ version: 3, limits, fails, exceptions: fails.exceptions, results }, null, 1));
   process.stdout.write("runs " + results.length + ", missing " + results.filter((r) => r.missing).length + ", fails " + fails.length + "\n");
   for (const item of fails.slice(0, 60)) process.stdout.write(JSON.stringify(item) + "\n");
 }
