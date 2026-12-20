@@ -344,7 +344,7 @@ test("039-A plant: constant loads settle with no change of job; steps meet the p
     const { metrics } = plant.run(byName[name], { hours: 30 * 24 });
     assert.ok(metrics.settle.settledByHour <= 24, name + " " + metrics.settle.settledByHour);
   }
-  for (const name of ["step-x2", "step-x4", "step-to-0"]) {
+  for (const name of ["step-x2", "step-x4", "step-to-0", "step-x4-nearcap"]) {
     const { metrics } = plant.run(byName[name], { hours: 30 * 24 });
     for (const [category, item] of Object.entries(metrics.step)) {
       if (item.t90Hours === undefined) continue;
@@ -354,4 +354,85 @@ test("039-A plant: constant loads settle with no change of job; steps meet the p
   }
   const { metrics } = plant.run(byName.emergency, { hours: 30 * 24 });
   assert.ok(metrics.burst.firstResponseHours <= 1, "emergency help within one hour");
+});
+
+// 039-A rework (06 任務單第九節): hold and slew act on the final target, and the overload split follows need.
+// A previous controller state in which every category changed direction one hour ago.
+function heldPrev(tick, desired, direction) {
+  return { tick: tick - hour, jobs: new Map(), categories: Object.fromEntries(categories.map((name) => [name, {
+    work: desired[name] * 1000, inflow: desired[name] * 1000, desired: desired[name], granted: desired[name],
+    direction: direction[name], turnedAt: tick - hour }])) };
+}
+function beesFor(desired, extra) {
+  const bees = [];
+  let id = 1;
+  for (const name of categories) for (let i = 0; i < desired[name]; i++) bees.push({ id: id++, age: id * 500, available: true, job: name, jobSince: 0, lastJob: name });
+  for (let i = 0; i < extra; i++) bees.push({ id: id++, age: id * 500, available: true, job: null, jobSince: null, lastJob: null });
+  return bees;
+}
+const overloaded = (nurse) => [
+  { source: "forage.nectar", category: "forage", count: 100000, oldestWaitTicks: 0, urgency: 100 },
+  { source: "indoor.ripen", category: "indoor", count: 100000, oldestWaitTicks: 0, urgency: 100 },
+  { source: "build.expansion", category: "build", count: 100, oldestWaitTicks: 0, urgency: 100 },
+  ...(nurse ? [{ source: "nurse.larva", category: "nurse", ...nurse }] : []),
+];
+
+test("039-A rework: an emergency starts help within one game hour even when its category is held falling", () => {
+  const tick = 100 * hour;
+  const desired = { forage: 20, indoor: 20, nurse: 6, build: 5 };
+  const prev = heldPrev(tick, desired, { forage: 1, indoor: 1, nurse: -1, build: 1 }); // everyone inside the hold
+  const bees = beesFor(desired, 9);
+  const calm = jobs.allocate({ demands: overloaded({ count: 6, oldestWaitTicks: 0, urgency: 100 }), bees, tick, prev });
+  assert.ok(calm.desired.nurse <= desired.nurse, "without an emergency the falling nurse target may not turn up: " + calm.desired.nurse);
+  const urgent = jobs.allocate({ demands: overloaded({ count: 400, oldestWaitTicks: 0, urgency: 900 }), bees, tick, prev });
+  assert.ok(urgent.desired.nurse > desired.nurse && urgent.granted.nurse > desired.nurse,
+    "nurse " + urgent.desired.nurse + "/" + urgent.granted.nurse);
+});
+
+test("039-A rework: the fairness seat is not blocked by the hold, even when every other category is held rising", () => {
+  const tick = 100 * hour;
+  const desired = { forage: 20, indoor: 18, nurse: 16, build: 0 };
+  const prev = heldPrev(tick, desired, { forage: 1, indoor: 1, nurse: 1, build: 0 });
+  const bees = beesFor(desired, 6);
+  const demands = overloaded({ count: 100000, oldestWaitTicks: 0, urgency: 100 });
+  demands.find((d) => d.category === "build").count = 1;
+  const result = jobs.allocate({ demands, bees, tick, prev });
+  assert.ok(result.desired.build >= 1 && result.granted.build >= 1, JSON.stringify(result.granted));
+  for (const name of categories) assert.ok(result.granted[name] <= result.desired[name], name);
+  assert.ok(sum(result.desired) <= result.planBudget, "the target still fits the planning budget");
+});
+
+test("039-A rework: trimming to the budget does not reverse a category held rising while a legal cut exists", () => {
+  const tick = 100 * hour;
+  const desired = { forage: 20, indoor: 20, nurse: 10, build: 4 };
+  const prev = heldPrev(tick, desired, { forage: 1, indoor: -1, nurse: 1, build: 1 });
+  const bees = beesFor(desired, 6);
+  const result = jobs.allocate({ demands: overloaded({ count: 100000, oldestWaitTicks: 0, urgency: 100 }), bees, tick, prev });
+  for (const name of ["forage", "nurse", "build"]) {
+    if (result.reasons[name].limits.includes("forced")) continue;
+    assert.ok(result.desired[name] >= desired[name], name + " reversed: " + result.desired[name]);
+  }
+  const step = Math.max(1, Math.ceil(bees.length * P.slewPerHour / 1000));
+  for (const name of categories) {
+    if (result.reasons[name].limits.includes("forced")) continue;
+    assert.ok(result.desired[name] >= desired[name] - step, name + " fell faster than the slew");
+  }
+});
+
+test("039-A rework: in overload the seats follow need, not the instantaneous pressure", () => {
+  const bees = beesFor({ forage: 0, indoor: 0, nurse: 0, build: 0 }, 40);
+  const tick = 100 * hour;
+  const demands = overloaded({ count: 100000, oldestWaitTicks: 0, urgency: 100 });
+  const base = jobs.allocate({ demands, bees, tick });
+  // the same work, but forage waiting long: its pressure is five times higher, its need is the same
+  const waiting = demands.map((d) => (d.category === "forage" ? { ...d, oldestWaitTicks: 1e9 } : d));
+  const late = jobs.allocate({ demands: waiting, bees, tick });
+  assert.ok(late.reasons.forage.pressure > 2 * base.reasons.forage.pressure);
+  for (const name of categories) assert.ok(Math.abs(late.desired[name] - base.desired[name]) <= 1, name + " " + base.desired[name] + " → " + late.desired[name]);
+});
+
+test("039-A rework: near-cap ×4 meets reversal and overshoot thresholds over a year", () => {
+  const scenario = plant.scenarios.find((s) => s.name === "step-x4-nearcap");
+  const { metrics } = plant.run(scenario, { hours: plant.hoursPerYear });
+  for (const name of categories) assert.ok(metrics.reversalsMaxPerCategoryDay[name] <= 4, name + " reversals " + metrics.reversalsMaxPerCategoryDay[name]);
 });

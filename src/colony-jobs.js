@@ -267,13 +267,15 @@
         alloc[name] += give;
         left -= give;
       }
-      // then the rest in proportion to pressure (largest remainder), never above need
-      const open = priority.filter((name) => alloc[name] > 0 && alloc[name] < need[name]);
-      const weight = open.reduce((sum, name) => sum + Math.max(1, cat[name].pressure), 0);
+      // then the rest in proportion to need (largest remainder), never above need. Not in proportion to pressure:
+      // pressure follows the backlog, so a pressure split feeds back on itself and the categories take turns
+      // grabbing seats (039-A rework, ruling of 2026-12-20). Pressure still orders the categories and breaks ties.
+      const open = priority.filter((name) => alloc[name] > 0 && alloc[name] < need[name]); // need ≥ 2 here
+      const weight = open.reduce((sum, name) => sum + need[name], 0);
       const share = left;
       const remainders = [];
       for (const name of open) {
-        const exact = share * Math.max(1, cat[name].pressure);
+        const exact = share * need[name];
         const give = Math.min(need[name] - alloc[name], Math.floor(exact / weight));
         alloc[name] += give;
         left -= give;
@@ -318,7 +320,8 @@
     // every active category while the budget allows. The trim obeys the same hold and slew as above, measured on
     // the final target (039-A rework, plan b): it cuts no category below `legal` — the lowest value that is not a
     // reversal inside reversalHoldHours and not a fall faster than the slew. Only when the budget cannot be met that
-    // way does it cut past `legal` ("forced"), with the old floors.
+    // way does it cut past `legal` ("forced"), with the old floors. The one seat of an active category (property 4)
+    // ranks above the hold: every forced cut down to one seat comes before any cut to zero.
     const legal = {};
     for (const name of categories) {
       const last = prev?.categories?.[name];
@@ -329,15 +332,16 @@
     }
     let over = categories.reduce((sum, name) => sum + desired[name], 0) - budget;
     const trimOrder = [...categories].sort((a, b) => cat[a].pressure - cat[b].pressure || categoryIndex[b] - categoryIndex[a]);
-    const floors = [(name) => alloc[name], (name) => (need[name] > 0 ? 1 : 0), () => 0];
-    for (const forced of [false, true]) {
-      for (const floorOf of floors) {
-        for (const name of trimOrder) {
-          if (over <= 0) break;
-          const floor = forced ? floorOf(name) : Math.max(floorOf(name), legal[name]);
-          const cut = Math.min(over, desired[name] - Math.min(desired[name], floor));
-          if (cut > 0) { desired[name] -= cut; over -= cut; reasons[name].push(forced ? "forced" : "budget"); }
-        }
+    const allocFloor = (name) => alloc[name];
+    const seatFloor = (name) => (need[name] > 0 ? 1 : 0);
+    const zeroFloor = () => 0;
+    const passes = [[allocFloor, false], [seatFloor, false], [allocFloor, true], [seatFloor, true], [zeroFloor, false], [zeroFloor, true]];
+    for (const [floorOf, forced] of passes) {
+      for (const name of trimOrder) {
+        if (over <= 0) break;
+        const floor = forced ? floorOf(name) : Math.max(floorOf(name), legal[name]);
+        const cut = Math.min(over, desired[name] - Math.min(desired[name], floor));
+        if (cut > 0) { desired[name] -= cut; over -= cut; reasons[name].push(forced ? "forced" : "budget"); }
       }
     }
 
