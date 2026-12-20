@@ -436,3 +436,33 @@ test("039-A rework: near-cap ×4 meets reversal and overshoot thresholds over a 
   const { metrics } = plant.run(scenario, { hours: plant.hoursPerYear });
   for (const name of categories) assert.ok(metrics.reversalsMaxPerCategoryDay[name] <= 4, name + " reversals " + metrics.reversalsMaxPerCategoryDay[name]);
 });
+
+// B-1 R1 (A controller fix, 07 任務單 15.2): the real sequence found in the B-1 closed loop. A category falls to 0
+// seats (direction −1, inside the reversal hold), and work for it appears the next hour: the hold must keep one seat.
+function fellToZero(tick) {
+  const desired = { forage: 10, indoor: 8, nurse: 0, build: 0 };
+  return { desired, prev: heldPrev(tick, desired, { forage: 1, indoor: 1, nurse: -1, build: 0 }), bees: beesFor(desired, 20) };
+}
+const nurseLoad = (nurse) => [
+  { source: "forage.nectar", category: "forage", count: 10 * 785, oldestWaitTicks: 0, urgency: 100 },
+  { source: "indoor.ripen", category: "indoor", count: 8 * 167, oldestWaitTicks: 0, urgency: 100 },
+  { source: "nurse.queen", category: "nurse", ...nurse },
+];
+
+test("B-1 R1: a category held falling at 0 seats gets one seat at the first evaluation after work appears", () => {
+  const tick = 100 * hour;
+  const { prev, bees } = fellToZero(tick);
+  const result = jobs.allocate({ demands: nurseLoad({ count: 18, oldestWaitTicks: 0, urgency: 100 }), bees, tick, prev });
+  assert.ok(result.reasons.nurse.limits.includes("hold"), "the case is inside the hold: " + JSON.stringify(result.reasons.nurse));
+  assert.ok(result.desired.nurse >= 1 && result.granted.nurse >= 1, "nurse " + result.desired.nurse + "/" + result.granted.nurse);
+  assert.ok(result.desired.nurse <= 1, "the hold still holds: one seat, not the whole rise (" + result.desired.nurse + ")");
+});
+
+test("B-1 R1: an emergency is not affected by the one-seat floor (it rises past the hold at once)", () => {
+  const tick = 100 * hour;
+  const { prev, bees } = fellToZero(tick);
+  const result = jobs.allocate({ demands: nurseLoad({ count: 400, oldestWaitTicks: 0, urgency: 900 }), bees, tick, prev });
+  assert.ok(result.reasons.nurse.emergency, "the nurse demand is an emergency");
+  assert.ok(!result.reasons.nurse.limits.includes("hold"), JSON.stringify(result.reasons.nurse));
+  assert.ok(result.desired.nurse > 1 && result.granted.nurse > 1, "nurse " + result.desired.nurse + "/" + result.granted.nurse);
+});

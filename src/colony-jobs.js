@@ -316,7 +316,8 @@
         const direction = Math.sign(target - before);
         if (direction && last.direction && direction !== last.direction && !cat[name].emergency &&
             tick - last.turnedAt < p.reversalHoldHours * hour) {
-          target = before;
+          // B-1 R1 (A controller fix): the hold never keeps a category with need at 0 seats (property 4).
+          target = Math.max(before, need[name] > 0 ? Math.min(1, alloc[name]) : 0);
           reasons[name].push("hold");
         }
         if (target > before + step && !cat[name].emergency) { target = before + step; reasons[name].push("slew"); }
