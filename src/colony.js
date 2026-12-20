@@ -1192,6 +1192,212 @@
     }
   }
 
+  // GAME-039-B-1: advanceWorkers under the natural rules. A copy of advanceWorkers (b1-design.md section 2):
+  // the controller (colony-jobs.js) decides each bee's category every game hour; each tick the legacy item counts
+  // take workers only from the idle bees of that category. The per-bee loop is unchanged.
+  function advanceWorkersNatural(state, workers, room, raining, capacity, water) {
+    updateStamina(state);
+    const trips = planTrips(state, workers, room, raining, water.stock);
+    const night = isNight(state.tick);
+    // B-1: every game hour the controller sets each bee's category (bee.job); fanners rejoin their category's draw.
+    const rebalance = jobsOf().shouldEvaluate(state.tick);
+    if (rebalance) evaluateJobs(state);
+    const ranks = state.jobs.order;
+    const turn = Math.floor(state.tick / 48);
+    const openCells = [];
+    for (let index = 0; index < state.stores.length; index++) {
+      if (storage.processable(state.stores[index])) openCells.push(index);
+    }
+    const openSet = new Set(openCells);
+    let committed = 0;
+    const resting = new Set();
+    const fanning = new Map();
+    const hauling = new Map();
+    for (const bee of state.bees) {
+      // GAME-036: only an awake bee at or above the threshold may take work. Indoor sleepers hold no seat;
+      // a sleeper out in the field still holds its field seat.
+      if (bee.phase === "sleep") {
+        if (bee.sleep.outside) committed++;
+        continue;
+      }
+      if (bee.phase === "rest") {
+        if (!tired(state, bee)) resting.add(bee.id);
+      } else if (bee.phase === "fan") fanning.set(bee.id, bee.cell);
+      else if (bee.phase === "haul") hauling.set(bee.id, bee);
+      // GAME-035: a bee bringing nectar indoors holds no field seat.
+      else if (bee.phase !== "shelter" && bee.phase !== "unload" && bee.phase !== "receive" && bee.phase !== "store") committed++;
+    }
+    const pool = new Set(resting);
+    const pools = { forage: new Set(), indoor: new Set(), nurse: new Set() };
+    const byId = new Map(state.bees.map((bee) => [bee.id, bee]));
+    const crews = fieldCrews(trips, workers, capacity);
+    const budget = Math.min(workers, crews.waterOpen + (night ? nightNectar(crews.nectarCrew) : crews.nectarCrew));
+    const fieldNeed = raining ? 0 : Math.max(0, budget - committed);
+    const taken = new Set();
+    const fanAssign = new Map();
+    const haulAssign = new Map();
+    for (const [id, bee] of hauling) {
+      if (!bee.haul.picked && !haulStillOpen(state, bee)) continue;
+      // GAME-036: a tired porter that has not picked up yet is released; one carrying honey delivers first.
+      if (!bee.haul.picked && (tired(state, bee) || bee.job !== "nurse")) continue;
+      haulAssign.set(id, bee.haul);
+    }
+    // GAME-036: a tired fanner leaves at once; the ripening count stays on the cell's batches.
+    if (rebalance) {
+      for (const id of fanning.keys()) if (!tired(state, byId.get(id))) pool.add(id);
+    } else {
+      for (const [id, cell] of fanning) if (openSet.has(cell) && !tired(state, byId.get(id))) fanAssign.set(id, cell);
+    }
+    for (const id of pool) pools[byId.get(id).job]?.add(id);
+    const fanRank = new Map(ranks.indoor.map((id, index) => [id, index]));
+    const assignable = (role) => openHaulJobs(state, haulAssign, role);
+    const fanSeats = rebalance ? openCells.length : openCells.filter((cell) => ![...fanAssign.values()].includes(cell)).length;
+    const receivers = water.ready.length ? [...pools.indoor].filter((id) => {
+      const bee = byId.get(id);
+      return bee.elapsed >= 0 &&
+        (bee.heldWater || 0) < heldWaterCapacity;
+    }).sort((a, b) => {
+      const ageDistance = (id) => Math.abs((state.tick - byId.get(id).bornAt) / ticksPerDay - 15);
+      return ageDistance(a) - ageDistance(b) || (fanRank.get(a) ?? Infinity) - (fanRank.get(b) ?? Infinity) || a - b;
+    }) : [];
+    const quotas = {
+      ...seatQuotas(pools.indoor.size, [
+        { name: "fan", count: night ? nightFan(fanSeats) : fanSeats },
+        { name: "receive", count: Math.min(receivers.length, water.ready.length) },
+      ], turn),
+      ...seatQuotas(pools.nurse.size, [
+        { name: "queen", count: assignable("queen").length },
+        { name: "larva", count: assignable("larva").length },
+      ], turn),
+      field: Math.min(fieldNeed, pools.forage.size),
+    };
+    const receiverIds = takeIds(receivers, pools.indoor, quotas.receive, taken);
+    const receiveAssign = new Map(receiverIds.map((id, index) => [id, water.ready[index].id]));
+    const fieldIds = new Set(takeIds(ranks.forage, pools.forage, quotas.field, taken));
+    if (rebalance) {
+      // Field demand can pull an unpicked hauler or a fanner. A bee who stays keeps the same trip.
+      const keepers = [...fanning.entries()].filter(([id, cell]) => !fieldIds.has(id) && openSet.has(cell) && pools.indoor.has(id));
+      keepers.sort((a, b) => {
+        const aArrived = byId.get(a[0]).elapsed >= interiorTravel(state, a[0], a[1]) ? 0 : 1;
+        const bArrived = byId.get(b[0]).elapsed >= interiorTravel(state, b[0], b[1]) ? 0 : 1;
+        return aArrived - bArrived || (fanRank.get(a[0]) ?? Infinity) - (fanRank.get(b[0]) ?? Infinity) || a[0] - b[0];
+      });
+      const held = new Set();
+      for (const [id, cell] of keepers) {
+        if (fanAssign.size >= quotas.fan || taken.has(id) || held.has(cell)) continue;
+        fanAssign.set(id, cell);
+        taken.add(id);
+        held.add(cell);
+      }
+    }
+    const fanCells = openCells.filter((cell) => ![...fanAssign.values()].includes(cell));
+    const fanRoom = rebalance ? Math.max(0, quotas.fan - [...fanAssign.keys()].filter((id) => pools.indoor.has(id)).length) : quotas.fan;
+    const fanIds = takeIds(ranks.indoor, pools.indoor, Math.min(fanCells.length, fanRoom), taken);
+    for (let index = 0; index < fanIds.length; index++) fanAssign.set(fanIds[index], fanCells[index]);
+    const mealOrder = turn % 2 === 0 ? ["queen", "larva"] : ["larva", "queen"];
+    for (const role of mealOrder) {
+      if (!quotas[role]) continue;
+      const jobs = assignable(role).slice(0, quotas[role]);
+      const ids = takeIds(ranks.nurse, pools.nurse, jobs.length, taken);
+      for (let index = 0; index < ids.length; index++) haulAssign.set(ids[index], jobs[index]);
+    }
+    const fanned = new Set();
+    // Later workers in this tick see the reservations and deliveries of earlier workers.
+    for (const bee of state.bees) {
+      if (bee.phase === "unload" || bee.phase === "receive" || bee.phase === "sleep") continue;
+      if (bee.phase === "store") {
+        stepStore(state, bee, trips);
+        continue;
+      }
+      if (bee.phase === "leave") {
+        stepLeave(state, bee, raining);
+        continue;
+      }
+      if (bee.phase === "rest" || bee.phase === "fan" || bee.phase === "haul") ensurePose(state, bee);
+      if (receiveAssign.has(bee.id)) {
+        if (bee.phase === "fan") releaseFan(state, bee, false);
+        delete bee.pose;
+        delete bee.cell;
+        delete bee.haul;
+        bee.phase = "receive";
+        bee.elapsed = 0;
+        bee.waterFrom = receiveAssign.get(bee.id);
+        continue;
+      }
+      if (raining && (bee.phase === "outbound" || bee.phase === "gather")) {
+        bee.recall = { phase: bee.phase, elapsed: bee.elapsed + 1 };
+        bee.phase = "shelter";
+        bee.elapsed = 0;
+        delete bee.pose;
+        continue;
+      }
+      if (bee.phase === "fan" && haulAssign.has(bee.id)) {
+        const travel = interiorTravel(state, bee.id, bee.cell);
+        const mix = travel <= 0 ? 1 : Math.min(1, bee.elapsed / travel);
+        bee.pose = comb.poseOnPath(state.hive3d.cells, bee.pose, bee.cell, mix);
+        startHaul(state, bee, haulAssign.get(bee.id));
+        continue;
+      }
+      if (bee.phase === "haul") {
+        const job = haulAssign.get(bee.id);
+        if (!bee.haul.picked && !job) {
+          releaseHaul(state, bee, fieldIds.has(bee.id));
+          continue;
+        }
+        if (!bee.haul.picked && (job.source !== bee.haul.source || job.target !== bee.haul.target || job.role !== bee.haul.role)) {
+          startHaul(state, bee, job);
+          continue;
+        }
+        stepHaul(state, bee);
+        continue;
+      }
+      if (bee.phase === "fan") {
+        const cell = fanAssign.get(bee.id);
+        if (cell === undefined) {
+          releaseFan(state, bee, fieldIds.has(bee.id));
+        } else if (cell !== bee.cell) {
+          startFan(state, bee, cell);
+          continue;
+        } else {
+          const travel = interiorTravel(state, bee.id, bee.cell);
+          if (bee.elapsed >= travel && !fanned.has(bee.cell)) {
+            fanned.add(bee.cell);
+            storage.fan(state, bee.cell);
+          }
+          bee.elapsed++;
+          if (!storage.processable(state.stores[bee.cell])) releaseFan(state, bee, false);
+          continue;
+        }
+      }
+      bee.elapsed++;
+      const duration = bee.phase === "shelter" ? shelterTicks(bee) : phaseTicks(bee.phase, bee.target);
+      // GAME-034: an idle bee stays on its spot; settleRest moves it there and keeps it (replaces the GAME-033 ring walk).
+      if (bee.elapsed < duration) continue;
+      bee.elapsed = 0;
+      switch (bee.phase) {
+        case "rest":
+          if (haulAssign.has(bee.id)) startHaul(state, bee, haulAssign.get(bee.id));
+          else if (fanAssign.has(bee.id)) startFan(state, bee, fanAssign.get(bee.id));
+          else if (fieldIds.has(bee.id)) dispatchWorker(state, bee, trips, workers);
+          break;
+        case "outbound":
+          bee.phase = "gather";
+          break;
+        case "gather":
+          gatherCargo(state, bee, trips);
+          break;
+        case "shelter":
+          delete bee.recall;
+          Object.assign(bee, worker());
+          bee.pose = comb.entrancePose(state.hive3d.cells, 0);
+          break;
+        case "inbound":
+          deliverCargo(state, bee);
+          break;
+      }
+    }
+  }
+
   // ---- GAME-034 idle (閒置待命) ----
   // This is idle, not sleep: GAME-036 owns stamina and sleeping. An idle bee walks once to a spot and stays there.
   // It borrows an empty cell when one is close, otherwise a free rim edge. The spot is drawn and reported only:
@@ -1473,10 +1679,104 @@
     afterStep(state);
   }
 
-  // The natural rules (039-A～D). Not built in 039-0: no save of a real player can reach rulesVersion 2.
-  function stepNatural() {
+  // The natural rules (GAME-039-B-1, docs/game-039/b1-design.md): the legacy step with advanceWorkersNatural in
+  // place of advanceWorkers. No save of a real player can reach rulesVersion 2 (save.js keeps such a save as
+  // unsupportedRules), and the page does not load colony-jobs.js, so in the browser this throws.
+  let colonyJobs;
+  const jobsOf = () => colonyJobs ??= typeof module === "object" ? require("./colony-jobs.js")
+    : (() => { throw new Error("GAME-039-B-1: the natural rules run in tools/sim and tests only"); })();
+  // Parameter overrides for one natural colony (tools/sim --params and the B-1 gate's injections). Not saved:
+  // a colony read back from a save runs on the defaults.
+  const naturalParams = new WeakMap();
+  const jobsParams = (state) => (naturalParams.get(state) ?? paramsOf().defaults).jobs;
+  function setNaturalParams(state, overrides) {
+    if (overrides) naturalParams.set(state, paramsOf().values(overrides));
+    else naturalParams.delete(state);
+    return state;
+  }
+
+  function stepNatural(state) {
     naturalSteps++;
-    throw new Error("GAME-039-0: the natural colony rules (rulesVersion 2) are not built yet");
+    state.tick++;
+    const before = state.bees.length;
+    expireWorkers(state);
+    if (state.bees.length !== before) forgetJobs(state);
+    storage.restore(state);
+    const stock = storage.summary(state);
+    const room = stock.capacity - stock.total;
+    const workers = state.bees.length;
+    consumeWater(state, workers);
+    const water = advanceWater(state, workers);
+    regrowFlowers(state);
+    const raining = updateWeather(state);
+    advanceWorkersNatural(state, workers, room, raining, stock.capacity, water);
+    expandHive(state); // a placeholder under the natural rules too: building is GAME-039-D's
+    nursery.step(state, newWorker, record, storage);
+    settleRest(state);
+  }
+
+  // Bees that died leave the controller's lists (order, lastJob), so a saved list only names living bees.
+  function forgetJobs(state) {
+    const alive = new Set(state.bees.map((bee) => bee.id));
+    const jobs = state.jobs;
+    for (const name of Object.keys(jobs.order)) jobs.order[name] = jobs.order[name].filter((id) => alive.has(id));
+    jobs.lastJob = jobs.lastJob.filter(([id]) => alive.has(id));
+  }
+
+  // The bees working a category right now (the controller's `working`): a job and a work phase, or asleep out in
+  // the field on a trip.
+  const busy = (bee) => workPhases.has(bee.phase) || sleepsOutside(bee);
+  const categoryOrder = ["forage", "indoor", "nurse"];
+
+  // Once a game hour: measure the demands, run the controller, write bee.job / jobSince / jobDebt and state.jobs.
+  function evaluateJobs(state) {
+    const J = jobsOf();
+    const p = jobsParams(state);
+    const tick = state.tick;
+    const ledger = state.jobs;
+    const seen = new Map(ledger.ripenSince.map(([cell, since]) => ["ripen:" + cell, since]));
+    if (ledger.queenSince !== null) seen.set("queen", ledger.queenSince);
+    const firstSeen = J.nextFirstSeen(seen, J.waitKeys(state), tick);
+    const demands = J.measureAll(state, { firstSeen, rules: "natural" });
+    const lastJob = new Map(ledger.lastJob);
+    const working = { forage: 0, indoor: 0, nurse: 0, build: 0 };
+    const bees = state.bees.map((bee) => {
+      const job = bee.job ?? null;
+      if (job !== null && busy(bee)) working[job]++;
+      return { id: bee.id, age: tick - bee.bornAt, available: J.available(state, bee), job,
+        jobSince: bee.jobSince ?? 0, lastJob: job ?? lastJob.get(bee.id) ?? null };
+    });
+    const result = J.allocate({ demands, bees, tick, prev: { tick: ledger.at, categories: ledger.categories }, params: p, working });
+    const next = result.next.jobs;
+    const held = [];
+    for (const bee of state.bees) {
+      const entry = next.get(bee.id);
+      bee.job = entry.job;
+      bee.jobSince = entry.jobSince ?? 0;
+      bee.jobDebt = Math.max(0, bee.jobSince + p.minDwellTicks - tick);
+      // A bee back in the reserve before its dwell is over keeps the category it may return to freely.
+      if (bee.job === null && entry.lastJob !== null && bee.jobDebt > 0) held.push([bee.id, entry.lastJob]);
+      else if (bee.job === null) bee.jobDebt = 0;
+    }
+    ledger.at = tick;
+    ledger.categories = result.next.categories;
+    ledger.order = rankJobs(state, J);
+    ledger.lastJob = held;
+    ledger.ripenSince = [...firstSeen].filter(([key]) => key.startsWith("ripen:"))
+      .map(([key, since]) => [Number(key.slice(6)), since]).sort((a, b) => a[0] - b[0]);
+    ledger.queenSince = firstSeen.get("queen") ?? null;
+    return result;
+  }
+
+  // Each category's bees in the controller's stable order (score, then id): the order the per-tick work takes them.
+  function rankJobs(state, J = jobsOf()) {
+    const order = {};
+    for (const name of categoryOrder) {
+      order[name] = state.bees.filter((bee) => bee.job === name)
+        .map((bee) => ({ id: bee.id, key: J.score({ id: bee.id, age: state.tick - bee.bornAt }, name) }))
+        .sort((a, b) => b.key - a.key || a.id - b.id).map((item) => item.id);
+    }
+    return order;
   }
 
   // Bookkeeping after either rule set. It only writes the new v15 fields (stats, ended); no rule reads them.
@@ -1541,13 +1841,41 @@
     return states;
   }
 
-  // GAME-039-0 skeleton, not called by the game: what the switch to the natural rules must do (04 T5). Dates and
-  // seasons stay as they are. Still to be written with the natural rules (039-A/B): bringing in-flight, hauling,
-  // walking and feeding bees to a safe idle state, and the queen's laying state.
+  // The switch to the natural rules (GAME-039-0 skeleton, completed in B-1). Called by tools/sim and tests only,
+  // never by the game. Dates and seasons stay as they are. B-1 ruling D2: nobody is interrupted. The natural rules
+  // share every per-bee phase with the legacy rules, so each bee carries on where it is, cargo and all (nothing is
+  // moved, so nectar, honey and water are conserved), and the queen keeps her laying state. Each bee gets the
+  // category of what it is doing now; idle and indoor sleepers start in the reserve.
+  const phaseJob = Object.freeze({
+    leave: "forage", outbound: "forage", gather: "forage", inbound: "forage", shelter: "forage",
+    store: "indoor", unload: "indoor", receive: "indoor", fan: "indoor",
+  });
+  const jobOfPhase = (bee) => bee.phase === "sleep" ? (bee.sleep?.outside ? "forage" : null)
+    : bee.phase === "haul" ? (bee.haul?.role === "queen" || bee.haul?.role === "larva" ? "nurse" : null)
+    : phaseJob[bee.phase] ?? null;
   function upgradeToNatural(state, overrides) {
     if ((state.rulesVersion ?? rulesVersions.legacy) !== rulesVersions.legacy || state.ended) throw new Error("upgradeToNatural: not a living legacy colony");
     const p = paramsOf().values(overrides);
-    for (const bee of state.bees) Object.assign(bee, beeDefaults, { satiety: p.satiety.max });
+    setNaturalParams(state, overrides);
+    const counts = { forage: 0, indoor: 0, nurse: 0, build: 0 };
+    for (const bee of state.bees) {
+      const job = jobOfPhase(bee);
+      Object.assign(bee, beeDefaults, { satiety: p.satiety.max, job, jobSince: job === null ? 0 : state.tick,
+        jobDebt: job === null ? 0 : p.jobs.minDwellTicks });
+      if (job !== null) counts[job]++;
+    }
+    // The controller starts from today's headcount: its first hour is slew-limited from there, not from zero.
+    state.jobs = {
+      at: state.tick,
+      categories: Object.fromEntries(Object.entries(counts).map(([name, count]) => [name,
+        { work: 0, inflow: 0, desired: count, granted: count, direction: 0, turnedAt: state.tick }])),
+      order: null, lastJob: [], ripenSince: [], queenSince: null,
+    };
+    state.jobs.order = rankJobs(state);
+    for (const key of jobsOf().waitKeys(state)) {
+      if (key === "queen") state.jobs.queenSince = state.tick;
+      else state.jobs.ripenSince.push([Number(key.slice(6)), state.tick]);
+    }
     for (const young of state.brood) Object.assign(young, broodDefaults);
     Object.assign(state.queen, queenDefaults);
     state.resources = { nectar: 0, pollen: 0, bread: state.brood.length * p.transition.breadPerBrood, wax: 0 };
@@ -1608,6 +1936,7 @@
     stamina, isNight, lowAt, staminaOf, fieldCrews, nightNectar, nightFan, workPhases, activityState, sleepsOutside, planTrips,
     rulesVersions, step, naturalDefaults, beeDefaults, broodDefaults, queenDefaults, detectQueenDeath, endGame,
     upgradeToNatural, deriveCellStates, naturalStepCount: () => naturalSteps,
+    setNaturalParams, jobOfPhase, evaluateJobs,
   });
   if (typeof module === "object") module.exports = colony;
   else globalThis.Colony = colony;

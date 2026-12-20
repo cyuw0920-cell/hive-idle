@@ -54,10 +54,16 @@
     Object.freeze({
       name: "forage.nectar", category: "forage",
       // Free store space in single trips (hive-storage summary: capacity − total; one trip = settings.load).
-      measure(state) {
+      // Natural rules (B-1 ruling D1, a transition definition until B-2's supply): no more trips than the flowers
+      // hold now, a flower with any nectar counting as one trip each started load (⌈nectar ÷ load⌉).
+      measure(state, ctx) {
         const { colony, storage } = deps();
         const stock = storage.summary(state);
-        return { count: Math.ceil(Math.max(0, stock.capacity - stock.total) / colony.settings.load), oldestWaitTicks: null, urgency: 300 };
+        const gap = Math.ceil(Math.max(0, stock.capacity - stock.total) / colony.settings.load);
+        if (ctx?.rules !== "natural") return { count: gap, oldestWaitTicks: null, urgency: 300 };
+        let flowers = 0;
+        for (const flower of state.flowers) flowers += Math.ceil(flower.nectar / colony.settings.load);
+        return { count: Math.min(gap, flowers), oldestWaitTicks: null, urgency: 300 };
       },
     }),
     Object.freeze({
@@ -128,8 +134,10 @@
     Object.freeze({
       name: "build.expansion", category: "build",
       // cells.length < maxCells and tick ≥ buildAt. (Legacy expandHive also needs the honey; see the 039-A report.)
-      measure(state) {
+      // Off under the natural rules (B-1 ruling, 07 section 13.4): legacy expansion is a placeholder until D.
+      measure(state, ctx) {
         const { colony } = deps();
+        if (ctx?.rules === "natural") return { count: 0, oldestWaitTicks: null, urgency: 0 };
         const open = state.cells.length < colony.maxCells && state.tick >= state.buildAt;
         return { count: open ? 1 : 0, oldestWaitTicks: open ? state.tick - state.buildAt : null, urgency: open ? 100 : 0 };
       },
