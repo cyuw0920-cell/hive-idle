@@ -303,3 +303,25 @@ test("B-2 E10: under the natural rules advance(N), N × advance(1) and advanceEl
     }
   }
 });
+
+// ---- B-1 leftover fixed in B-2 (09 18.1): state.jobs.lastJob does not depend on the order of state.bees --------------
+test("B-2 18.1: shuffling state.bees before an evaluation leaves state.jobs.lastJob unchanged (lists of 2+ entries)", () => {
+  const state = gradeA("F1");
+  let checked = 0;
+  for (let t = 0; t < 3 * colony.ticksPerDay && checked < 6; t++) {
+    if (jobs.shouldEvaluate(state.tick + 1)) {
+      const plain = structuredClone(state), shuffled = structuredClone(state);
+      // a fixed permutation (reverse, then rotate by 3): no randomness in the test
+      shuffled.bees.reverse();
+      shuffled.bees.push(...shuffled.bees.splice(0, 3));
+      colony.advance(plain, 1);
+      colony.advance(shuffled, 1);
+      if (plain.jobs.lastJob.length >= 2) {
+        assert.deepEqual(shuffled.jobs.lastJob, plain.jobs.lastJob, "tick " + plain.tick);
+        checked++;
+      }
+    }
+    colony.advance(state, 1);
+  }
+  assert.ok(checked >= 3, "evaluations with a lastJob list of 2+ entries: " + checked);
+});

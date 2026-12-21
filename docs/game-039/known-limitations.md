@@ -30,4 +30,6 @@
 | L10 | `forage.nectar` 的 natural 需求是**過渡定義**：儲備比例目標 `⌈max(0, min(⌊capacity × X ÷ 1000⌋ − stock, capacity − stock)) ÷ yield⌉`，`X = forage.reserveTargetPermille`（B-2 工作值 200‰，`calibrated:false`，Owner 2026-12-21 選定）。它**不是**最終的蜂蜜安全儲備規則（與蜂口、育幼、季節、冬季準備有關，尚未建立），也不是黃金值；C／D 之前要被正式規則取代。分母 `storage.summary(state).capacity` 以 `usableSlots` 扣掉育幼用格；B-3 讓花粉與蜂糧占格時，`usableSlots` 必須重新定義（扣掉花粉／蜂糧格），否則比例失真，B-3 必須重驗 X。另：X 讓蜂蜜累積後，佔位的 `expandHive`（蜂蜜夠付費就擴建，屬 D）會比 `ba5a107` 更常觸發 | 已知限制（過渡規則） | `B-2 B0 報告.md` 補充一；`B-2 工作回報.md` | — |
 | L11 | Gate 的 `forage-pulse` 注入（把 6 朵花補滿）自 B-2 起**不適用、不判定**：花朵已退出模擬，注入沒有作用。這是第四版凍結判準唯一的調整，原因是機制被移除，不是為了通過；`gate-b1` 的判定輸出在 `notApplicable` 明列，該組運行的其他判準照判。B-1 的 L5 中「外勤脈衝 S99」一項因此不再判定 | 不適用（09 15.1 #2） | `B-2 工作回報.md` 的 gate.json | — |
 
+**B-1 遺留問題的修正（B-2 順手修、09 第十八節 18.1 接受）**：`state.jobs.lastJob`（評估時回到預備池、停留期未滿的蜂與牠可自由回去的類別）原本照 `state.bees` 的順序排列。蜂陣列順序不同、內容相同的兩個狀態，會存出不同的清單，這是非決定性。`ba5a107` 上可重現：F1 第 4724150 tick。B-1 的順序測試剛好只在清單 ≤ 1 項的 tick 評估，所以沒抓到。B-2 改為依蜂 id 排序（`src/colony.js` `evaluateJobs`，只改 natural 接線，不改 A 控制器）。這不是 B-2 引入的限制，所以不編 L 號。測試：`tests/game-039-b2.test.cjs`「B-2 18.1」，打亂 `state.bees` 後清單不變，且只在 2 項以上的清單上判定；這項測試在 `ba5a107` 會失敗。
+
 **B-3 的重驗義務**：B-3 讓花粉與蜂糧占格時，必須重新定義 `usableSlots` 並重驗 L10 的 X 與 E4／E14。
