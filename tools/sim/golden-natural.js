@@ -3,6 +3,9 @@
 //
 //   node tools/sim/golden-natural.js compare [ticks=48000]   (a) natural against legacy, tick by tick, every start
 //   node tools/sim/golden-natural.js table [--projected]      (c) the natural tables for tests/game-039-natural-golden
+//   node tools/sim/golden-natural.js previous <repo> [ticks=48000] [ids…]
+//                                                              GAME-039-B-2 (09 任務單第七節 1): this natural against
+//                                                              the natural rules of another checkout (B-1: ba5a107)
 //
 // (a) Both rule sets run in lockstep from the same start (natural = upgradeToNatural at the start). Fields that the
 // job allocation cannot touch must stay bit-identical at every tick: tick, weatherStart and the weather phase,
@@ -47,6 +50,35 @@ function compare(id, ticks) {
   return { id, ticks, unaffectedDiffAt, firstDiff };
 }
 
+// B-2 (09 第七節 1): the natural rules of <root> (the B-1 checkout) and of this checkout, in lockstep from the same
+// start. The fields no allocation and no nectar source can touch must be bit-identical at every tick (unaffected);
+// for every other top-level field the first differing tick is listed (sampled every 10 ticks), and for the queen
+// and water the first tick each differs, with the first differing tick of the bees, stores and flowers beside it.
+function comparePrevious(root, id, ticks) {
+  const before = require(root + "/src/colony.js");
+  const beforeStart = require(root + "/tools/sim/lib.js").start;
+  const old = before.upgradeToNatural(beforeStart(id));
+  const nat = natural(id);
+  const firstDiff = {};
+  let unaffectedDiffAt = null;
+  const waterOf = (state) => JSON.stringify(state.bees.map((bee) => [bee.id, bee.heldWater || 0, colony.isWaterTarget(bee.target ?? -1) ? bee.cargo : 0]));
+  const queenOf = (state) => JSON.stringify(state.queen);
+  const watched = { queen: queenOf, water: waterOf };
+  const watchedAt = {};
+  for (let t = 1; t <= ticks; t++) {
+    before.advance(old, 1);
+    colony.advance(nat, 1);
+    if (unaffectedDiffAt === null && unaffected(old) !== unaffected(nat)) unaffectedDiffAt = nat.tick;
+    for (const [name, f] of Object.entries(watched)) if (!(name in watchedAt) && f(old) !== f(nat)) watchedAt[name] = nat.tick;
+    if (t % 10 && t !== ticks) continue;
+    for (const key of Object.keys(nat)) {
+      if (key in firstDiff) continue;
+      if (JSON.stringify(old[key]) !== JSON.stringify(nat[key])) firstDiff[key] = nat.tick;
+    }
+  }
+  return { id, ticks, start: nat.tick - ticks, unaffectedDiffAt, firstDiff, queenAndWater: watchedAt };
+}
+
 function table(hash) {
   const result = {};
   for (const id of startIds) {
@@ -65,7 +97,11 @@ function table(hash) {
 
 if (require.main === module) {
   const [mode, arg] = process.argv.slice(2);
-  if (mode === "compare") {
+  if (mode === "previous") {
+    const ticks = Number(process.argv[4] ?? 48000);
+    const ids = process.argv.slice(5).length ? process.argv.slice(5) : startIds;
+    for (const id of ids) process.stdout.write(JSON.stringify(comparePrevious(require("path").resolve(arg), id, ticks)) + "\n");
+  } else if (mode === "compare") {
     const ticks = Number(arg ?? 48000);
     const ids = process.argv.slice(4).length ? process.argv.slice(4) : startIds;
     for (const id of ids) process.stdout.write(JSON.stringify(compare(id, ticks)) + "\n");
@@ -73,4 +109,4 @@ if (require.main === module) {
     console.log(JSON.stringify(table(process.argv.includes("--projected") ? naturalProjectedHash : naturalHash), null, 1));
   }
 }
-module.exports = { naturalHash, naturalProjectedHash, compare, table, unaffected };
+module.exports = { naturalHash, naturalProjectedHash, compare, comparePrevious, table, unaffected };

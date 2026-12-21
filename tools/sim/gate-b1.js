@@ -314,6 +314,7 @@ function spikes(rows, at) {
 function judge(results) {
   const fails = [];
   const notes = [];
+  const notApplicableRuns = [];
   const fail = (run, what, value) => fails.push({ kind: run.kind, id: run.id, what, value });
   const byKey = new Map(results.map((run) => [run.kind + ":" + run.id + ":" + (run.workers ?? ""), run]));
   for (const run of results) {
@@ -339,7 +340,12 @@ function judge(results) {
       if (run.kind === "overload" && run.overloadDaily && run.overloadDaily.whole > 1) fail(run, "overload whole-span share > 1 seat", run.overloadDaily.whole);
       // b1-design 10.5: an injection of nothing (no free cell for a larva or a batch) is "not injected": listed, not judged.
       const injectedNothing = run.injected && (run.injected.larvae === 0 || run.injected.filled === 0);
-      if (run.burst && !injectedNothing) {
+      // GAME-039-B-2 (09 任務單 15.1 #2): forage-pulse fills the flowers, which no natural rule reads any more, so
+      // the injection has no effect: "not applicable, not judged", as an injection of nothing. The only change to the
+      // frozen fourth version, because the mechanism is gone; the run's other checks are judged as before.
+      const notApplicable = run.kind === "forage-pulse";
+      if (notApplicable) notApplicableRuns.push({ kind: run.kind, id: run.id, what: "not applicable (09 15.1 #2): the flowers are scenery under the natural rules; burst not judged", value: JSON.stringify(run.injected) });
+      if (run.burst && !injectedNothing && !notApplicable) {
         const x = run.burst;
         if (x.fairness.emptyOver1h || x.fairness.droppedToZero) fail(run, "burst fairness / starved", JSON.stringify(x.fairness));
         if (run.kind === "ripen-to-0") {
@@ -387,6 +393,7 @@ function judge(results) {
   const reversal = fails.filter((item) => item.what.startsWith("non-emergency reversals "));
   fails.exceptions = [];
   fails.notes = notes;
+  fails.notApplicable = notApplicableRuns;
   if (reversal.length === 1 && reversal[0].kind !== "baseline" && /^5 \(1 days\)$/.test(reversal[0].value)) {
     fails.exceptions.push(reversal[0]);
     fails.splice(fails.indexOf(reversal[0]), 1);
@@ -425,8 +432,10 @@ async function main() {
   })));
   const results = queue.map((job) => fs.existsSync(fileOf(job)) ? JSON.parse(fs.readFileSync(fileOf(job), "utf8")) : { ...job, missing: true });
   const fails = judge(results);
-  fs.writeFileSync(path.join(outDir, "gate.json"), JSON.stringify({ version: 4, limits, fails, exceptions: fails.exceptions, notes: fails.notes, results }, null, 1));
-  process.stdout.write("runs " + results.length + ", missing " + results.filter((r) => r.missing).length + ", fails " + fails.length + "\n");
+  fs.writeFileSync(path.join(outDir, "gate.json"), JSON.stringify({ version: 4, limits, fails, exceptions: fails.exceptions, notes: fails.notes,
+    notApplicable: fails.notApplicable, results }, null, 1));
+  process.stdout.write("runs " + results.length + ", missing " + results.filter((r) => r.missing).length + ", fails " + fails.length +
+    ", not applicable " + fails.notApplicable.length + " (forage-pulse, 09 15.1 #2)\n");
   for (const item of fails.slice(0, 60)) process.stdout.write(JSON.stringify(item) + "\n");
 }
 

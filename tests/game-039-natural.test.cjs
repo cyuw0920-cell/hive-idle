@@ -16,7 +16,9 @@ test("B-1 D2: the switch keeps every nectar, honey and water unit (carried ones 
   for (const id of ["F1", "F2", "S7", "S2024"]) {
     const before = lib.start(id);
     const after = colony.upgradeToNatural(structuredClone(before));
-    assert.deepEqual(ledger.totals(after), ledger.totals(before), id);
+    // B-2 (09 任務單 3.1, 第九節 4): the flowers are scenery under the natural rules, outside the nectar ledger; they
+    // stay as they were (the key loop below). So the totals are compared without the flowers on both sides.
+    assert.deepEqual(ledger.totals(after, false), ledger.totals(before, false), id);
     assert.deepEqual(after.bees.map(strip), before.bees.map(strip), id + ": no bee is interrupted");
     for (const key of Object.keys(before)) if (!NEW_TOP.includes(key) && key !== "bread" && key !== "stats") {
       if (key === "brood" || key === "queen" || key === "bees") continue; // sparse natural defaults (039-0); bees above
@@ -40,7 +42,17 @@ test("B-1 D2: one tick after the switch, bees on their way keep the legacy phase
       const switched = colony.upgradeToNatural(structuredClone(legacy));
       colony.advance(legacy, 1);
       colony.advance(switched, 1);
-      assert.deepEqual(ledger.totals(switched), ledger.totals(legacy), id + " +" + extra);
+      // B-2: without the flowers (scenery under the natural rules). A trip that finished gathering in this tick took
+      // forageYield from the field under the natural rules, min(load, flower) from its flower under legacy: the
+      // totals differ by exactly that.
+      let picked = 0;
+      pre.bees.forEach((bee, index) => {
+        if (bee.phase === "gather" && !colony.isWaterTarget(bee.target) && switched.bees[index].phase === "inbound") {
+          picked += switched.bees[index].cargo - legacy.bees[index].cargo;
+        }
+      });
+      const [s, l] = [ledger.totals(switched, false), ledger.totals(legacy, false)];
+      assert.deepEqual({ q: s.q - picked, w: s.w }, l, id + " +" + extra);
       pre.bees.forEach((bee, index) => {
         if (bee.phase === "rest" || bee.phase === "fan") return;
         assert.equal(switched.bees[index].phase, legacy.bees[index].phase, id + " +" + extra + " bee " + bee.id + " " + bee.phase);
