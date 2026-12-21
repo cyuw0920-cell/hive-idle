@@ -61,3 +61,35 @@ F1、F2、S42、S2024 各 30 天，對照 `ba5a107`。逐次分類在缺水開�
 - **工作率**：用 `tools/sim/rates-natural.js`，判準同第八節：P 與 399 相差 ≤ 10% 時不需重量，只作資訊。
 
 判準沿用第四版凍結版。任何變體都不會因結果而再調整；結果只寫入工作回報的決策表，不做選擇。
+
+## 四、第二輪變體 V4、V5（09 第十九節 19.2，**跑之前寫定**，2026-12-21）
+
+- **基線**：`game-039-b-2-wip` `4e47412`。
+- **性質**：與第二節相同，只在 scratch 副本裡改，`src/` 不變。
+- **限制**：只動 natural 專用接線，不動 A 控制器、保持／slew、X、正式參數或 E8 判準。
+- **不迭代**：兩者都不過就停，不試第三個。
+
+| # | 名稱 | 改動（只在 scratch 副本） | 預期 |
+|---|---|---|---|
+| V4 | 保留水席位 | 水趟開放條件維持 legacy（存量 ≤ `lowWater`，或已有採水蜂在外）。`advanceWorkersNatural` 在建好外勤候選池（`pools.forage`，閒置、不疲倦的外勤蜂）後，算出這個 tick 可派的花蜜趟數：`nectarSlots = max(0, pools.forage.size − hold)`。`dispatchNatural` 的花蜜分支每派一趟就減 1，到 0 就不派 | 缺水開始時有閒置外勤蜂可派，(iii) 下降，低水下降。風險：花蜜趟變少，E14 與小巢收入可能變差 |
+| V5 | 水需求對齊開放條件 | `forage.water` 在 natural 只在「存量 ≤ `lowWater`，或已有採水蜂在外」時登記，其餘時間 count = 0；開放時照原式補到 `initialWater`，urgency 不變。「已有採水蜂在外」取 `planTripsNatural` 的 `waterCrew`（與派遣同一個值），由 `evaluateJobs` 經 ctx 傳入 | 席位不會在 2/3～1/2 之間被提早分到、再被花蜜趟占用。風險：席位要等缺水才分，(ii) 席位沒到可能增加 |
+
+V4 的保留量 `hold`：
+
+- 公式：`hold = max(0, ⌈max(0, initialWater − 存量) ÷ waterLoad⌉ − waterCrew)`。
+  - 前半段是 `forage.water` 的 count 公式，在當 tick 計算。
+  - 再減去已在外的採水蜂（`planTripsNatural` 的 `waterCrew`）。
+- 為什麼用當 tick 的值：評估一小時一次，用當 tick 的值才不會在存量回升後還留位。
+
+**判準**（照 19.2）
+
+1. 先跑 22 起點、各 2 年的 E8 與 E4。
+   - Gate baseline，判準照第四版。
+   - legacy 跑次沿用 `gate-b2`。
+2. 兩項都過的變體，再跑：
+   - E14（`tools/sim/lowstore.js`）；
+   - Gate 全矩陣（含 baseline S4096、水緊急 S2024 的反轉）；
+   - 缺水歸類（12.1 格式，F1、F2、S42、S2024 各 30 天）；
+   - 工作率（`tools/sim/rates-natural.js`，與 399 相差 ≤ 10% 時不重量）；
+   - 外勤閒置。
+3. 結果只寫進工作回報的決策表，不做選擇。
