@@ -930,6 +930,78 @@
     bee.phase = "inbound";
   }
 
+  // ---- GAME-039-B-2: abstract nectar foraging under the natural rules (09 任務單第三節) ----
+  // The source is unlimited and has no stock: no flower, pool or daily total limits it. One trip brings what
+  // forageYield says; how much a day brings is the result of how many bees forage, how long a trip takes, the
+  // weather, the demand and the store room. state.flowers and nextFlower stay as the flight's geometry and the
+  // scenery only: no natural rule reads flower.nectar, and the natural step never regrows flowers.
+  // forageYield (below, with the natural parameters) is the one interface for "how much one trip takes".
+
+  // planTrips under the natural rules (B0 report section 2): a nectar trip on its way out reserves
+  // forageYield(state, "nectar"), not settings.load, and no flower is claimed. Everything else is planTrips'.
+  function planTripsNatural(state, workers, room, raining, waterStock) {
+    const trips = {
+      room, waterStock, waterCrew: 0, waterReserved: 0,
+      nectarReserved: 0, nextWater: state.tick % waterSites.length,
+    };
+    if (!raining) {
+      const load = forageYield(state, "nectar");
+      const water = forageYield(state, "water");
+      for (const bee of state.bees) {
+        if (bee.phase === "unload") {
+          trips.waterCrew++;
+          trips.waterReserved += bee.cargo;
+          continue;
+        }
+        if (bee.phase === "store") {
+          trips.nectarReserved += bee.cargo;
+          continue;
+        }
+        if (bee.phase === "rest" || bee.phase === "shelter" || bee.phase === "fan" || bee.phase === "haul" || bee.phase === "receive") continue;
+        if (bee.phase === "sleep" && !bee.sleep.outside) continue;
+        const phase = bee.phase === "sleep" ? bee.sleep.resume.phase : bee.phase;
+        if (isWaterTarget(bee.target)) {
+          trips.waterCrew++;
+          trips.waterReserved += phase === "inbound" ? bee.cargo : water;
+        } else if (phase === "inbound") trips.nectarReserved += bee.cargo;
+        else trips.nectarReserved += load;
+      }
+    }
+    trips.desiredWater = initialWater(workers);
+    const urgent = waterStock <= Math.floor(waterCapacity(workers) / 4);
+    trips.maxWaterCrew = Math.ceil(workers / (urgent ? 7 : 12));
+    return trips;
+  }
+
+  // dispatchWorker under the natural rules: the nectar trip goes to state.nextFlower in turn (geometry only, no
+  // chooseFlower) and reserves forageYield. A yield of 0 sends nobody (and leaves target and nextFlower as they are).
+  function dispatchNatural(state, bee, trips, workers) {
+    if ((bee.waterRestUntil ?? 0) <= state.tick && (trips.waterStock <= lowWater(workers) || trips.waterCrew > 0) &&
+        trips.waterStock + trips.waterReserved < trips.desiredWater && trips.waterCrew < trips.maxWaterCrew) {
+      bee.target = flowerSites.length + trips.nextWater;
+      trips.nextWater = (trips.nextWater + 1) % waterSites.length;
+      trips.waterCrew++;
+      trips.waterReserved += forageYield(state, "water");
+    } else {
+      if (trips.room <= trips.nectarReserved) return;
+      const load = forageYield(state, "nectar");
+      if (load <= 0) return;
+      const target = state.nextFlower;
+      trips.nectarReserved += load;
+      state.nextFlower = (target + 1) % flowerSites.length;
+      bee.target = target;
+    }
+    startLeave(state, bee);
+  }
+
+  // gatherCargo under the natural rules: the cargo is forageYield, the flower is neither read nor changed. The
+  // reservation needs no correction: planTripsNatural counted this bee with the same forageYield this tick.
+  // A cargo of 0 comes home empty-handed (deliverCargo's dry-flower path): nothing is unloaded or lost.
+  function gatherNatural(state, bee) {
+    bee.cargo = forageYield(state, isWaterTarget(bee.target) ? "water" : "nectar");
+    bee.phase = "inbound";
+  }
+
   // Water keeps its existing handoff at the old entrance (GAME-035 leaves it for a later round). Nectar now
   // comes in through an entrance and is unloaded into a cell by the bee itself, never thrown away.
   function deliverCargo(state, bee) {
@@ -1197,11 +1269,11 @@
   // take workers only from the idle bees of that category. The per-bee loop is unchanged.
   function advanceWorkersNatural(state, workers, room, raining, capacity, water) {
     updateStamina(state);
-    const trips = planTrips(state, workers, room, raining, water.stock);
+    const trips = planTripsNatural(state, workers, room, raining, water.stock);
     const night = isNight(state.tick);
     // B-1: every game hour the controller sets each bee's category (bee.job); fanners rejoin their category's draw.
     const rebalance = jobsOf().shouldEvaluate(state.tick);
-    if (rebalance) evaluateJobs(state);
+    if (rebalance) evaluateJobs(state, trips);
     const ranks = state.jobs.order;
     const turn = Math.floor(state.tick / 48);
     const openCells = [];
@@ -1383,13 +1455,13 @@
         case "rest":
           if (haulAssign.has(bee.id)) startHaul(state, bee, haulAssign.get(bee.id));
           else if (fanAssign.has(bee.id)) startFan(state, bee, fanAssign.get(bee.id));
-          else if (fieldIds.has(bee.id)) dispatchWorker(state, bee, trips, workers);
+          else if (fieldIds.has(bee.id)) dispatchNatural(state, bee, trips, workers);
           break;
         case "outbound":
           bee.phase = "gather";
           break;
         case "gather":
-          gatherCargo(state, bee, trips);
+          gatherNatural(state, bee);
           break;
         case "shelter":
           delete bee.recall;
@@ -1699,6 +1771,13 @@
     else naturalParams.delete(state);
     return state;
   }
+  // GAME-039-B-2 (09 任務單 3.2): forageYield is the one interface for "how much one trip takes", an integer
+  // 0 … forage.nectarLoad. B-2 returns forage.nectarLoad: no calendar, season or weather is read here. Water returns
+  // colony.waterLoad (4), in the unit of the water rules, not the parameter table's forage.waterLoad (TECH-030).
+  function forageYield(state, resource) {
+    if (resource === "water") return waterLoad;
+    return (naturalParams.get(state) ?? paramsOf().defaults).forage.nectarLoad;
+  }
   // tools/sim's view of each evaluation (the controller's result and the demands it saw). Not saved, never read
   // by a rule: the B-1 gate measures need, reserve and overload from it.
   const naturalObservers = new WeakMap();
@@ -1720,7 +1799,7 @@
     const workers = state.bees.length;
     consumeWater(state, workers);
     const water = advanceWater(state, workers);
-    regrowFlowers(state);
+    // B-2: no regrowFlowers here. The flowers are scenery under the natural rules (09 任務單 3.1).
     const raining = updateWeather(state);
     advanceWorkersNatural(state, workers, room, raining, stock.capacity, water);
     expandHive(state); // a placeholder under the natural rules too: building is GAME-039-D's
@@ -1742,7 +1821,9 @@
   const categoryOrder = ["forage", "indoor", "nurse"];
 
   // Once a game hour: measure the demands, run the controller, write bee.job / jobSince / jobDebt and state.jobs.
-  function evaluateJobs(state) {
+  // B-2: forage.nectar counts the nectar already on its way in as planTripsNatural reserves it this tick (trips,
+  // passed by advanceWorkersNatural). A call from outside the step (tools/sim, tests) plans the same trips itself.
+  function evaluateJobs(state, trips) {
     const J = jobsOf();
     const p = jobsParams(state);
     const tick = state.tick;
@@ -1750,7 +1831,11 @@
     const seen = new Map(ledger.ripenSince.map(([cell, since]) => ["ripen:" + cell, since]));
     if (ledger.queenSince !== null) seen.set("queen", ledger.queenSince);
     const firstSeen = J.nextFirstSeen(seen, J.waitKeys(state), tick);
-    const demands = J.measureAll(state, { firstSeen, rules: "natural" });
+    const plan = trips ?? planTripsNatural(state, state.bees.length, 0,
+      weather.phase(weather.position(tick, state.weatherStart)) === "rainy", waterStock(state));
+    const forage = (naturalParams.get(state) ?? paramsOf().defaults).forage;
+    const demands = J.measureAll(state, { firstSeen, rules: "natural", nectarReserved: plan.nectarReserved,
+      nectarYield: forageYield(state, "nectar"), reserveTargetPermille: forage.reserveTargetPermille });
     const lastJob = new Map(ledger.lastJob);
     const working = { forage: 0, indoor: 0, nurse: 0, build: 0 };
     const bees = state.bees.map((bee) => {
@@ -1777,7 +1862,9 @@
     ledger.at = tick;
     ledger.categories = result.next.categories;
     ledger.order = rankJobs(state, J);
-    ledger.lastJob = held;
+    // B-2 (found in passing): by bee id, so the saved list does not depend on the order of state.bees (it held in
+    // ba5a107 only while the list had at most one entry; the B-1 order test happened to evaluate at such a tick).
+    ledger.lastJob = held.sort((a, b) => a[0] - b[0]);
     ledger.ripenSince = [...firstSeen].filter(([key]) => key.startsWith("ripen:"))
       .map(([key, since]) => [Number(key.slice(6)), since]).sort((a, b) => a[0] - b[0]);
     ledger.queenSince = firstSeen.get("queen") ?? null;
@@ -1951,7 +2038,7 @@
     lifeDraw, foragePreference, fieldBudget, interiorTravel, restingIn, validRest, haulTravel, migrateCombWalk, combMotion: comb.motion, seatQuotas,
     routeDistance, migrateEntrances, validTrip, maxCargo, unloadNectar, tripSites,
     stamina, isNight, lowAt, staminaOf, fieldCrews, nightNectar, nightFan, workPhases, activityState, sleepsOutside, planTrips,
-    rulesVersions, step, naturalDefaults, beeDefaults, broodDefaults, queenDefaults, detectQueenDeath, endGame,
+    rulesVersions, step, naturalDefaults, forageYield, planTripsNatural, beeDefaults, broodDefaults, queenDefaults, detectQueenDeath, endGame,
     upgradeToNatural, deriveCellStates, naturalStepCount: () => naturalSteps,
     setNaturalParams, observeNatural, jobOfPhase, evaluateJobs,
   });

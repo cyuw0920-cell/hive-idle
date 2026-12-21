@@ -41,10 +41,13 @@
       weakGraceTicks: draft(2 * day, "tick", "衰弱後到餓死的緩衝"),
     }),
     forage: Object.freeze({
-      nectarLoad: draft(6, "unit", "03 B：每趟只帶一種資源，max 6"),
+      nectarLoad: draft(6, "unit", "03 B：每趟只帶一種資源，max 6。B-2：forageYield 花蜜的上限與現值（不讀日曆、季節、天氣）；須 ≤ colony.settings.load（存檔的 cargo 上限）"),
       pollenLoad: draft(6, "unit"),
-      waterLoad: draft(6, "unit"),
+      waterLoad: draft(6, "unit", "未使用：水的規則與 forageYield 水 用 colony.waterLoad（4）；兩者不一致見 TECH-030"),
       tripTicks: draft(135, "tick", "01：12～15 秒／趟"),
+      // GAME-039-B-2 (09 任務單 3.3 third version, 第十七節): the natural forage.nectar demand's reserve target.
+      reserveTargetPermille: entry(200, "permille of storage.summary capacity", false,
+        "B-2 工作值，Owner 2026-12-21 自 B0 補充一的 7 個候選選定（09 第十七節）。過渡需求的儲備比例目標，不是最終蜂蜜安全儲備、不是黃金值；B-3（花粉、蜂糧占格）須重驗分母，C／D 前由正式安全儲備規則取代（known-limitations L10）"),
     }),
     resources: Object.freeze({
       breadPerPollen: draft(1, "unit", "花粉 → 蜂糧"),
@@ -106,8 +109,8 @@
       // Items one bee finishes per game hour, by demand source (a category's sources differ up to 37×).
       // null: no rate can be derived yet; the controller then gives such a source one seat per pending item.
       workPerBee: Object.freeze({
-        "forage.nectar": entry(351, "milli-trip per bee-hour", false,
-          "B-1 R2 legacy 逐趟實測（30 天，leave 到卸貨／入庫結束，含巢內行走、等待與庇護）：F1 368、F2 438、S7 385、S2024 351；中位數 376 與原值 785（由步驟 tick 推導、未含行走）差 2.09 倍 > 2，依 07 任務單 15.3 改值，取最慢值 351（同 R2）；2.09，邊界值，B-2 重訂（07 任務單 16.4）"),
+        "forage.nectar": entry(399, "milli-trip per bee-hour", false,
+          "B-2 依 09 任務單第八節重訂（tools/sim/rates-natural.js：natural 路徑、儲備比例需求 200‰、A 級起點 F1、F2、S7、S2024、S1、S42、S99 各 30 天，leave 到回到非外勤工作，含巢內行走、等待、避雨與野外睡眠）：F1 359、F2 423、S7 395、S2024 363、S1 439、S42 426、S99 417；排除帶蜜等待 > 1 小時的趟次（0%）後蜂時加權 P = 399，與 351 差 13.7% > 10%，依預先登記判準改為 P。先前：B-1 R2 legacy 實測取最慢值 351（07 任務單 15.3、16.4）"),
         "forage.water": entry(664, "milli-trip per bee-hour", false,
           "由 legacy 時間常數推導：3 處水源 phaseTicks(outbound+inbound) 平均 51.3 + 取水 16 + receiveTicks 8 = 75.3 tick／趟 → 50÷75.3；未含等待接水，B 校準"),
         "indoor.ripen": entry(167, "milli-cell per bee-hour", false,

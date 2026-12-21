@@ -53,18 +53,34 @@
   const sources = Object.freeze([
     Object.freeze({
       name: "forage.nectar", category: "forage",
-      // Free store space in single trips (hive-storage summary: capacity − total; one trip = settings.load).
-      // Natural rules (B-1 ruling D1, a transition definition until B-2's supply): no more trips than the flowers
-      // hold now, in whole loads (⌊nectar ÷ load⌋). ⌈⌉ was measured too; the registered rule of 07 15.5 chose ⌊⌋
-      // (forage-job idle share 36 % with ⌈⌉ against 24 % with ⌊⌋; nectar income 99.6 % of legacy).
+      // Legacy (the shadow): free store space in single trips (hive-storage summary: capacity − total; one trip =
+      // settings.load).
+      // Natural rules (GAME-039-B-2, 09 任務單 3.3 third version): the gap to a reserve target, in trips.
+      //   capacity = storage.summary(state).capacity (usable store slots × cellCapacity: brood cells already out)
+      //   stock    = summary.total (honey + unripe nectar) + the nectar on its way in (ctx.nectarReserved: what
+      //              planTripsNatural reserves this tick: carried in store, inbound cargo, a yield per trip out)
+      //   target   = ⌊capacity × forage.reserveTargetPermille ÷ 1000⌋
+      //   count    = ⌈max(0, min(target − stock, capacity − stock)) ÷ yield⌉; 0 when forageYield ≤ 0
+      // A TRANSITION definition, not the natural rules' final product rule: the honey safety reserve (colony size,
+      // brood, season, winter) does not exist yet and replaces this before C/D. reserveTargetPermille is a working
+      // value (calibrated: false), never a golden one; B-3 must redefine the usable slots once pollen and bread take
+      // cells (docs/game-039/known-limitations.md L10). Not a daily or hourly limit on nectar.
       measure(state, ctx) {
         const { colony, storage } = deps();
         const stock = storage.summary(state);
-        const gap = Math.ceil(Math.max(0, stock.capacity - stock.total) / colony.settings.load);
-        if (ctx?.rules !== "natural") return { count: gap, oldestWaitTicks: null, urgency: 300 };
-        let flowers = 0;
-        for (const flower of state.flowers) flowers += Math.floor(flower.nectar / colony.settings.load);
-        return { count: Math.min(gap, flowers), oldestWaitTicks: null, urgency: 300 };
+        if (ctx?.rules !== "natural") {
+          const gap = Math.ceil(Math.max(0, stock.capacity - stock.total) / colony.settings.load);
+          return { count: gap, oldestWaitTicks: null, urgency: 300 };
+        }
+        const reserved = ctx.nectarReserved, load = ctx.nectarYield, permille = ctx.reserveTargetPermille;
+        if (!Number.isSafeInteger(reserved) || !Number.isSafeInteger(load) || !Number.isSafeInteger(permille)) {
+          throw new Error("colony-jobs: forage.nectar under the natural rules needs nectarReserved, nectarYield and reserveTargetPermille");
+        }
+        if (load <= 0) return { count: 0, oldestWaitTicks: null, urgency: 300 };
+        const held = stock.total + reserved;
+        const target = Math.floor(stock.capacity * permille / 1000);
+        const gap = Math.max(0, Math.min(target - held, stock.capacity - held));
+        return { count: Math.ceil(gap / load), oldestWaitTicks: null, urgency: 300 };
       },
     }),
     Object.freeze({
