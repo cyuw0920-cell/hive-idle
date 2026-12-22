@@ -59,6 +59,8 @@ function gradeA(id) {
 }
 
 // ---- injections (B0 report table 4), each an explicit operation on the state at gate.stepHour ----------------
+// GAME-039-B-3 (17.2): the two pollen injections repeat at the start of each of their first sustainedHours hours.
+const sustainedHours = Object.freeze({ "forage-pollen": 12, "indoor-bread": 12 });
 function freeStoreCells(state) {
   const out = [];
   for (let i = 0; i < state.cells.length; i++) if (!state.stores[i] && storage.roomAt(state, i) === storage.cellCapacity) out.push(i);
@@ -100,21 +102,24 @@ const injections = Object.freeze({
     for (const flower of state.flowers) { added += colony.settings.flowerCapacity - flower.nectar; flower.nectar = colony.settings.flowerCapacity; }
     return { flowerNectarAdded: added };
   },
-  // GAME-039-B-3 (10 任務單 E7): the pollen store emptied (raw, curing and bread to 0): a forage.pollen burst. The
-  // removed amount is returned; legacy has no store (null: not injected).
-  "forage-pollen": (state) => {
+  // GAME-039-B-3 (10 任務單 17.2, b3-design 13.1): sustained for sustainedHours game hours, one step at the start of
+  // each hour from the injection on; acc carries the totals across the steps (legacy has no store: null).
+  // forage-pollen: the test consumer at 6 bee bread an hour (taken down to 0; the shortfall is listed).
+  "forage-pollen": (state, acc = { breadTaken: 0, notTaken: 0, hours: 0 }) => {
     const p = state.pollenStore;
     if (!p) return null;
-    const removed = p.pollen + p.bread + p.curing.reduce((sum, c) => sum + c.amount, 0);
-    Object.assign(p, { pollen: 0, curing: [], bread: 0 });
-    return { pollenRemoved: removed };
+    const take = Math.min(6, p.bread);
+    p.bread -= take;
+    acc.breadTaken += take; acc.notTaken += 6 - take; acc.hours++;
+    return acc;
   },
-  // GAME-039-B-3 (E7): raw pollen added up to the R2 target, within the room left: an indoor.bread burst.
-  "indoor-bread": (state) => {
+  // indoor-bread: 24 raw pollen an hour, within the room (pollenRoom); what does not fit is not added and listed.
+  "indoor-bread": (state, acc = { pollenAdded: 0, notInjected: 0, hours: 0, filled: 0 }) => {
     if (!state.pollenStore) return null;
-    const added = Math.max(0, Math.min(colony.pollenTarget(state), colony.pollenRoom(state)));
-    state.pollenStore.pollen += added;
-    return { pollenAdded: added, filled: added };
+    const add = Math.max(0, Math.min(24, colony.pollenRoom(state)));
+    state.pollenStore.pollen += add;
+    acc.pollenAdded += add; acc.notInjected += 24 - add; acc.hours++; acc.filled = acc.pollenAdded;
+    return acc;
   },
   // Honey down to 5 % of its total, taken from the fullest cells first (by amount, then index: deterministic).
   starvation: (state) => {
@@ -164,7 +169,7 @@ function run(start, options = {}) {
   const consumer = consumers.parse(options.consumer ?? process.env.SIM_CONSUMER);
   const [noiseAt, noiseHoney] = String(options.noise ?? process.env.SIM_NOISE ?? "0:0").split(":").map(Number);
   const pe = { pollenIn: 0, fieldTicks: 0, pollenFieldTicks: 0, pollenTrips: 0, processes: 0, processTicks: 0, consumed: 0, shortHours: 0,
-    hourRatios: [], zeroBreadHours: 0, bad: 0, counts: [], dayNectarTrips: 0, zeroNectarDays: 0 };
+    hourRatios: [], zeroBreadHours: 0, bad: 0, counts: [], dayNectarTrips: 0, zeroNectarDays: 0, overBoundHours: 0, maxOverBound: null };
   const state = start;
   if (natural && state.rulesVersion !== 2) colony.upgradeToNatural(state, overrides);
   else if (natural && overrides) colony.setNaturalParams(state, overrides);
@@ -229,6 +234,8 @@ function run(start, options = {}) {
       if (h + 1 === gate.stepHour) { // the injection lands right after the row of hour stepHour − 1
         if (stepOverrides) colony.setNaturalParams(state, stepOverrides);
         if (inject && inject !== "nurse-emergency") injected = { ...injections[inject](state), hour: gate.stepHour };
+      } else if (inject && injected && h + 1 > gate.stepHour && h + 1 < gate.stepHour + (sustainedHours[inject] ?? 1)) {
+        injections[inject](state, injected); // GAME-039-B-3 17.2: the next hourly step of a sustained injection
       }
     } else if (!natural && (tick - startTick) % hour === 0) {
       const h = Math.floor((tick - startTick) / hour);
@@ -242,6 +249,10 @@ function run(start, options = {}) {
         const p = state.pollenStore, held = colony.pollenHeld(state), target = colony.pollenTarget(state);
         if (!Number.isSafeInteger(held) || p.pollen < 0 || p.bread < 0 || p.curing.some((c) => !(c.amount > 0))) pe.bad++;
         pe.hourRatios.push(target > 0 ? held / target : 0);
+        // 17.3 (b3-design 13.3): the structural bound of ⌈gap ÷ load⌉, this hour's target + one trip's load − 1
+        const over = held - (target + colony.forageYield(state, "pollen") - 1);
+        if (over > 0) pe.overBoundHours++;
+        if (pe.maxOverBound === null || over > pe.maxOverBound) pe.maxOverBound = over;
         if (p.bread === 0) pe.zeroBreadHours++;
       }
       const honey = storage.summary(state).honey;
@@ -300,7 +311,7 @@ function pollenEconomy(state, pe, consumer, days) {
     ratioMedian: +(sorted[sorted.length >> 1] ?? 0).toFixed(4), ratioMax: +(sorted[sorted.length - 1] ?? 0).toFixed(4),
     ratioYear1: +mean(r.slice(0, year)).toFixed(4), ratioYear2: +mean(r.slice(year, 2 * year)).toFixed(4),
     zeroBreadHours: pe.zeroBreadHours, pollenFieldShare: +(pe.pollenFieldTicks / Math.max(1, pe.fieldTicks)).toFixed(4),
-    zeroNectarTripDays: pe.zeroNectarDays, badHours: pe.bad,
+    zeroNectarTripDays: pe.zeroNectarDays, badHours: pe.bad, overBoundHours: pe.overBoundHours, maxOverBound: pe.maxOverBound,
     countMax: Math.max(0, ...pe.counts), countCap: load > 0 ? Math.ceil(target / load) : 0, countReversalsMaxPerDay: Math.max(worst, dayRev),
     pollenInPerDay: +(pe.pollenIn / days).toFixed(2), pollenTripsPerDay: +(pe.pollenTrips / days).toFixed(2),
     processesPerDay: +(pe.processes / days).toFixed(2), processBeeHoursPerDay: +(pe.processTicks / hour / days).toFixed(2),
@@ -465,4 +476,4 @@ function chooseK(makeStart, [lo, hi], maxK = 40) {
   return { k: null, ratio: null, tried };
 }
 
-module.exports = { gate, warmUp, gradeA, injections, run, chooseK, workDivided, ratio, categories };
+module.exports = { gate, warmUp, gradeA, injections, sustainedHours, run, chooseK, workDivided, ratio, categories };

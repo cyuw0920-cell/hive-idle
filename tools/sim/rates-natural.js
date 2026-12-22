@@ -13,9 +13,9 @@
 // 1000 × Σ trips ÷ Σ bee-hours (milli-trip per bee-hour). Judged as registered (第八節 3): |P − 351| ÷ 351 ≤ 10 %
 // keeps 351, otherwise round(P). forage.water (664) is only reported (3.6).
 // GAME-039-B-3 (10 任務單 16.3): pollen trips (bee.cargoKind "pollen" at any tick of the trip) are counted apart, by
-// the same method (forage.pollen: B0 399, measured and set to 565 in B1); nectar trips against 399 (B-2's value). Processing (indoor.bread):
+// the same method (forage.pollen against 399, the B0 value kept: 10 任務單 17.4); nectar trips against 399 (B-2's value). Processing (indoor.bread):
 // a process runs from the tick a bee enters "process" to the tick it leaves it (sleep included, as for trips);
-// rate = 1000 × processes ÷ bee-hours (B0 2000, set to 3333 in B1). Each is judged |P − value| ÷ value ≤ 10 %.
+// rate = 1000 × processes ÷ bee-hours, against 2000 (kept, 17.4). Each is reported |P − value| ÷ value; for these two it is information only in B-3 (17.4, L17).
 const fs = require("fs");
 const { fork } = require("child_process");
 
@@ -71,7 +71,7 @@ function judge(rows) {
   return { P, Pall: Math.round(1000 * all.n / all.h), ratioTo351: +(P / 351).toFixed(3), within10: within, value: within ? 351 : P,
     water, waterRatioTo664: +(water / 664).toFixed(3), waterWithin2x: water <= 2 * 664 && water >= 664 / 2,
     b3: { nectar: { P, value: 399, ratio: +(P / 399).toFixed(3), within10: Math.abs(P - 399) / 399 <= 0.10 },
-      pollen: pooled("pollenTrips", "pollenBeeHours", 565), bread: pooled("processes", "processBeeHours", 3333) } };
+      pollen: pooled("pollenTrips", "pollenBeeHours", 399), bread: pooled("processes", "processBeeHours", 2000) } };
 }
 
 async function main() {
