@@ -86,6 +86,7 @@ function runJob(job) {
     out.economy = r.economy;
     out.injected = r.injected;
     out.metrics = r.metrics;
+    if (r.reversalDays) out.reversalDays = r.reversalDays; // 18.3 (b3-design 14.2), SIM_REVERSAL_DAYS only
     if (r.rows.length > N.gate.stepHour + 120) {
       const at = r.injected?.hour ?? N.gate.stepHour;
       out.ratioAfterStep = N.ratio(r.rows, N.gate.stepHour + 72, N.gate.stepHour + 120);
@@ -93,6 +94,11 @@ function runJob(job) {
       const affected = { "ripen-x2": "indoor", "ripen-x4": "indoor", "ripen-to-0": "indoor", "forage-pulse": "forage", "nurse-burst": "nurse",
         "forage-pollen": "forage", "indoor-bread": "indoor" }[job.kind];
       if (affected) out.burst = burst(r.rows, at, affected, job.kind === "ripen-to-0");
+      if (N.sustainedHours[job.kind]) { // 18.2 (b3-design 14.1): reaction (甲) and supply (乙)
+        out.pollenHours = r.pollenHours;
+        out.sustained = sustained(r.rows, at, affected, job.kind, r.pollenHours, r.economy, N.sustainedHours[job.kind]);
+        out.sustained.ledger = sustainedLedger(N, job);
+      }
       const urgent = { "nurse-emergency": "nurse", "water-emergency": "forage" }[job.kind];
       if (urgent) out.emergencyCheck = emergency(r.rows, at, urgent, job.kind === "nurse-emergency" ? "nurse.larva" : null);
       if (job.kind === "overload") out.overloadDaily = overloadDaily(r.rows, at);
@@ -239,6 +245,82 @@ function burst(rows, at, name, drop) {
   return out;
 }
 
+// GAME-039-B-3 18.2 (b3-design 14.1): the two sustained injections. T0 = at, T1 = at + span. 甲 reaction, 乙 supply.
+function sustained(rows, at, name, kind, hours, economy, span) {
+  const T1 = at + span;
+  const before = meanOf(rows, at - 24, at, (row) => row.granted[name]);
+  const out = { category: name, T0: at, T1, before: +before.toFixed(2) };
+  let rise = null;
+  for (let h = at; h < at + 24 && h < rows.length; h++) if (rows[h].granted[name] >= before + 1) { rise = h - at; break; }
+  out.a1 = { firstRiseHours: rise, pass: rise !== null };
+  let back = null;
+  for (let h = T1; h <= T1 + 12 && h < rows.length; h++) if (Math.abs(rows[h].granted[name] - before) <= 1) { back = h - T1; break; }
+  out.a2a = { backHours: back, pass: back !== null };
+  let sign = 0;
+  const byDay = {};
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i], prev = rows[i - 1];
+    const s = Math.sign(row.desired[name] - prev.desired[name]);
+    if (s && sign && s !== sign && !row.emergency.includes(name) && row.h >= T1) { const d = Math.floor(row.h / 24); byDay[d] = (byDay[d] ?? 0) + 1; }
+    if (s) sign = s;
+  }
+  const maxDay = Math.max(0, ...Object.values(byDay));
+  out.a2b = { maxPerDayFromT1: maxDay, pass: maxDay <= limits.reversalsPerDay };
+  const at_ = (h) => hours.find((x) => x.h === h);
+  const ratioAt = (h) => at_(h)?.ratio ?? null;
+  out.injected = null;
+  if (kind === "forage-pollen") {
+    const s0 = at_(at), s1 = at_(T1);
+    const fetched = s1 && s0 ? s1.pollenIn - s0.pollenIn : null;
+    let below = null;
+    for (const x of hours) if (x.h >= at && x.ratio < 0.85) { below = x.h - at; break; }
+    let rec = null;
+    for (let h = T1; h <= T1 + 12; h++) {
+      if (!(ratioAt(h) >= 0.85)) continue;
+      let ok = true;
+      for (let k = h; k <= T1 + 24; k++) if (!(ratioAt(k) >= 0.85)) { ok = false; break; }
+      if (ok) { rec = h - T1; break; }
+    }
+    const win = hours.filter((x) => x.h >= at && x.h <= T1 + 24);
+    out.b = { fetched, unmet72: fetched === null ? null : 72 - fetched, ratioT1: ratioAt(T1), firstBelow085Hours: below,
+      recoverHoursFromT1: rec, zeroBreadHours: win.filter((x) => x.bread === 0).length,
+      nectarFieldMinInWindow: Math.min(...win.map((x) => x.nectarField)) };
+    out.b1 = { pass: rec !== null };
+  } else {
+    const s1 = at_(T1);
+    let le6 = null, zero = null;
+    for (const x of hours) if (x.h >= T1) { if (le6 === null && x.raw <= 6) le6 = x.h - T1; if (zero === null && x.raw === 0) { zero = x.h - T1; break; } }
+    const endH = zero === null ? T1 + 24 : T1 + zero;
+    const p0 = at_(at), p1 = at_(endH);
+    const win = hours.filter((x) => x.h >= at && x.h <= T1 + 24);
+    out.b = { backlogT1: s1?.raw ?? null, rawBefore: at_(at - 1)?.raw ?? null, le6HoursFromT1: le6, zeroHoursFromT1: zero,
+      processHoneyToClear: p0 && p1 ? p1.processes - p0.processes : null, ratioMin: Math.min(...win.map((x) => x.ratio)), ratioMax: Math.max(...win.map((x) => x.ratio)),
+      nectarFieldMinInWindow: Math.min(...win.map((x) => x.nectarField)) };
+    out.b2 = { pass: le6 !== null && le6 <= 12 };
+  }
+  out.b3 = { extinctAtDay: economy.extinctAtDay, zeroNectarTripDays: economy.pollen?.zeroNectarTripDays ?? null };
+  out.b3.pass = economy.extinctAtDay === null && out.b3.zeroNectarTripDays === 0; // the ledger is added by runJob
+  return out;
+}
+
+// 18.2 乙3: the E1 ledger from the injection on for 36 hours, the injection applied by ledger.check's inject option.
+function sustainedLedger(N, job) {
+  const ledger = require("./ledger.js");
+  const colony = require("../../src/colony.js");
+  const state = N.run(N.gradeA(job.id).state, { hours: N.gate.stepHour }).state;
+  const span = N.sustainedHours[job.kind];
+  let acc;
+  const inject = (s, i) => {
+    if (i % 50 || i / 50 >= span) return 0;
+    const before = acc ? { ...acc } : null;
+    acc = N.injections[job.kind](s, acc);
+    if (!acc) return 0;
+    return job.kind === "forage-pollen" ? -(acc.breadTaken - (before?.breadTaken ?? 0)) : acc.pollenAdded - (before?.pollenAdded ?? 0);
+  };
+  const mismatch = ledger.check(state, 36 * 50, {}, { inject });
+  return { mismatch, injected: acc ?? null, rulesVersion: state.rulesVersion === colony.rulesVersions.natural ? "natural" : "legacy" };
+}
+
 // 18.5: the first emergency hour of the category (for the nurse: proven by nurse.larva at urgency ≥ 850).
 function emergency(rows, at, name, source) {
   let e = null;
@@ -346,7 +428,17 @@ function judge(results) {
       // frozen fourth version, because the mechanism is gone; the run's other checks are judged as before.
       const notApplicable = run.kind === "forage-pulse";
       if (notApplicable) notApplicableRuns.push({ kind: run.kind, id: run.id, what: "not applicable (09 15.1 #2): the flowers are scenery under the natural rules; burst not judged", value: JSON.stringify(run.injected) });
-      if (run.burst && !injectedNothing && !notApplicable) {
+      if (run.sustained) { // 18.2 (b3-design 14.1): 甲, 乙 and tracking5 replace the burst criteria for these two
+        const x = run.sustained;
+        if (!x.a1.pass) fail(run, "sustained 甲1 first rise > T0+24 " + x.category, null);
+        if (!x.a2a.pass) fail(run, "sustained 甲2 not back within T1+12 " + x.category, null);
+        if (!x.a2b.pass) fail(run, "sustained 甲2 reversals/day after T1 " + x.category, x.a2b.maxPerDayFromT1);
+        if (run.burst && !run.burst.tracking5) fail(run, "burst day-5 granted vs need " + x.category, run.burst.day5Mean + " vs " + run.burst.day5Need);
+        if (x.b1 && !x.b1.pass) fail(run, "sustained 乙1 stock not back ≥ 0.85", JSON.stringify(x.b));
+        if (x.b2 && !x.b2.pass) fail(run, "sustained 乙2 backlog > 6 at T1+12", JSON.stringify(x.b));
+        if (!x.b3.pass) fail(run, "sustained 乙3 extinct / zero-nectar days", JSON.stringify(x.b3));
+        if (x.ledger.mismatch) fail(run, "sustained 乙3 ledger", JSON.stringify(x.ledger.mismatch));
+      } else if (run.burst && !injectedNothing && !notApplicable) {
         const x = run.burst;
         if (x.fairness.emptyOver1h || x.fairness.droppedToZero) fail(run, "burst fairness / starved", JSON.stringify(x.fairness));
         if (run.kind === "ripen-to-0") {

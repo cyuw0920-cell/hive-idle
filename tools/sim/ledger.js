@@ -121,11 +121,20 @@ function expectations(before, after) {
 }
 
 // options.consumer: a consumer spec ("N/H") run after every tick, as tools/sim/natural.js does; its take is expected.
+// options.inject (18.2, b3-design 14.1): (state, i) → the change of P it made, called before tick i; P must move by it.
 function check(state, ticks, stats = {}, options = {}) {
   stats.trips ??= 0; stats.taken ??= 0; stats.yieldSum ??= 0; stats.pollenTrips ??= 0; stats.processes ??= 0; stats.consumed ??= 0;
   const consumer = consumers.parse(options.consumer), startTick = options.startTick ?? state.tick;
   let now = { ...totals(state), p: pollenTotal(state) };
   for (let i = 0; i < ticks && !state.ended; i++) {
+    if (options.inject) {
+      const delta = options.inject(state, i) || 0;
+      if (delta) {
+        const p = pollenTotal(state);
+        if (p - now.p !== delta) return { tick: state.tick, injectDelta: delta, dp: p - now.p };
+        now = { ...totals(state), p };
+      }
+    }
     const before = structuredClone(state);
     colony.advance(state, 1);
     const eaten = isNatural(state) ? consumers.step(state, consumer, startTick).taken : 0;

@@ -168,11 +168,18 @@ function run(start, options = {}) {
   // SIM_NOISE "t:n": take n honey through storage.spend once, after the t-th tick of the run).
   const consumer = consumers.parse(options.consumer ?? process.env.SIM_CONSUMER);
   const [noiseAt, noiseHoney] = String(options.noise ?? process.env.SIM_NOISE ?? "0:0").split(":").map(Number);
+  // GAME-039-B-3 18.4 (b3-design 14.3) diagnostic switches, tools/sim only, never a candidate: SIM_DIAG
+  // "process-honey-refund" gives each process's honey back after it is spent (the honey gate of a process is kept);
+  // "no-pollen-forage" sets pollen.perBrood 0 at the switch (no pollen target: no pollen demand, no pollen trip).
+  const diag = String(options.diag ?? process.env.SIM_DIAG ?? "");
+  const diagRefund = { refunded: 0, missed: 0 };
+  const startOverrides = diag === "no-pollen-forage" ? { ...overrides, pollen: { ...overrides?.pollen, perBrood: 0 } } : overrides;
+  const pollenHours = [];
   const pe = { pollenIn: 0, fieldTicks: 0, pollenFieldTicks: 0, pollenTrips: 0, processes: 0, processTicks: 0, consumed: 0, shortHours: 0,
     hourRatios: [], zeroBreadHours: 0, bad: 0, counts: [], dayNectarTrips: 0, zeroNectarDays: 0, overBoundHours: 0, maxOverBound: null };
   const state = start;
-  if (natural && state.rulesVersion !== 2) colony.upgradeToNatural(state, overrides);
-  else if (natural && overrides) colony.setNaturalParams(state, overrides);
+  if (natural && state.rulesVersion !== 2) colony.upgradeToNatural(state, startOverrides);
+  else if (natural && startOverrides) colony.setNaturalParams(state, startOverrides);
   const rows = [];
   const acc = plant.newMetrics({ name: options.name ?? "natural", group: inject ? "step" : "natural" });
   let lastJobs = null;
@@ -201,7 +208,7 @@ function run(start, options = {}) {
     const stock = colony.waterStock(state);
     if (stock < colony.lowWater(state.bees.length)) econ.lowWaterTicks++;
     if (natural && state.pollenStore) {
-      for (const c of state.pollenStore.curing) if (c.until === tick + cureTicks) pe.processes++;
+      for (const c of state.pollenStore.curing) if (c.until === tick + cureTicks) { pe.processes++; if (diag === "process-honey-refund") refundHoney(state, diagRefund); }
     }
     for (const bee of state.bees) {
       const before = cargo.get(bee.id);
@@ -254,6 +261,9 @@ function run(start, options = {}) {
         if (over > 0) pe.overBoundHours++;
         if (pe.maxOverBound === null || over > pe.maxOverBound) pe.maxOverBound = over;
         if (p.bread === 0) pe.zeroBreadHours++;
+        // 18.2 (b3-design 14.1): hourly pollen samples around a sustained injection (T0 − 24 … T0 + 60)
+        const hh = (tick - startTick) / hour;
+        if (sustainedHours[inject] && hh >= gate.stepHour - 24 && hh <= gate.stepHour + 60) pollenHours.push(pollenSample(state, hh, rows.length, pe, held, target));
       }
       const honey = storage.summary(state).honey;
       econ.honeyHours++; econ.honeySum += honey; if (!honey) econ.honeyZeroHours++;
@@ -286,8 +296,65 @@ function run(start, options = {}) {
     waterTimeoutsPerDay: +(econ.waterTimeouts / days).toFixed(3), lowWaterHoursPerDay: +(econ.lowWaterTicks / hour / days).toFixed(3),
   };
   if (natural && state.pollenStore) economy.pollen = pollenEconomy(state, pe, consumer, days);
+  if (diag) economy.diag = { switch: diag, ...(diag === "process-honey-refund" ? diagRefund : {}) };
   const metrics = natural ? finishNatural(acc, rows) : null;
-  return { state, rows: natural ? rows : null, metrics, economy, daily, injected };
+  const out = { state, rows: natural ? rows : null, metrics, economy, daily, injected };
+  if (pollenHours.length) out.pollenHours = pollenHours;
+  if (natural && process.env.SIM_REVERSAL_DAYS) out.reversalDays = reversalDays(rows); // 18.3 (b3-design 14.2)
+  return out;
+}
+
+// 18.4 (b3-design 14.3) diagnostic: one process's honey back into the first store with room for it.
+const honeyPerProcess = require("../../src/colony-params.js").defaults.pollen.honeyPerProcess;
+function refundHoney(state, out) {
+  for (let i = 0; i < state.stores.length; i++) {
+    const room = state.stores[i];
+    if (room && storage.roomAt(state, i) >= honeyPerProcess) { room.honey += honeyPerProcess; out.refunded += honeyPerProcess; return; }
+  }
+  out.missed += honeyPerProcess;
+}
+
+// 18.2 (b3-design 14.1): one hourly sample of the pollen chain and of the field (water, pollen, nectar bees out).
+function pollenSample(state, h, row, pe, held, target) {
+  let pollenField = 0, nectarField = 0, waterField = 0;
+  for (const bee of state.bees) {
+    const field = bee.phase === "leave" || bee.phase === "outbound" || bee.phase === "gather" || bee.phase === "inbound" || (bee.phase === "sleep" && bee.sleep?.outside);
+    if (!field) continue;
+    if (Number.isInteger(bee.target) && colony.isWaterTarget(bee.target)) waterField++;
+    else if (bee.cargoKind === "pollen") pollenField++;
+    else nectarField++;
+  }
+  const weather = require("../../src/weather.js");
+  const raining = weather.phase(weather.position(state.tick, state.weatherStart)) === "rainy";
+  const plan = colony.planTripsNatural(state, state.bees.length, 0, raining, colony.waterStock(state));
+  const p = state.pollenStore;
+  return { h, row, held, target, ratio: target > 0 ? +(held / target).toFixed(4) : null, raw: p.pollen,
+    curing: p.curing.reduce((sum, c) => sum + c.amount, 0), bread: p.bread, pollenIn: pe.pollenIn, processes: pe.processes,
+    pollenTrips: pe.pollenTrips, pollenField, nectarField, waterField, pollenReserved: plan.pollenReserved, honey: storage.summary(state).honey };
+}
+
+// 18.3 (b3-design 14.2): non-emergency reversals by day (as reversalClasses), and the hourly trace of the days over 4.
+function reversalDays(rows) {
+  const out = { byDay: {}, over4: [], trace: [] };
+  for (const name of ["forage", "indoor", "nurse"]) {
+    let sign = 0;
+    const byDay = {};
+    for (let i = 1; i < rows.length; i++) {
+      const row = rows[i], prev = rows[i - 1];
+      const s = Math.sign(row.desired[name] - prev.desired[name]);
+      if (s && sign && s !== sign && !row.emergency.includes(name)) { const d = Math.floor(row.h / 24); byDay[d] = (byDay[d] ?? 0) + 1; }
+      if (s) sign = s;
+    }
+    out.byDay[name] = byDay;
+    for (const [d, n] of Object.entries(byDay)) if (n > 4) out.over4.push({ category: name, day: +d, count: n });
+  }
+  for (const item of out.over4) {
+    const from = Math.max(0, (item.day - 1) * 24), to = Math.min(rows.length, (item.day + 2) * 24);
+    out.trace.push({ ...item, rows: rows.slice(from, to).map((r) => ({ h: r.h, desired: r.desired[item.category], need: r.need[item.category],
+      granted: r.granted[item.category], emergency: r.emergency.includes(item.category),
+      sources: Object.fromEntries(Object.entries(r.sources).filter(([k]) => k.startsWith(item.category + "."))) })) });
+  }
+  return out;
 }
 
 // GAME-039-B-3 (10 任務單 16.2): the pollen chain's health. S1 the 2-year median and the max of hourly stock ÷ target;
