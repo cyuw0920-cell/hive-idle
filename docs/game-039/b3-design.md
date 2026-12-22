@@ -486,3 +486,20 @@
 | — | 更正：D-B0-8 的前提（消耗器每日約 4 次）是我的誤讀，見 A |
 
 證據：`rounds/GAME-039/039-B-3施工證據/B0補驗15/`。
+
+## 十二、B1 正式實作（Q-R2-6，第十六節；2026-12-22，停止回報）
+
+**實作**（`game-039-b-3-wip`：`3cec5ea`、`6b8b9ec`、`7236138`、`b6b7dc9`；`src/` 淨增 176 行，硬線 375）：
+
+- `state.pollenStore = { pollen, curing: [{ amount, until }], bread }`，`upgradeToNatural` 一律建立；`validNaturalState` 驗形狀、非負整數、curing 依時間排序、`cargoKind` 只能缺省或 `"pollen"`、`process` 相位 ⇔ `bee.process.ticks ≥ 1`。
+- 虛擬占格：`hive-storage.js` 只改 `usableSlots`（扣 `⌈(pollen + Σcuring + bread) ÷ 36⌉`），`summary.capacity` 隨之；`deposit*`／`nextStore`／`roomAt` 未動。
+- 花粉趟：`bee.cargoKind = "pollen"`；所有回 rest 的路徑走 `toRest`（同時清 `cargoKind`）；卸貨不走巢內（`cell = −1`），存進 `pollenStore.pollen`；預約與花蜜同一趟 `planTripsNatural` 計算（無第二套帳）。
+- 加工：相位 `process`，15 tick，`storage.spend` 1 蜂蜜（沒有蜂蜜就不加工），最多 6 花粉進 curing 到 tick + 300，`breadPerPollen` 1。
+- 需求：`forage.pollen` = ⌈max(0, min(目標 − 存量 − 預約, 空位 − 預約)) ÷ 6⌉，目標 R2 = `nursery.limit(cells)` × 6；`indoor.bread` = 待加工批數（無蜂蜜為 0）。
+- `resources.bread` 維持惰性（L15）；Q 是過渡模型（L16）。
+
+**E11 工作率重量**（B-2 第八節流程，`tools/sim/rates-natural.js` 擴充，7 起點 30 天）：`forage.pollen` 實測 565（B0 推導 399，+42%：Q 卸貨不走巢內，趟比花蜜短）；`indoor.bread` 3333（B0 推導 2000，+67%：Q 加工只有 15 tick 動作）。兩者差距 > 10%，依 16.3 改為實測值；改後重量 549／3333（各 ×0.972、×1.000），花蜜 398（399 不改）。
+
+**實作缺陷修正（`b6b7dc9`）**：花粉蜂卸貨時 `trips.pollenReserved` 扣掉了，但派遣用的存量快取 `trips.pollenView` 沒更新，同 tick 再派花粉趟時看到不存在的缺口（S42 消耗器 1/4：存量 40／目標 30）。B0 原型同樣有此問題。修法：花粉卸貨後重讀存量。測試以 S42 tick 283400 的實際狀態（fixture）驗證；修正不改 golden（前 48k tick 無同 tick 卸貨與派遣）。
+
+**結果與停止項**：見 `rounds/GAME-039/B-3 工作回報.md`。摘要：無消耗器（速率 0）全部判準通過；停止項四項：(A) E7 壓力組新失敗 10 項；(B) 16.2 S1 在低、中速率不過（`⌈gap ÷ 6⌉` 每趟帶滿 6，存量上限為目標 + 5，合成起點目標 18 時比值可達 1.278，結構性超過 1.10）；低速另有 E4a 硬失敗（S2024 出生 0.9413）、E4b、E9 不過；(C) 15 組複核 S2024 出生 4／15 組 < 0.95（非邊界硬失敗），L17 條件不成立，原因是 E11 工作率改值；(D) E12 natural ÷ legacy 48k：F2 ×1.125／×1.130、F1 ×1.102／×1.089（兩次），超過 ×1.10。
