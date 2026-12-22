@@ -461,6 +461,16 @@
     const ripen = jobs.ripenSince;
     if (!Array.isArray(ripen) || !ripen.every((item, index) => Array.isArray(item) && item.length === 2 &&
         integer(item[0], 0, state.stores.length - 1) && integer(item[1], 0, tick) && (index === 0 || ripen[index - 1][0] < item[0]))) return false;
+    // GAME-039-B-3 (10 任務單 16.3): the counted pollen store the switch to the natural rules makes, whole units, curing in time
+    // order; a trip's kind is absent (nectar) or "pollen"; a processing bee, and only one, carries its action length.
+    const store = state.pollenStore;
+    if (!object(store) || Object.keys(store).sort().join() !== "bread,curing,pollen" || !integer(store.pollen, 0) ||
+        !integer(store.bread, 0) || !Array.isArray(store.curing) || !store.curing.every((c, index) => object(c) &&
+        Object.keys(c).sort().join() === "amount,until" && integer(c.amount, 1) && integer(c.until, 0) &&
+        (index === 0 || store.curing[index - 1].until <= c.until)) ||
+        !integer(store.pollen + store.bread + store.curing.reduce((sum, c) => sum + c.amount, 0), 0)) return false;
+    if (state.bees.some((bee) => (Object.hasOwn(bee, "cargoKind") && bee.cargoKind !== "pollen") ||
+        (bee.phase === "process") !== object(bee.process) || (object(bee.process) && !integer(bee.process.ticks, 1)))) return false;
     return jobs.queenSince === null || integer(jobs.queenSince, 0, tick);
   }
 

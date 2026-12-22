@@ -121,6 +121,8 @@
           "B-1 R2 legacy 逐趟實測（30 天，haul 起訖計時，含巢內行走）每蜂時趟數：F1 0.44、F2 0.62、S7 0.64、S2024 0.75；取最慢值（大巢保守）0.4，原值 2500 由取蜜 10＋餵食 10 tick 推導、未含行走；速率隨巢大小與走動距離變，C（幼蟲餵食）／D（巢大小）重訂"),
         "nurse.queen": entry(400, "milli-load per bee-hour", false,
           "B-1 R2 legacy 逐趟實測（30 天，haul 起訖計時，含巢內行走）每蜂時趟數：F1 0.41、F2 0.64、S7 0.60、S2024 0.62；取最慢值（大巢保守）0.4，原值 2500 同 nurse.larva 推導；C（女王飽食度）／D（巢大小）重訂"),
+        "forage.pollen": entry(399, "milli-trip per bee-hour", false, "B-3 B0 推導：沿用 forage.nectar（同一套外勤、同一趟長）；B1 照 B-2 第八節重量"),
+        "indoor.bread": entry(2000, "milli-process per bee-hour", false, "B-3 B0 推導：15 tick 動作＋巢內行走約 10 tick → 50÷25；B1 照 B-2 第八節重量"),
         "build.expansion": entry(null, "milli-item per bee-hour", false,
           "待 D：造蠟、施工時間與建築工作出現後校準。legacy 擴建瞬間完成，沒有可推導的工作量；未校準前每個待辦項目給一席"),
       }),
@@ -132,8 +134,20 @@
         "indoor.water": entry(4, "weight", false, "039-A 暫定：採水蜂在巢口等待，逾時（unloadTimeout）就白跑"),
         "nurse.larva": entry(5, "weight", false, "039-A 暫定：幼蟲錯過餵食會延誤發育"),
         "nurse.queen": entry(5, "weight", false, "039-A 暫定：女王等蜜才能產卵"),
+        "forage.pollen": entry(1, "weight", false, "B-3 工作值：同 forage.nectar"),
+        "indoor.bread": entry(2, "weight", false, "B-3 工作值：同 indoor.ripen"),
         "build.expansion": entry(1, "weight", false, "039-A 暫定；D 校準"),
       }),
+    }),
+    // GAME-039-B-3 (10 任務單 16.3): pollen and bee bread under the natural rules, the counted store (Q). Working
+    // values from B0, not a final bee-bread reserve; C (real consumers) recalibrates them.
+    pollen: Object.freeze({
+      perBrood: entry(6, "pollen + curing + bread per nursery slot", false,
+        "B-3 R2 工作值（10 第十六節 16.1-5）：目標＝nursery.limit(巢格數) × 6；不是最終蜂糧安全儲備，C 重訂"),
+      perProcess: entry(6, "pollen per process", false, "01 第六節：一次加工 6 花粉（= forage.pollenLoad）"),
+      processTicks: entry(15, "tick", false, "01 第六節：約 1.5 秒動作；另加巢內行走"),
+      honeyPerProcess: entry(1, "honey", false, "01 第六節：每次加工 1 蜂蜜"),
+      cureTicks: entry(300, "tick", false, "01 第六節：約 30 秒熟成（牆鐘時間，不需工作）"),
     }),
     build: Object.freeze({
       springOnly: draft(true, "flag", "03 D：僅春季自動擴建"),

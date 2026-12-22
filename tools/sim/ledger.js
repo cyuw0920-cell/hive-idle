@@ -16,9 +16,18 @@
 // gathering in the tick. That cargo must equal forageYield(state, "nectar") of that tick; check() counts the trips
 // and the nectar taken (stats.trips, stats.taken, stats.yieldSum = Σ the tick's forageYield per trip) and reports
 // a trip whose cargo differs as a mismatch. The legacy ledger is unchanged.
+//
+// GAME-039-B-3 (10 任務單 E1): pollen P = pollen carried by pollen trips (bee.cargoKind) + state.pollenStore (raw +
+// curing + bee bread). Each tick ΔP = + the cargo of every pollen trip that finished gathering (must equal
+// forageYield(state, "pollen"); stats.pollenTrips) − the cargo of a pollen bee that died − what the test consumer
+// took (options.consumer, tools/sim/consumer.js). Processing (raw → curing) and curing (→ bread × breadPerPollen, 1)
+// leave P unchanged; each process started curing this tick (a curing entry with until = tick + cureTicks) uses
+// pollen.honeyPerProcess honey: ΔQ −= that (stats.processes). state.resources.bread (inert, L15) is in no account.
 const colony = require("../../src/colony.js");
 const storage = require("../../src/hive-storage.js");
 const nursery = require("../../src/nursery.js");
+const params = require("../../src/colony-params.js");
+const consumers = require("./consumer.js");
 
 const waterUseTicks = 120;
 const isWater = (bee) => Number.isInteger(bee.target) && colony.isWaterTarget(bee.target);
@@ -36,10 +45,17 @@ function totals(state, flowers = !isNatural(state)) {
   for (const bee of state.bees) {
     w += bee.heldWater || 0;
     if (!bee.cargo) continue;
+    if (bee.cargoKind === "pollen") continue;
     if (bee.phase === "haul" || bee.phase === "store" || !isWater(bee)) q += bee.cargo;
     else w += bee.cargo;
   }
   return { q, w };
+}
+// The pollen account P (natural rules): the store and the pollen carried by pollen trips.
+function pollenTotal(state) {
+  let p = state.pollenStore ? colony.pollenHeld(state) : 0;
+  for (const bee of state.bees) if (bee.cargoKind === "pollen") p += bee.cargo || 0;
+  return p;
 }
 
 // What the coming tick may create or use, read from the state before it, completed after it.
@@ -47,9 +63,16 @@ function expectations(before, after) {
   const natural = isNatural(after);
   let regrow = 0;
   if (!natural) for (const flower of before.flowers) if (flower.nectar < colony.settings.flowerCapacity && flower.regen === colony.settings.regenTicks - 1) regrow++;
-  let q = regrow, w = 0;
+  let q = regrow, w = 0, p = 0;
   const notes = [];
-  const pickups = [];
+  const pickups = [], pollenPickups = [];
+  // processing: each curing entry started this tick used the honey of one process
+  let processes = 0;
+  if (natural && after.pollenStore) {
+    const due = after.tick + params.defaults.pollen.cureTicks;
+    for (const c of after.pollenStore.curing) if (c.until === due) processes++;
+    if (processes) { q -= processes * params.defaults.pollen.honeyPerProcess; notes.push("process"); }
+  }
   // a laid egg: the queen's meal is used
   if (after.brood.some((young) => young.bornAt === after.tick) && before.queen?.wait) { q -= before.queen.wait.need; notes.push("lay"); }
   // finished larva meals
@@ -68,7 +91,11 @@ function expectations(before, after) {
   for (const bee of before.bees) {
     if (alive.has(bee.id)) continue;
     w -= bee.heldWater || 0;
-    if (bee.cargo) { if (bee.phase === "haul" || bee.phase === "store" || !isWater(bee)) q -= bee.cargo; else w -= bee.cargo; }
+    if (bee.cargo) {
+      if (bee.cargoKind === "pollen") p -= bee.cargo;
+      else if (bee.phase === "haul" || bee.phase === "store" || !isWater(bee)) q -= bee.cargo;
+      else w -= bee.cargo;
+    }
     notes.push("death");
   }
   // water: picked up, drunk, given up
@@ -76,7 +103,10 @@ function expectations(before, after) {
     const was = beforeBees.get(bee.id);
     if (!was) continue;
     // natural: a nectar trip that finished gathering brings its cargo from the field
-    if (natural && was.phase === "gather" && !isWater(was) && bee.phase === "inbound") { q += bee.cargo || 0; pickups.push(bee.cargo || 0); }
+    if (natural && was.phase === "gather" && !isWater(was) && bee.phase === "inbound") {
+      if (bee.cargoKind === "pollen") { p += bee.cargo || 0; pollenPickups.push(bee.cargo || 0); }
+      else { q += bee.cargo || 0; pickups.push(bee.cargo || 0); }
+    }
     if (isWater(was) && !was.cargo && isWater(bee) && bee.cargo) w += bee.cargo;
     if (was.phase === "unload" && was.cargo && !bee.cargo && bee.waterRestUntil === after.tick + 240) { w -= was.cargo; notes.push("timeout"); }
   }
@@ -86,28 +116,40 @@ function expectations(before, after) {
     w -= Math.min(Math.ceil(before.bees.filter((bee) => alive.has(bee.id)).length / 8), held);
   }
   if (pickups.length) notes.push("pickup");
-  return { q, w, notes, pickups };
+  if (pollenPickups.length) notes.push("pollen");
+  return { q, w, p, notes, pickups, pollenPickups, processes };
 }
 
-function check(state, ticks, stats = {}) {
-  stats.trips ??= 0; stats.taken ??= 0; stats.yieldSum ??= 0;
-  let now = totals(state);
+// options.consumer: a consumer spec ("N/H") run after every tick, as tools/sim/natural.js does; its take is expected.
+function check(state, ticks, stats = {}, options = {}) {
+  stats.trips ??= 0; stats.taken ??= 0; stats.yieldSum ??= 0; stats.pollenTrips ??= 0; stats.processes ??= 0; stats.consumed ??= 0;
+  const consumer = consumers.parse(options.consumer), startTick = options.startTick ?? state.tick;
+  let now = { ...totals(state), p: pollenTotal(state) };
   for (let i = 0; i < ticks && !state.ended; i++) {
     const before = structuredClone(state);
     colony.advance(state, 1);
-    const next = totals(state);
+    const eaten = isNatural(state) ? consumers.step(state, consumer, startTick).taken : 0;
+    const next = { ...totals(state), p: pollenTotal(state) };
     const expected = expectations(before, state);
+    expected.p -= eaten;
+    stats.consumed += eaten;
+    stats.processes += expected.processes;
+    for (const cargo of expected.pollenPickups) {
+      stats.pollenTrips++;
+      if (cargo !== colony.forageYield(state, "pollen")) return { tick: state.tick, pollenPickup: cargo, forageYield: colony.forageYield(state, "pollen"), notes: expected.notes };
+    }
     const yieldNow = isNatural(state) ? colony.forageYield(state, "nectar") : null;
     for (const cargo of expected.pickups) {
       stats.trips++; stats.taken += cargo; stats.yieldSum += yieldNow;
       if (cargo !== yieldNow) return { tick: state.tick, pickup: cargo, forageYield: yieldNow, notes: expected.notes };
     }
-    if (next.q - now.q !== expected.q || next.w - now.w !== expected.w) {
-      return { tick: state.tick, dq: next.q - now.q, expectedQ: expected.q, dw: next.w - now.w, expectedW: expected.w, notes: expected.notes };
+    if (next.q - now.q !== expected.q || next.w - now.w !== expected.w || next.p - now.p !== expected.p) {
+      return { tick: state.tick, dq: next.q - now.q, expectedQ: expected.q, dw: next.w - now.w, expectedW: expected.w,
+        ...(next.p - now.p !== expected.p ? { dp: next.p - now.p, expectedP: expected.p } : {}), notes: expected.notes };
     }
     now = next;
   }
   return null;
 }
 
-module.exports = { totals, expectations, check };
+module.exports = { totals, pollenTotal, expectations, check };

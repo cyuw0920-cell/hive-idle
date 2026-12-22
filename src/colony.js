@@ -17,7 +17,7 @@
   });
   // Night may never make a full or just-woken bee tired.
   if (stamina.nightLow > Math.min(stamina.wake - 300, stamina.max - 1)) throw new Error("GAME-036 night threshold too high");
-  const workPhases = new Set(["leave", "outbound", "gather", "inbound", "store", "unload", "receive", "fan", "haul"]);
+  const workPhases = new Set(["leave", "outbound", "gather", "inbound", "store", "unload", "receive", "fan", "haul", "process"]);
   const fieldPhases = new Set(["outbound", "gather", "inbound"]);
   // world-time.js reads Colony.ticksPerDay when it loads, so it is looked up on first use.
   let worldTime = null;
@@ -139,6 +139,9 @@
     return bee.pose;
   }
   const worker = () => ({ phase: "rest", elapsed: 0, target: null, cargo: 0 });
+  // GAME-039-B-3: every way back to rest goes through here, so a finished, dry, timed-out or cancelled trip never keeps
+  // its kind (bee.cargoKind, absent = nectar).
+  const toRest = (bee) => { Object.assign(bee, worker()); delete bee.cargoKind; };
   // GAME-035: the most nectar one bee may hold in a save (contract tests unload 8 → 3 → 5).
   const maxCargo = 12;
   const ticksPerDay = 120_000 / settings.stepMs;
@@ -284,7 +287,7 @@
       if (bee.phase !== "unload") continue;
       if (++bee.elapsed < unloadTimeout) (byId ??= new Map()).set(bee.id, bee);
       else {
-        Object.assign(bee, worker());
+        toRest(bee);
         bee.pose = comb.workPose(entranceIndex(state));
         bee.waterRestUntil = state.tick + 240;
         record(state, "採水蜂久候無蜂接水，結束這趟採水。");
@@ -482,7 +485,7 @@
       : bee.pose;
     delete bee.cell;
     delete bee.haul;
-    Object.assign(bee, worker());
+    toRest(bee);
     if (pose) bee.pose = pose;
     if (rush) bee.elapsed = settings.restTicks - 1;
   }
@@ -505,7 +508,7 @@
     bee.cargo = 0;
     delete bee.cell;
     delete bee.haul;
-    Object.assign(bee, worker());
+    toRest(bee);
     if (pose) bee.pose = pose;
     else ensurePose(state, bee);
     if (rush) bee.elapsed = settings.restTicks - 1;
@@ -801,7 +804,7 @@
     if (raining && bee.elapsed < walk.steps) {
       const pose = comb.clonePose(bee.pose);
       delete bee.exit;
-      Object.assign(bee, worker());
+      toRest(bee);
       bee.pose = pose;
       return;
     }
@@ -811,7 +814,7 @@
     const back = comb.entrancePose(cells, currentCell(cells, bee.pose));
     delete bee.exit;
     if (raining) {
-      Object.assign(bee, worker());
+      toRest(bee);
       bee.pose = back;
       return;
     }
@@ -823,19 +826,24 @@
   // ---- GAME-035 nectar: home → entrance → cell → unload ----
   // The bee picks a cell only once it is home, then walks there. A cell is only where it is heading: no
   // reservation, many bees may pick the same one. The amount is settled when the unload dwell ends.
+  // GAME-039-B-3: a pollen bee goes through the same phase into the counted store, which has no cell (−1).
+  const pollenBee = (bee) => bee.cargoKind === "pollen";
+  const nextPlace = (state, bee) => !pollenBee(bee) ? storage.nextStore(state) : pollenRoom(state) > 0 ? -1 : null;
+  const roomFor = (state, bee, cell) => !pollenBee(bee) ? storage.roomAt(state, cell) : cell === -1 ? pollenRoom(state) : 0;
   function startStore(state, bee) {
     const cells = state.hive3d.cells;
-    const cell = storage.nextStore(state);
+    const cell = nextPlace(state, bee);
     bee.phase = "store";
     bee.target = null;
     bee.elapsed = 0;
     // With nowhere to unload, the bee still comes in, through the founding cell's entrance, and waits there.
-    bee.pose = comb.entrancePose(cells, cell ?? 0);
+    bee.pose = comb.entrancePose(cells, cell === null || cell < 0 ? 0 : cell);
     bee.store = { stage: "enter", cell };
   }
 
   function storeTo(state, bee, cell, trips) {
     const cells = state.hive3d.cells;
+    if (cell < 0) { bee.store = { stage: "unload", cell }; bee.elapsed = 0; return; } // the pollen store: no walk
     const walk = comb.plan(cells, bee.pose, cell);
     bee.store = { stage: "walk", cell, walk };
     bee.elapsed = 0;
@@ -843,7 +851,7 @@
   }
 
   function storeAgain(state, bee, trips) {
-    const cell = storage.nextStore(state);
+    const cell = nextPlace(state, bee);
     if (cell === null) waitStore(state, bee);
     else storeTo(state, bee, cell, trips);
   }
@@ -861,7 +869,7 @@
     const { cell, walk } = bee.store;
     bee.pose = walk && walk.steps ? comb.arrivalPose(cells, cell, walk) : comb.workPose(cell);
     // Full or no longer usable (the queen moved in, brood): look again at once, no unload dwell.
-    if (storage.roomAt(state, cell) <= 0) {
+    if (roomFor(state, bee, cell) <= 0) {
       storeAgain(state, bee, trips);
       return;
     }
@@ -871,6 +879,13 @@
 
   // The one place nectar enters a cell: the cell, the bee's cargo, delivered and the trip estimate move together.
   function unloadNectar(state, bee, trips) {
+    if (pollenBee(bee)) {
+      const stored = Math.min(bee.cargo, pollenRoom(state));
+      state.pollenStore.pollen += stored;
+      bee.cargo -= stored;
+      if (trips) trips.pollenReserved -= stored;
+      return stored;
+    }
     const stored = storage.depositAt(state, bee.store.cell, bee.cargo);
     if (stored > 0) {
       bee.cargo -= stored;
@@ -890,7 +905,7 @@
     bee.elapsed++;
     if (store.stage === "enter") {
       if (bee.elapsed < comb.motion.portalTicks) return;
-      if (store.cell === null || storage.roomAt(state, store.cell) <= 0) storeAgain(state, bee, trips);
+      if (store.cell === null || roomFor(state, bee, store.cell) <= 0) storeAgain(state, bee, trips);
       else storeTo(state, bee, store.cell, trips);
       return;
     }
@@ -908,13 +923,13 @@
       }
       const pose = comb.clonePose(bee.pose);
       delete bee.store;
-      Object.assign(bee, worker());
+      toRest(bee);
       bee.pose = pose;
       return;
     }
     // Waiting with the nectar still on the bee. Each bee looks again on its own beat, not every tick.
     if ((state.tick + bee.id) % comb.motion.storeRetryTicks !== 0) return;
-    const cell = storage.nextStore(state);
+    const cell = nextPlace(state, bee);
     if (cell !== null) storeTo(state, bee, cell, trips);
   }
 
@@ -943,8 +958,10 @@
     const trips = {
       room, waterStock, waterCrew: 0, waterReserved: 0,
       nectarReserved: 0, nextWater: state.tick % waterSites.length,
+      pollenReserved: 0, pollenOut: 0, nectarOut: 0,
     };
     if (!raining) {
+      const pollenLoad = forageYield(state, "pollen");
       const load = forageYield(state, "nectar");
       const water = forageYield(state, "water");
       for (const bee of state.bees) {
@@ -954,17 +971,22 @@
           continue;
         }
         if (bee.phase === "store") {
-          trips.nectarReserved += bee.cargo;
+          if (pollenBee(bee)) trips.pollenReserved += bee.cargo;
+          else trips.nectarReserved += bee.cargo;
           continue;
         }
-        if (bee.phase === "rest" || bee.phase === "shelter" || bee.phase === "fan" || bee.phase === "haul" || bee.phase === "receive") continue;
+        if (bee.phase === "rest" || bee.phase === "shelter" || bee.phase === "fan" || bee.phase === "haul" || bee.phase === "receive" ||
+            bee.phase === "process") continue;
         if (bee.phase === "sleep" && !bee.sleep.outside) continue;
         const phase = bee.phase === "sleep" ? bee.sleep.resume.phase : bee.phase;
         if (isWaterTarget(bee.target)) {
           trips.waterCrew++;
           trips.waterReserved += phase === "inbound" ? bee.cargo : water;
+        } else if (pollenBee(bee)) {
+          if (phase === "inbound") trips.pollenReserved += bee.cargo;
+          else { trips.pollenReserved += pollenLoad; trips.pollenOut++; }
         } else if (phase === "inbound") trips.nectarReserved += bee.cargo;
-        else trips.nectarReserved += load;
+        else { trips.nectarReserved += load; trips.nectarOut++; }
       }
     }
     trips.desiredWater = initialWater(workers);
@@ -982,11 +1004,19 @@
       trips.nextWater = (trips.nextWater + 1) % waterSites.length;
       trips.waterCrew++;
       trips.waterReserved += forageYield(state, "water");
+    } else if (pollenTurn(state, trips)) {
+      const target = state.nextFlower;
+      trips.pollenReserved += forageYield(state, "pollen");
+      trips.pollenOut++;
+      state.nextFlower = (target + 1) % flowerSites.length;
+      bee.target = target;
+      bee.cargoKind = "pollen";
     } else {
       if (trips.room <= trips.nectarReserved) return;
       const load = forageYield(state, "nectar");
       if (load <= 0) return;
       const target = state.nextFlower;
+      trips.nectarOut++;
       trips.nectarReserved += load;
       state.nextFlower = (target + 1) % flowerSites.length;
       bee.target = target;
@@ -998,7 +1028,7 @@
   // reservation needs no correction: planTripsNatural counted this bee with the same forageYield this tick.
   // A cargo of 0 comes home empty-handed (deliverCargo's dry-flower path): nothing is unloaded or lost.
   function gatherNatural(state, bee) {
-    bee.cargo = forageYield(state, isWaterTarget(bee.target) ? "water" : "nectar");
+    bee.cargo = forageYield(state, isWaterTarget(bee.target) ? "water" : pollenBee(bee) ? "pollen" : "nectar");
     bee.phase = "inbound";
   }
 
@@ -1015,7 +1045,8 @@
       return;
     }
     // A flower that had run dry: nothing to unload, the bee just comes in.
-    Object.assign(bee, worker());
+    delete bee.cargoKind;
+    toRest(bee);
     bee.pose = comb.entrancePose(state.hive3d.cells, 0);
   }
 
@@ -1254,7 +1285,7 @@
           break;
         case "shelter":
           delete bee.recall;
-          Object.assign(bee, worker());
+          toRest(bee);
           bee.pose = comb.entrancePose(state.hive3d.cells, 0);
           break;
         case "inbound":
@@ -1270,6 +1301,7 @@
   function advanceWorkersNatural(state, workers, room, raining, capacity, water) {
     updateStamina(state);
     const trips = planTripsNatural(state, workers, room, raining, water.stock);
+    trips.capacity = capacity;
     const night = isNight(state.tick);
     // B-1: every game hour the controller sets each bee's category (bee.job); fanners rejoin their category's draw.
     const rebalance = jobsOf().shouldEvaluate(state.tick);
@@ -1297,7 +1329,7 @@
       } else if (bee.phase === "fan") fanning.set(bee.id, bee.cell);
       else if (bee.phase === "haul") hauling.set(bee.id, bee);
       // GAME-035: a bee bringing nectar indoors holds no field seat.
-      else if (bee.phase !== "shelter" && bee.phase !== "unload" && bee.phase !== "receive" && bee.phase !== "store") committed++;
+      else if (bee.phase !== "shelter" && bee.phase !== "unload" && bee.phase !== "receive" && bee.phase !== "store" && bee.phase !== "process") committed++;
     }
     const pool = new Set(resting);
     const pools = { forage: new Set(), indoor: new Set(), nurse: new Set() };
@@ -1378,6 +1410,8 @@
       const ids = takeIds(ranks.nurse, pools.nurse, jobs.length, taken);
       for (let index = 0; index < ids.length; index++) haulAssign.set(ids[index], jobs[index]);
     }
+    // GAME-039-B-3: processing raw pollen into bee bread, from the indoor bees left after fanning.
+    const processing = new Set(takeIds(ranks.indoor, pools.indoor, openProcessPlaces(state), taken));
     const fanned = new Set();
     // Later workers in this tick see the reservations and deliveries of earlier workers.
     for (const bee of state.bees) {
@@ -1406,6 +1440,10 @@
         bee.phase = "shelter";
         bee.elapsed = 0;
         delete bee.pose;
+        continue;
+      }
+      if (bee.phase === "process") {
+        stepProcess(state, bee);
         continue;
       }
       if (bee.phase === "fan" && haulAssign.has(bee.id)) {
@@ -1455,6 +1493,7 @@
         case "rest":
           if (haulAssign.has(bee.id)) startHaul(state, bee, haulAssign.get(bee.id));
           else if (fanAssign.has(bee.id)) startFan(state, bee, fanAssign.get(bee.id));
+          else if (processing.has(bee.id)) startProcess(state, bee);
           else if (fieldIds.has(bee.id)) dispatchNatural(state, bee, trips, workers);
           break;
         case "outbound":
@@ -1465,7 +1504,7 @@
           break;
         case "shelter":
           delete bee.recall;
-          Object.assign(bee, worker());
+          toRest(bee);
           bee.pose = comb.entrancePose(state.hive3d.cells, 0);
           break;
         case "inbound":
@@ -1771,11 +1810,94 @@
     else naturalParams.delete(state);
     return state;
   }
+  // ---- GAME-039-B-3 (10 任務單 16.3): pollen and bee bread, the counted store (Q) ----
+  // state.pollenStore = { pollen, curing: [{ amount, until }], bread }, made by upgradeToNatural. It holds no cell:
+  // storage.usableSlots takes its ⌈total ÷ 36⌉ virtual rooms off the nectar slots. It is not state.resources.bread,
+  // the inert bread counter the switch gives (known-limitations L15), which this code never reads.
+  const pollenParams = (state) => (naturalParams.get(state) ?? paramsOf().defaults).pollen;
+  function pollenHeld(state) {
+    const p = state.pollenStore;
+    return p ? p.pollen + p.curing.reduce((sum, c) => sum + c.amount, 0) + p.bread : 0;
+  }
+  // Room for pollen: the slots no nectar cell holds (the store's own rooms included), less what the store holds.
+  function pollenRoom(state) {
+    if (!state.pollenStore) return 0;
+    const held = pollenHeld(state);
+    let nectarRooms = 0;
+    for (const room of state.stores) if (room) nectarRooms++;
+    const slots = storage.usableSlots(state) + Math.ceil(held / storage.cellCapacity) - nectarRooms;
+    return Math.max(0, slots * storage.cellCapacity - held);
+  }
+  // R2 (16.1-5): pollen.perBrood per nursery slot of the hive.
+  const pollenTarget = (state) => nursery.limit(state.cells.length) * pollenParams(state).perBrood;
+  // Batches of raw pollen a bee can process now: none without the honey one process takes.
+  function processPlaces(state) {
+    const p = pollenParams(state);
+    if (!state.pollenStore || storage.summary(state).honey < p.honeyPerProcess) return 0;
+    return Math.ceil(state.pollenStore.pollen / p.perProcess);
+  }
+  function openProcessPlaces(state) {
+    let open = processPlaces(state);
+    for (const bee of state.bees) if (bee.phase === "process") open--;
+    return Math.max(0, open);
+  }
+  function startProcess(state, bee) {
+    ensurePose(state, bee);
+    bee.phase = "process";
+    bee.elapsed = 0;
+    bee.target = null;
+    bee.cargo = 0;
+    bee.process = { ticks: pollenParams(state).processTicks };
+  }
+  // The end of the action: 1 honey through storage.spend (none to spend: nothing is processed), then up to perProcess
+  // raw pollen starts curing.
+  function stepProcess(state, bee) {
+    bee.elapsed++;
+    if (bee.elapsed < bee.process.ticks) return;
+    const p = pollenParams(state), store = state.pollenStore;
+    if (store.pollen > 0 && storage.spend(state, p.honeyPerProcess)) {
+      const moved = Math.min(p.perProcess, store.pollen);
+      store.pollen -= moved;
+      store.curing.push({ amount: moved, until: state.tick + p.cureTicks });
+    }
+    const pose = bee.pose;
+    delete bee.process;
+    toRest(bee);
+    if (pose) bee.pose = pose;
+  }
+  // Whether a free forager's trip is a pollen trip: pollen still falls short of the target after the reservation, and
+  // pollen's share of the trips under way is not ahead of its share of the two demands (nectar as forage.nectar).
+  function pollenTurn(state, trips) {
+    const load = forageYield(state, "pollen");
+    if (load <= 0) return false;
+    trips.pollenView ??= { target: pollenTarget(state), held: pollenHeld(state), room: pollenRoom(state) };
+    const v = trips.pollenView;
+    const gap = Math.min(v.target - v.held - trips.pollenReserved, v.room - trips.pollenReserved);
+    if (gap <= 0) return false;
+    const pollenNeed = Math.ceil(gap / load);
+    if (trips.room <= trips.nectarReserved) return true;
+    const nLoad = forageYield(state, "nectar");
+    const capacity = trips.capacity ?? 0;
+    const nHeld = capacity - trips.room + trips.nectarReserved;
+    const nTarget = Math.floor(capacity * (naturalParams.get(state) ?? paramsOf().defaults).forage.reserveTargetPermille / 1000);
+    const nectarNeed = nLoad > 0 ? Math.ceil(Math.max(0, Math.min(nTarget - nHeld, capacity - nHeld)) / nLoad) : 0;
+    return nectarNeed === 0 || trips.pollenOut * nectarNeed <= trips.nectarOut * pollenNeed;
+  }
+
+  // Curing pollen becomes bee bread at its time (wall-clock, no work).
+  function curePollen(state) {
+    const store = state.pollenStore;
+    if (!store || !store.curing.length || store.curing[0].until > state.tick) return;
+    const per = paramsOf().defaults.resources.breadPerPollen;
+    while (store.curing.length && store.curing[0].until <= state.tick) store.bread += store.curing.shift().amount * per;
+  }
+
   // GAME-039-B-2 (09 任務單 3.2): forageYield is the one interface for "how much one trip takes", an integer
   // 0 … forage.nectarLoad. B-2 returns forage.nectarLoad: no calendar, season or weather is read here. Water returns
   // colony.waterLoad (4), in the unit of the water rules, not the parameter table's forage.waterLoad (TECH-030).
   function forageYield(state, resource) {
     if (resource === "water") return waterLoad;
+    if (resource === "pollen") return (naturalParams.get(state) ?? paramsOf().defaults).forage.pollenLoad;
     return (naturalParams.get(state) ?? paramsOf().defaults).forage.nectarLoad;
   }
   // tools/sim's view of each evaluation (the controller's result and the demands it saw). Not saved, never read
@@ -1802,6 +1924,7 @@
     // B-2: no regrowFlowers here. The flowers are scenery under the natural rules (09 任務單 3.1).
     const raining = updateWeather(state);
     advanceWorkersNatural(state, workers, room, raining, stock.capacity, water);
+    curePollen(state);
     expandHive(state); // a placeholder under the natural rules too: building is GAME-039-D's
     nursery.step(state, newWorker, record, storage);
     settleRest(state);
@@ -1834,8 +1957,10 @@
     const plan = trips ?? planTripsNatural(state, state.bees.length, 0,
       weather.phase(weather.position(tick, state.weatherStart)) === "rainy", waterStock(state));
     const forage = (naturalParams.get(state) ?? paramsOf().defaults).forage;
+    const pollen = { target: pollenTarget(state), held: pollenHeld(state), reserved: plan.pollenReserved ?? 0,
+      room: pollenRoom(state), load: forageYield(state, "pollen"), places: processPlaces(state) };
     const demands = J.measureAll(state, { firstSeen, rules: "natural", nectarReserved: plan.nectarReserved,
-      nectarYield: forageYield(state, "nectar"), reserveTargetPermille: forage.reserveTargetPermille });
+      nectarYield: forageYield(state, "nectar"), reserveTargetPermille: forage.reserveTargetPermille, pollen });
     const lastJob = new Map(ledger.lastJob);
     const working = { forage: 0, indoor: 0, nurse: 0, build: 0 };
     const bees = state.bees.map((bee) => {
@@ -1952,7 +2077,7 @@
   // category of what it is doing now; idle and indoor sleepers start in the reserve.
   const phaseJob = Object.freeze({
     leave: "forage", outbound: "forage", gather: "forage", inbound: "forage", shelter: "forage",
-    store: "indoor", unload: "indoor", receive: "indoor", fan: "indoor",
+    store: "indoor", unload: "indoor", receive: "indoor", fan: "indoor", process: "indoor",
   });
   const jobOfPhase = (bee) => bee.phase === "sleep" ? (bee.sleep?.outside ? "forage" : null)
     : bee.phase === "haul" ? (bee.haul?.role === "queen" || bee.haul?.role === "larva" ? "nurse" : null)
@@ -1983,6 +2108,7 @@
     for (const young of state.brood) Object.assign(young, broodDefaults);
     Object.assign(state.queen, queenDefaults);
     state.resources = { nectar: 0, pollen: 0, bread: state.brood.length * p.transition.breadPerBrood, wax: 0 };
+    state.pollenStore = { pollen: 0, curing: [], bread: 0 }; // GAME-039-B-3: always made, empty
     state.cellStates = deriveCellStates(state);
     state.naturalSince = state.tick;
     state.transitionGraceUntil = state.tick + p.transition.graceTicks;
@@ -2039,7 +2165,7 @@
     routeDistance, migrateEntrances, validTrip, maxCargo, unloadNectar, tripSites,
     stamina, isNight, lowAt, staminaOf, fieldCrews, nightNectar, nightFan, workPhases, activityState, sleepsOutside, planTrips,
     rulesVersions, step, naturalDefaults, forageYield, planTripsNatural, beeDefaults, broodDefaults, queenDefaults, detectQueenDeath, endGame,
-    upgradeToNatural, deriveCellStates, naturalStepCount: () => naturalSteps,
+    upgradeToNatural, deriveCellStates, naturalStepCount: () => naturalSteps, pollenTarget, pollenHeld, pollenRoom,
     setNaturalParams, observeNatural, jobOfPhase, evaluateJobs,
   });
   if (typeof module === "object") module.exports = colony;

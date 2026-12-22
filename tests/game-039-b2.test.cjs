@@ -124,6 +124,8 @@ test("B-2 第九節 5: the nectar reservation is exactly the trips under way (sl
       let expected = 0;
       if (!rain) {
         for (const bee of state.bees) {
+          // GAME-039-B-3: a pollen trip (bee.cargoKind) holds pollen, not nectar, in the same reservation pass.
+          if (bee.cargoKind === "pollen") continue;
           if (bee.phase === "store") { expected += bee.cargo; continue; }
           if (!isNectarTrip(bee)) continue;
           const asleepOut = bee.phase === "sleep" && bee.sleep.outside;

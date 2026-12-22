@@ -4,9 +4,16 @@
   const nursery = typeof module === "object" ? require("./nursery.js") : Nursery;
   const cellCapacity = 36;
   const ripenTicks = 300;
+  // GAME-039-B-3 (10 任務單 16.3): the natural rules' pollen store (state.pollenStore, counts only) holds
+  // ⌈(pollen + curing + bread) ÷ 36⌉ virtual rooms, taken off the usable slots, so the nectar capacity and every slot
+  // count derived from it leave them out. No store (the legacy rules) holds none.
+  const pollenRooms = (state) => {
+    const p = state.pollenStore;
+    return p ? Math.ceil((p.pollen + p.curing.reduce((sum, c) => sum + c.amount, 0) + p.bread) / cellCapacity) : 0;
+  };
   const usableSlots = (state) => {
     const count = state.cells.length;
-    return count - Math.max(state.brood.length, count === 1 ? 0 : nursery.limit(count));
+    return count - Math.max(state.brood.length, count === 1 ? 0 : nursery.limit(count)) - pollenRooms(state);
   };
   const amount = (room) => room.fresh.reduce((sum, batch) => sum + batch.amount, room.honey);
   // A partial room waits. Fanning starts only when the cell is at capacity and still holds nectar.

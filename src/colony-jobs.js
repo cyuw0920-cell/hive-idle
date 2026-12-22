@@ -20,7 +20,7 @@
   // ---- Observation: legacy phase → category (A1 table) -------------------------------------------------------
   const phaseCategory = Object.freeze({
     leave: "forage", outbound: "forage", gather: "forage", inbound: "forage", shelter: "forage",
-    store: "indoor", unload: "indoor", receive: "indoor", fan: "indoor",
+    store: "indoor", unload: "indoor", receive: "indoor", fan: "indoor", process: "indoor",
     rest: "reserve",
   });
   function observeBee(bee) {
@@ -93,6 +93,25 @@
         const gap = Math.max(0, colony.initialWater(workers) - stock);
         const urgency = stock <= Math.floor(colony.waterCapacity(workers) / 4) ? 900 : stock <= colony.lowWater(workers) ? 500 : 200;
         return { count: Math.ceil(gap / colony.waterLoad), oldestWaitTicks: null, urgency: gap > 0 ? urgency : 0 };
+      },
+    }),
+    Object.freeze({
+      name: "forage.pollen", category: "forage",
+      // GAME-039-B-3: the gap to the pollen target (R2) in pollen trips, room-limited, after the trips under way.
+      measure(state, ctx) {
+        if (ctx?.rules !== "natural" || !ctx.pollen) return { count: 0, oldestWaitTicks: null, urgency: 0 };
+        const { target, held, reserved, room, load } = ctx.pollen;
+        if (load <= 0) return { count: 0, oldestWaitTicks: null, urgency: 0 };
+        const gap = Math.max(0, Math.min(target - held - reserved, room - reserved));
+        return { count: Math.ceil(gap / load), oldestWaitTicks: null, urgency: gap > 0 ? 300 : 0 };
+      },
+    }),
+    Object.freeze({
+      name: "indoor.bread", category: "indoor",
+      // GAME-039-B-3: batches of raw pollen waiting to be processed (none while no honey is there to process with).
+      measure(state, ctx) {
+        if (ctx?.rules !== "natural" || !ctx.pollen) return { count: 0, oldestWaitTicks: null, urgency: 0 };
+        return { count: ctx.pollen.places, oldestWaitTicks: null, urgency: ctx.pollen.places ? 300 : 0 };
       },
     }),
     Object.freeze({
