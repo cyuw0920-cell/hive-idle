@@ -15,7 +15,7 @@ const hoursPerYear = 360 * 24;
 const syntheticIds = lib.syntheticSeeds.map((seed) => "S" + seed);
 const stressStarts = ["F1", "F2", "S7", "S2024", "S1", "S42", "S99"]; // B0 table 4: F1, F2, S7, S2024 + the first 3 others
 const stressKinds = ["near-cap", "overload", "deaths", "starvation", "ripen-x2", "ripen-x4", "ripen-to-0", "nurse-burst",
-  "nurse-emergency", "water-emergency", "forage-pulse"];
+  "nurse-emergency", "water-emergency", "forage-pulse", "forage-pollen", "indoor-bread"]; // the last two: GAME-039-B-3 E7
 const sweepSizes = [4, 8, 12, 16, 20];
 
 // Thresholds (A5, unchanged; 16.3 for water; 15.7 3 for the economy)
@@ -90,7 +90,8 @@ function runJob(job) {
       const at = r.injected?.hour ?? N.gate.stepHour;
       out.ratioAfterStep = N.ratio(r.rows, N.gate.stepHour + 72, N.gate.stepHour + 120);
       out.response = responses(r.rows, at);
-      const affected = { "ripen-x2": "indoor", "ripen-x4": "indoor", "ripen-to-0": "indoor", "forage-pulse": "forage", "nurse-burst": "nurse" }[job.kind];
+      const affected = { "ripen-x2": "indoor", "ripen-x4": "indoor", "ripen-to-0": "indoor", "forage-pulse": "forage", "nurse-burst": "nurse",
+        "forage-pollen": "forage", "indoor-bread": "indoor" }[job.kind];
       if (affected) out.burst = burst(r.rows, at, affected, job.kind === "ripen-to-0");
       const urgent = { "nurse-emergency": "nurse", "water-emergency": "forage" }[job.kind];
       if (urgent) out.emergencyCheck = emergency(r.rows, at, urgent, job.kind === "nurse-emergency" ? "nurse.larva" : null);

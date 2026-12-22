@@ -100,6 +100,22 @@ const injections = Object.freeze({
     for (const flower of state.flowers) { added += colony.settings.flowerCapacity - flower.nectar; flower.nectar = colony.settings.flowerCapacity; }
     return { flowerNectarAdded: added };
   },
+  // GAME-039-B-3 (10 任務單 E7): the pollen store emptied (raw, curing and bread to 0): a forage.pollen burst. The
+  // removed amount is returned; legacy has no store (null: not injected).
+  "forage-pollen": (state) => {
+    const p = state.pollenStore;
+    if (!p) return null;
+    const removed = p.pollen + p.bread + p.curing.reduce((sum, c) => sum + c.amount, 0);
+    Object.assign(p, { pollen: 0, curing: [], bread: 0 });
+    return { pollenRemoved: removed };
+  },
+  // GAME-039-B-3 (E7): raw pollen added up to the R2 target, within the room left: an indoor.bread burst.
+  "indoor-bread": (state) => {
+    if (!state.pollenStore) return null;
+    const added = Math.max(0, Math.min(colony.pollenTarget(state), colony.pollenRoom(state)));
+    state.pollenStore.pollen += added;
+    return { pollenAdded: added, filled: added };
+  },
   // Honey down to 5 % of its total, taken from the fullest cells first (by amount, then index: deterministic).
   starvation: (state) => {
     const total = storage.summary(state).honey;
