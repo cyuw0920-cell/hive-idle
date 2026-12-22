@@ -36,3 +36,12 @@
 **B-1 遺留問題的修正（B-2 順手修、09 第十八節 18.1 接受）**：`state.jobs.lastJob`（評估時回到預備池、停留期未滿的蜂與牠可自由回去的類別）原本照 `state.bees` 的順序排列。蜂陣列順序不同、內容相同的兩個狀態，會存出不同的清單，這是非決定性。`ba5a107` 上可重現：F1 第 4724150 tick。B-1 的順序測試剛好只在清單 ≤ 1 項的 tick 評估，所以沒抓到。B-2 改為依蜂 id 排序（`src/colony.js` `evaluateJobs`，只改 natural 接線，不改 A 控制器）。這不是 B-2 引入的限制，所以不編 L 號。測試：`tests/game-039-b2.test.cjs`「B-2 18.1」，打亂 `state.bees` 後清單不變，且只在 2 項以上的清單上判定；這項測試在 `ba5a107` 會失敗。
 
 **B-3 的重驗義務**：B-3 讓花粉與蜂糧占格時，必須重新定義 `usableSlots` 並重驗 L10 的 X 與 E4／E14。
+
+## GAME-039-B-3（花粉與蜂糧，計數＋虛擬占格 Q）
+
+- 來源：`rounds/GAME-039/10 GAME-039-B-3 正式任務單.md` 第十四～十六節，以及 `B-3 B0 報告.md`、`B-3 工作回報.md`。
+
+| # | 限制 | 分類 | 證據 | 工程待辦 |
+|---|---|---|---|---|
+| L15 | **切換時給的過渡蜂糧 `state.resources.bread`（育幼數 × `transition.breadPerBrood` 6）是惰性計數**：natural 規則不消耗它、不加它、不占格、不影響花蜜分母，也**不算進採粉需求的存量**。它和 B-3 的真實蜂糧 `state.pollenStore.bread` 是兩個東西：後者由加工產生，計入 `pollenStore` 的虛擬占格與 R2 目標的存量。程式註解（`colony.js` 花粉區段、`save.js` `validNaturalState`）已區分。C 加入真實的蜂糧消耗者時，要決定這筆過渡量是併入 `pollenStore.bread` 還是作廢 | 已知限制（過渡，D-S1） | `tests/game-039-b3.test.cjs`「resources.bread stays the inert switch counter」 | — |
+| L16 | **Q（計數＋虛擬占格）是 B-3 的過渡儲存模型**：花粉、熟成中、蜂糧只存在 `state.pollenStore` 的計數裡，以 ⌈總量 ÷ 36⌉ 個虛擬格從 `storage.usableSlots` 扣掉，沒有實體位置；花粉蜂不走到格子，卸貨沒有路徑（`cell = −1`）；加工沒有位置與巢內行走（只有 15 tick 動作）。這**不代表**最終設計決定蜂糧永久沒有實體位置。C 實作「保母取蜂糧 → 餵幼蟲／女王」之前，必須重新裁決蜂糧的實體位置與取食模型，不得默認沿用虛擬位置（10 第十六節 16.1-4） | 已知限制（過渡模型） | `docs/game-039/b3-design.md`；`B-3 B0 報告.md` 第四、十三節 | TECH-035 |

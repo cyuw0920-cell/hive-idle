@@ -12,6 +12,10 @@
 // "wait", cargo > 0) are left out, with the share listed; (b) all trips. P = (a) pooled over the starts:
 // 1000 × Σ trips ÷ Σ bee-hours (milli-trip per bee-hour). Judged as registered (第八節 3): |P − 351| ÷ 351 ≤ 10 %
 // keeps 351, otherwise round(P). forage.water (664) is only reported (3.6).
+// GAME-039-B-3 (10 任務單 16.3): pollen trips (bee.cargoKind "pollen" at any tick of the trip) are counted apart, by
+// the same method (forage.pollen: B0 399, measured and set to 565 in B1); nectar trips against 399 (B-2's value). Processing (indoor.bread):
+// a process runs from the tick a bee enters "process" to the tick it leaves it (sleep included, as for trips);
+// rate = 1000 × processes ÷ bee-hours (B0 2000, set to 3333 in B1). Each is judged |P − value| ÷ value ≤ 10 %.
 const fs = require("fs");
 const { fork } = require("child_process");
 
@@ -23,20 +27,27 @@ function measure(id, days) {
   const N = require("./natural.js");
   const state = colony.upgradeToNatural(N.gradeA(id).state);
   const trips = new Map();
-  const acc = { all: { n: 0, t: 0 }, a: { n: 0, t: 0 }, excluded: 0, water: { n: 0, t: 0 } };
+  const acc = { all: { n: 0, t: 0 }, a: { n: 0, t: 0 }, excluded: 0, water: { n: 0, t: 0 }, pollen: { n: 0, t: 0 }, pollenExcluded: 0, process: { n: 0, t: 0 } };
+  const processing = new Map();
   for (let t = 0; t < days * 1200; t++) {
     colony.advance(state, 1);
     for (const bee of state.bees) {
       const trip = trips.get(bee.id);
-      if (bee.phase === "leave" && !trip) { trips.set(bee.id, { t: 1, wait: 0, water: null }); continue; }
+      const proc = processing.get(bee.id);
+      if (bee.phase === "process" && !proc) processing.set(bee.id, 1);
+      else if (proc && (bee.phase === "process" || (bee.phase === "sleep" && !bee.sleep.outside))) processing.set(bee.id, proc + 1);
+      else if (proc) { processing.delete(bee.id); acc.process.n++; acc.process.t += proc; }
+      if (bee.phase === "leave" && !trip) { trips.set(bee.id, { t: 1, wait: 0, water: null, pollen: bee.cargoKind === "pollen" }); continue; }
       if (!trip) continue;
       if (trip.water === null && Number.isInteger(bee.target)) trip.water = colony.isWaterTarget(bee.target);
+      if (bee.cargoKind === "pollen") trip.pollen = true;
       if (tripPhases.has(bee.phase) || (bee.phase === "sleep" && bee.sleep.outside)) {
         trip.t++;
         if (bee.phase === "store" && bee.store.stage === "wait" && bee.cargo > 0) trip.wait++;
       } else {
         trips.delete(bee.id);
         if (trip.water) { acc.water.n++; acc.water.t += trip.t; continue; }
+        if (trip.pollen) { if (trip.wait > 50) acc.pollenExcluded++; else { acc.pollen.n++; acc.pollen.t += trip.t; } continue; }
         acc.all.n++; acc.all.t += trip.t;
         if (trip.wait > 50) acc.excluded++; else { acc.a.n++; acc.a.t += trip.t; }
       }
@@ -44,7 +55,9 @@ function measure(id, days) {
   }
   const rate = (x) => x.t ? Math.round(1000 * x.n / (x.t / 50)) : null;
   return { start: id, days, trips: acc.all.n, a: rate(acc.a), b: rate(acc.all), excludedShare: +(acc.excluded / Math.max(1, acc.all.n)).toFixed(4),
-    aTrips: acc.a.n, aBeeHours: +(acc.a.t / 50).toFixed(1), water: rate(acc.water), waterTrips: acc.water.n, waterBeeHours: +(acc.water.t / 50).toFixed(1) };
+    aTrips: acc.a.n, aBeeHours: +(acc.a.t / 50).toFixed(1), water: rate(acc.water), waterTrips: acc.water.n, waterBeeHours: +(acc.water.t / 50).toFixed(1),
+    pollen: rate(acc.pollen), pollenTrips: acc.pollen.n, pollenBeeHours: +(acc.pollen.t / 50).toFixed(1), pollenExcluded: acc.pollenExcluded,
+    process: rate(acc.process), processes: acc.process.n, processBeeHours: +(acc.process.t / 50).toFixed(1) };
 }
 
 function judge(rows) {
@@ -53,8 +66,12 @@ function judge(rows) {
   const all = rows.reduce((s, x) => ({ n: s.n + x.trips, h: s.h + x.trips / Math.max(1e-9, x.b) * 1000 }), { n: 0, h: 0 });
   const within = Math.abs(P - 351) / 351 <= 0.10;
   const water = Math.round(1000 * pool.wn / pool.wh);
+  const pooled = (n, h, value) => { const p = Math.round(1000 * rows.reduce((s, x) => s + x[n], 0) / rows.reduce((s, x) => s + x[h], 0));
+    return { P: p, value, ratio: +(p / value).toFixed(3), within10: Math.abs(p - value) / value <= 0.10, next: Math.abs(p - value) / value <= 0.10 ? value : p }; };
   return { P, Pall: Math.round(1000 * all.n / all.h), ratioTo351: +(P / 351).toFixed(3), within10: within, value: within ? 351 : P,
-    water, waterRatioTo664: +(water / 664).toFixed(3), waterWithin2x: water <= 2 * 664 && water >= 664 / 2 };
+    water, waterRatioTo664: +(water / 664).toFixed(3), waterWithin2x: water <= 2 * 664 && water >= 664 / 2,
+    b3: { nectar: { P, value: 399, ratio: +(P / 399).toFixed(3), within10: Math.abs(P - 399) / 399 <= 0.10 },
+      pollen: pooled("pollenTrips", "pollenBeeHours", 565), bread: pooled("processes", "processBeeHours", 3333) } };
 }
 
 async function main() {

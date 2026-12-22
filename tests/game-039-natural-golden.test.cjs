@@ -15,7 +15,8 @@
 // reserve-ratio demand, forage.nectar 399). Before writing: (1) B-2 natural against B-1 natural (ba5a107), all 22
 // starts × 48,000 ticks (tools/sim/golden-natural.js previous): the unaffected fields bit-identical at every tick;
 // (2) natural against legacy as in (a); (3) two independent runs gave the same tables. The B-1 hashes stay in git.
-// GAME-039-B-3 (10 任務單 16.3-4): rebuilt on game-039-b-3-wip after the pollen chain (the counted store Q, R2(6)).
+// GAME-039-B-3 (10 任務單 16.3-4): rebuilt on game-039-b-3-wip after the pollen chain (the counted store Q, R2(6)) and the
+// re-measured work rates (forage.pollen 565, indoor.bread 3333).
 // Before writing: (1) B-3 natural against B-2 natural (0992132), 22 starts × 48,000 ticks (previous): the unaffected
 // fields bit-identical at every tick; 20 synthetic starts (2 cells, no room for pollen) differ only by the new empty
 // state.pollenStore; F1 and F2 from the first pollen trip on (B-3 B1 report); (2) against legacy as in (a), with
@@ -28,12 +29,12 @@ const { naturalHash, naturalProjectedHash, compare } = require("../tools/sim/gol
 
 const EXPECTED = {
  "F1": {
-  "1000": "acdc0a9b8c7b66640c0660b033443049363ca61d28b9ba0c7435cd4777d734ea",
+  "1000": "6eccb115918ce451200aedcbe9d28f2e33c16cf5dba9dd955373cf6e6a2441ea",
   "12000": "e7c5269e32b28b02533407959d01562f8179ec56f6d6961bb91d7ceb58799532",
   "48000": "c720cb04c397a3873762a950926347aa3e7ec4e1928c93649ab316eb4477bd8b"
  },
  "F2": {
-  "1000": "9b3e18cc798eb01093e779a254f94f8caf6c053d8ae31ea8111c77141d31ed07",
+  "1000": "14ca5aa88d84806ba1f59eacf3b6a1d7f1836d35d830807e7670258e8b2f2690",
   "12000": "38f7bfec5f15773731bca2950c63a173812122404983113a53384c61ca8f3e23",
   "48000": "8c0720866f84b091ae211bf702ec8a518f43ba279f11b75964635c9999939f0f"
  },
@@ -141,12 +142,12 @@ const EXPECTED = {
 
 const EXPECTED_PROJECTED = {
  "F1": {
-  "1000": "aefa7b5fb09cb7fefe7487dbef40c3f8870f5ce1d3339cf79c696431b51f4ee3",
+  "1000": "0b620881720197e68ebeb3f9cc49bb164fe9f445308571ca64f14bae0976d2d2",
   "12000": "5fdf68acf02b59cb6492e51fe0b41762d9d602aba068701c087ea97cd3ba434d",
   "48000": "796983f268d7f544cb68d56d41d50480c459fd937b040e41836b63508eab810a"
  },
  "F2": {
-  "1000": "bfb2ea5c86cd9e14dda0d8f148b077a71a41a3b650b7c9079a6e436c9b99d32b",
+  "1000": "f47c1aeb6f99d96447202446d6d51c55d212ba6ce2c25d438c1ace32423e9866",
   "12000": "17857ab783eaa19e96bb9c028bd41d3aa1256d7a6e9c5cde51537fe2f8003e5f",
   "48000": "42ecb66713b2f590fc6e1bcd7ca17fb095f06eb714e71396b473b492f6e85713"
  },
