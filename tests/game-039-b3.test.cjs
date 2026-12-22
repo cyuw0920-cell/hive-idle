@@ -99,6 +99,38 @@ test("B-3 E1: pollen, nectar, honey and water conserved tick by tick at every co
   assert.throws(() => consumers.parse("0.5"), /consumer spec/);
 });
 
+// ---- the reservation: no pollen trip is sent once stock + trips under way reach the target -----------------------
+// A pollen bee unloading and another sent in the same tick read the same stock (B1: the cached view went stale on
+// unload, so a trip was sent with the stock already at or over the target; S42 reached 40 of 30 at the low rate).
+test("B-3 16.3: a pollen unload and a pollen dispatch in the same tick read the same stock (S42, tick 283400)", () => {
+  const state = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/game-039/b3-s42-natural-tick283400.json"), "utf8"));
+  const load = colony.forageYield(state, "pollen");
+  for (let t = 0; t < 300; t++) {
+    colony.advance(state, 1);
+    const total = colony.pollenHeld(state) + plan(state).pollenReserved;
+    assert.ok(total <= colony.pollenTarget(state) + load - 1, "tick " + state.tick + ": " + total + " of " + colony.pollenTarget(state));
+  }
+});
+
+test("B-3 16.3: pollen stock + reservation never exceeds target + load − 1 (a trip is sent only while the gap is > 0)", () => {
+  for (const [id, spec] of [["F1", "1/4"], ["S42", "1/4"], ["S7", "1"], ["F2", "2"]]) {
+    const state = gradeA(id);
+    const consumer = consumers.parse(spec);
+    const start = state.tick;
+    const load = colony.forageYield(state, "pollen");
+    let sent = 0;
+    for (let t = 0; t < 20 * colony.ticksPerDay; t++) {
+      const before = new Map(state.bees.map((bee) => [bee.id, bee.phase]));
+      colony.advance(state, 1);
+      if ((state.tick - start) % 50 === 0) consumers.step(state, consumer, start);
+      const total = colony.pollenHeld(state) + plan(state).pollenReserved;
+      assert.ok(total <= colony.pollenTarget(state) + load - 1, id + " " + spec + " tick " + state.tick + ": " + total);
+      sent += state.bees.filter((bee) => before.get(bee.id) === "rest" && bee.phase === "leave" && isPollenTrip(bee)).length;
+    }
+    assert.ok(sent > 0, id + " pollen trips were sent");
+  }
+});
+
 // ---- E2: no flowers ----------------------------------------------------------------------------------------------------
 test("B-3 E2: flowers all empty or all full give bit-identical natural runs apart from the flowers, pollen trips included", () => {
   for (const id of ["F1", "F2"]) {

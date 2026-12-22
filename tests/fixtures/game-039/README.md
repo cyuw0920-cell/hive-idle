@@ -20,3 +20,5 @@ These are copies of two exports the Owner put in the Drive folder `rounds/GAME-0
 - **Dates in the Drive file names do not match the contents.** F1 is named 11月16日, but its tick is 11月6日. The tick is what counts, and the file names here are built from the tick.
 - The seasons in the Drive names (秋／夏) were written before the bee calendar existed. Under the bee calendar F1 is winter and F2 is autumn.
 - **Synthetic starts:** 20 new games, `initialState(seed)` plus 6,000 ticks. The seeds are listed in `tools/sim/lib.js` (`syntheticSeeds`). Do not change them: the T9 golden hashes depend on them.
+
+- **`b3-s42-natural-tick283400.json`** (GAME-039-B-3 B1): a natural state object (not a save envelope). S42 grade A, switched to the natural rules and run with the test consumer 1/4 to tick 283400 (rules of `6b8b9ec`). In the next ticks one pollen bee unloads and another is sent for pollen in the same tick: `tests/game-039-b3.test.cjs` checks the reservation there.

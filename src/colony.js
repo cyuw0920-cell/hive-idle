@@ -883,7 +883,7 @@
       const stored = Math.min(bee.cargo, pollenRoom(state));
       state.pollenStore.pollen += stored;
       bee.cargo -= stored;
-      if (trips) trips.pollenReserved -= stored;
+      if (trips) { trips.pollenReserved -= stored; trips.pollenView = null; } // the view is read again (pollenTurn)
       return stored;
     }
     const stored = storage.depositAt(state, bee.store.cell, bee.cargo);
