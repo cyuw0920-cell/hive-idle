@@ -262,7 +262,8 @@ function run(start, options = {}) {
         else if (before && before.phase === "eat" && bee.phase !== "eat") {
           const meal = wk.mealJob.get(bee.id);
           if (meal) {
-            if (meal.job === (bee.job ?? null)) wk.mealsKept++; else if (wk.lastEval >= meal.at) wk.mealsChangedAtEval++; else wk.mealsChangedNoEval++;
+            // an evaluation in this very tick is seen through `pending` (lastEval is set after this loop)
+            if (meal.job === (bee.job ?? null)) wk.mealsKept++; else if (wk.lastEval >= meal.at || pending) wk.mealsChangedAtEval++; else wk.mealsChangedNoEval++;
             wk.mealJob.delete(bee.id);
           }
         }
