@@ -88,12 +88,13 @@ function expectations(before, after) {
   if (after.cells.length > before.cells.length) { q -= colony.expansionCost(before); notes.push("expand"); }
   // deaths
   const alive = new Set(after.bees.map((bee) => bee.id));
+  let deathLoss = 0;
   for (const bee of before.bees) {
     if (alive.has(bee.id)) continue;
     w -= bee.heldWater || 0;
     if (bee.cargo) {
       if (bee.cargoKind === "pollen") p -= bee.cargo;
-      else if (bee.phase === "haul" || bee.phase === "store" || !isWater(bee)) q -= bee.cargo;
+      else if (bee.phase === "haul" || bee.phase === "store" || !isWater(bee)) { q -= bee.cargo; deathLoss += bee.cargo; }
       else w -= bee.cargo;
     }
     notes.push("death");
@@ -122,7 +123,8 @@ function expectations(before, after) {
     for (const bee of after.bees) {
       const was = beforeBees.get(bee.id);
       if (bee.phase === "eat" && bee.eat?.paid && (!was || was.phase !== "eat")) {
-        q -= params.defaults.satiety.honeyPerMeal;
+        // B0c (b4-design 第九節): a meal of the bee's own load (#4) takes one nectar of it
+        q -= bee.eat.from === "cargo" ? 1 : params.defaults.satiety.honeyPerMeal;
         notes.push("meal-paid");
         continue;
       }
@@ -134,7 +136,7 @@ function expectations(before, after) {
   }
   if (pickups.length) notes.push("pickup");
   if (pollenPickups.length) notes.push("pollen");
-  return { q, w, p, notes, pickups, pollenPickups, processes };
+  return { q, w, p, notes, pickups, pollenPickups, processes, deathLoss };
 }
 
 // options.consumer: a consumer spec ("N/H") run after every tick, as tools/sim/natural.js does; its take is expected.
@@ -160,6 +162,7 @@ function check(state, ticks, stats = {}, options = {}) {
     expected.p -= eaten;
     stats.consumed += eaten;
     stats.processes += expected.processes;
+    stats.deathLoss = (stats.deathLoss ?? 0) + expected.deathLoss;
     for (const cargo of expected.pollenPickups) {
       stats.pollenTrips++;
       if (cargo !== colony.forageYield(state, "pollen")) return { tick: state.tick, pollenPickup: cargo, forageYield: colony.forageYield(state, "pollen"), notes: expected.notes };

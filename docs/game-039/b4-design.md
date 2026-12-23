@@ -169,3 +169,45 @@
 - 問題二：P＋#3＋#4 解除 B0 的死鎖與滅群（P1～P4 231 組 0 件不可恢復；篩選、複核 0 滅群，DRAFT-j8 複核 5／15 → 0／15）；衰弱大幅變輕、衰弱開始外勤 0；F1 3 日只剩 DRAFT-j0 1 隻在進食中到 0。E4a 不變（11～40）。ledger 110／110 0 不符，回巢吃花蜜路徑實際被走到。
 - 問題三：吃不到的餐 100% 是進食期間蜂蜜被其他用途取走，其中 99% 是保母取蜜；互搶、口徑、其他皆 0。開始扣蜜可讓它歸 0、守恆相容，但 E4a 略差。
 - 登記後修改：`mealsChangedNoEval` 的同 tick 評估漏算（已修正、受影響兩組重跑）；外勤閒置分日夜雨（追加）。
+
+## 九、B0c 新餓死規則原型驗證（2026-12-24 登記，任何 B0c 模擬之前）
+
+依據：`18 GAME-039-B-4 B0c 指令`、任務單第三版（11）、裁決 14／16、小6 對 17 的確認。只改 scratch 原型與 `tools/sim` 量測；正式 `src/` 對 `c39871e` 維持 0 diff。B0／B0b 的「衰弱、P、#3、`seekJitter`、結束扣蜜」全部不在 B0c 原型內。
+
+### 9.1 原型（scratch，`mkproto3.cjs` SHA-256 `2edc47b92030…`，疊在 `mkproto2.cjs` 的 H 掛鉤之上）
+- worktree `p3` = `803ce2f` ＋ H ＋ C。`src/` 差異：colony.js +132／−8、colony-params.js +8、save.js +9（含量測掛鉤與存檔白名單）。
+- 下降：事件 `(tick+id) % decayTicks === 0`；清醒每事件 −1；`phase === "sleep"`（含外勤睡眠）只在 `⌊(tick+id)/decayTicks⌋ % sleepDecayEvery === 0` 時 −1（`sleepDecayEvery` 3 = ×1/3；1 = Q1 的 ×1 對照）；最低 0。在 `updateStamina` 之後、建工作池之前。
+- 進食：`rest`（`elapsed ≥ 0`）且 satiety < `seekBelow`（30，無偏移）→ 建池時 `storage.spend(honeyPerMeal)`；成功才開始 `eat`（`eatTicks` 15，原地），扣不到就照常閒置（記 `noHoneyRestTicks`）。結束時 `satiety = min(max, satiety + restorePerMeal)`，satiety > 0 即刪 `zeroSince`。睡眠中不進食、沒有睡前先吃。吃巢內蜂蜜**不改** `trips.room`、`nectarReserved`、`pollenView`（與 B-3 加工扣蜜相同；任務單 3.3 收窄）。`eat` 不占外勤席位（不計 committed），控制器 `busy` 視為工作中；`colony-jobs.js` 不動。
+- #4（`eatCargo`，預設 0）：花蜜蜂回巢（`deliverCargo`）且飢餓 → 身上花蜜 −1（開始即扣），只把本 tick 計畫的 `trips.nectarReserved` −1（雨天沒有計畫，不扣），在入口吃，結束後剩貨照一般到巢卸貨；計畫把進食蜂身上的貨計入預約。
+- 餓死：satiety 為 0 且 `tick ≥ transitionGraceUntil` 時記 `zeroSince = tick`（寬限內不啟動計時；寬限結束仍為 0 者從寬限結束起算）。`tick − zeroSince ≥ starveDeathTicks`（3,600）、不在進食中、已過寬限 → 在 `expireWorkers`（老死同一條移除路徑，先判老死）移除，`record` 一筆「一隻工蜂餓死了。」、`mealLog.starved`、身上花蜜記 `starvedCargo`，呼叫 `__b4death` 掛鉤。`starveObserve` 1 = 觀察模式（不死，只記錄）。
+- satiety=0 不影響任何工作。轉換初值 `max − hash(id) % initSpread`（30）。
+- 存檔白名單（scratch save.js）：satiety 整數 0～max；`zeroSince` 只在 satiety 0、整數 0～tick；`phase eat` ⇔ 有 `eat`（from honey／cargo、resume rest／deliver、ticks ≥ 1、started ≤ tick、elapsed < ticks、resume rest 時無貨）。
+
+### 9.2 候選（`cands3.txt` `cd531d48984e…`）
+沿用 B0 的設定、j0、無 `seekJitter`：R025 `decayTicks` 69／R050 34／R080 21（`restorePerMeal` 70）、DRAFT 15（100）。對照：R050-s1（睡眠 ×1）；R050-c4、R080-c4（#4 開）；R050／R080／DRAFT-obs（觀察模式）。名目餐數不作比較，一律報實測。
+
+### 9.3 tools（本 commit，`patch-tools-b0c.cjs` `6c98228e8976…`）
+- `natural.js`：`economy.starve`＝餓死數、餓死日、睡眠占比（全群 bee-tick）、最長連續睡眠、最長「清醒且自上一餐後未進食」、最長兩餐間隔、satiety=0 次數與每段長度（以 meal 或餓死結束；直方圖 <300／600／1,200／2,400／3,600／≥3,600 tick；中位／p90／p99／最大）、未結束段（期末仍為 0 或老死）、`noHoneyRestTicks`、回巢吃花蜜餐數。
+- `ledger.js`：開始即扣的一餐扣 `honeyPerMeal`，#4 扣 1 花蜜；死亡蜂身上的貨另計 `stats.deathLoss`（原本就是合法 −Q）。
+
+### 9.4 問題與執行（`evidence3.cjs` `68c9ba36df1c…`；`screen3.sh` `b9959c2eb47b…`；`ev3.sh` `4f919eb7eb34…`）
+- 不變性：`p3` 的 legacy 22 起點 × 2 年與 B-3 原始 legacy 逐檔相同。
+- Q1：四速率與 R050-s1 的 22 × 2 年 `economy.starve`／`satiety`；F1 3 日。
+- Q2：四速率 22 × 2 年（gate-b1 baseline＋legacy、lowstore、legacy＋等量蜜），以 `b4judge.cjs judge` 對 B-3 雜訊分佈判讀（E4a 照記、不判）；F1 3 日。餓死人口損失（＝餓死數；並以觀察模式同速率的人口差對照）與資源成本（＝進食消耗；legacy＋等量蜜）分開報告。
+- Q3：起點 F1、F2、S7、S2024、S1、S42、S99；第 744 小時注入 P1～P5（P5 = P3＋全群 satiety 0，只記錄）與 none，再 30 日；四速率＋#4 開（P1～P5）＋觀察模式（P1～P4）。報餓死數、滅群、蜂蜜恢復時間（注入後第一個 honey ≥ min(注入前蜂蜜, 100) 的小時）、人口與蜂蜜逐時曲線、最後一次餓死的日、期末 satiety=0 數。
+- Q4：`death`：18 種狀態（帶花蜜／花粉回巢、出巢、採集、離巢、外勤睡眠〔S2024 一隻採集蜂體力設 1 使其外勤入睡〕、巢內睡眠、卸貨走路、持有格位預約、卸貨等待〔F2 滿庫＋一隻合成等待蜂〕、水的 unload／receive、保母搬運（取蜜前／後）、搧風、加工、閒置、進食中）。每種從同一時刻做雙胞胎：A 老死、B 餓死（同一隻、同 satiety 0 與 `zeroSince`）。要求：B 被移除（進食中則不死、餐後清除計時）、掛鉤與日誌各 1 次、B 與 A 在該 tick 與 1 日後（日誌除外）逐位元相同、不在控制器名單、存檔合法、ledger 0 不符、每 tick 預約＝重算、`trips.room` 不超過實際。`fixture`：B0b fixture-a／b（滿庫＋全群飢餓，等待蜂 0／12）× R050、R080 #4 關／開，3 日 ledger＋預約＋room＋`pollenView` 檢查（D-4-9 #4 開始即扣）。
+- Q5：`det`：R080、DRAFT、R080-c4 × F1、S7；第 744 小時起 3,000 tick：(a) 餓死情境（P3＋全群 satiety 0、`zeroSince = tick − 3,000`），(b) 一般情境；`advance(N)`、N×`advance(1)`、`advanceElapsed` 分段、3 組亂數分段、存→讀→繼續（5 個存點，每點 `validNaturalState`）逐位元相同，死亡 (tick, id) 序列相同；白名單 10 個壞例全拒、3 個好例接受。
+- Q6：R050、R080 #4 開／關：22 × 2 年、F1、壓力、ledger、fixture、bench、原型行數差。判準照指令：預設傾向移除；只有明確、實際、值得複雜度的效益才建議保留；不得因「沒傷害」保留，不得依賴它過任何 Gate。
+- Q7：觀察模式 R050／R080／DRAFT：22 × 2 年＋壓力 P1～P4；報每段連續 0 的長度分布（含未被判死者）。
+- E1：四速率＋#4 開 × 22 起點 × 30 日 ledger；有死亡的 ledger：R080、DRAFT × 7 起點 × P3／P5、R080-c4 × 7 × P5，注入後 10 日。
+- bench：最後在空機做（R050、R080、DRAFT、R050-c4、R080-c4 對 `b3h`，各兩輪 5 次）。
+- 複核（15 組自身擾動）：B0c 不做（指令未要求；不選速率）。
+
+### 9.5 執行順序與停止（`master3.sh` `6c3923d227a6…`；`gate3.cjs` `4359c5b8aea1…`）
+1. 不變性、Q4 death、四速率與 #4 開的 22 × 2 年、F1 → `gate3 phase1`：death 任何不一致、或候選（含 #4 開）正常起點 22 × 2 年／F1 3 日有任何餓死或滅群 → **停止**，不跑後續、不改規則。
+2. 壓力 → `gate3 phase2`：P1～P4（候選與 #4 開）任何滅群 → **停止**。P5 與觀察模式只記錄。
+3. 睡眠 ×1 對照、觀察模式、fixture、det、ledger、有死亡的 ledger → `gate3 phase3`（報告；任何帳目／預約／快取不一致照指令停止回報）。
+4. 需要改正式 `src/` 才能回答 → 停止回報。答完 Q1～Q7 即停，不選速率、不訂 E10／B1 門檻、不進 B1。
+
+### 9.6 登記前的開發
+寫原型時在 `p3` 跑過 F1 45 日、death／det／fixture／S42 P5 各一次（確認程式可跑、補齊 death 的取樣狀態），不作證據；正式證據全部在本 commit 之後由 `master3.sh` 重跑。

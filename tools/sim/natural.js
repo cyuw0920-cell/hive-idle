@@ -194,6 +194,18 @@ function run(start, options = {}) {
     sumBudget: 0, sumNeed: 0, sumFree: 0, sumField: 0, sumCommitted: 0, sumCrew: 0, forageBeeTicks: 0,
     phases: { field: 0, storeWalk: 0, storeWait: 0, sleepIn: 0, eat: 0, idle: 0, tired: 0, weakIdle: 0, other: 0 } };
   const prevFieldHook = globalThis.__b4field;
+  // GAME-039-B-4 B0c (b4-design 第九節), measurement only: sleep, meals and satiety-0 spells per bee (kept on the per-bee
+  // record below), and starvation deaths (globalThis.__b4death, called by the scratch prototype only).
+  const zq = { sleepTicks: 0, sleepMax: 0, awakeNoMealMax: 0, mealGapMax: 0, starts: 0, spells: [], byDeath: 0, censored: [], starvedDays: [] };
+  const prevDeathHook = globalThis.__b4death;
+  if (natural) {
+    globalThis.__b4death = (s, bee) => {
+      const b = cargo.get(bee.id);
+      if (b && b.z !== undefined) { zq.spells.push(s.tick - b.z); zq.byDeath++; b.z = undefined; }
+      zq.starvedDays.push(+((s.tick - startTick) / day).toFixed(3));
+      prevDeathHook?.(s, bee);
+    };
+  }
   if (natural) {
     globalThis.__b4field = (s, f) => {
       sup.ticks++;
@@ -252,6 +264,19 @@ function run(start, options = {}) {
       if (natural) { // 5.2 S1–S5 and the B-2 information figure (bee-ticks waiting in store with cargo)
         sm.beeTicks++;
         if (bee.satiety === 0) { sm.zeroTicks++; sm.dayZero.add(bee.id); }
+        if (bee.phase === "sleep") zq.sleepTicks++;
+        if (before) { // B0c: runs of sleep, awake time since the last meal, the gap between meals, satiety-0 spells
+          if (bee.phase === "sleep") { before.sl = (before.sl ?? 0) + 1; if (before.sl > zq.sleepMax) zq.sleepMax = before.sl; }
+          else { before.sl = 0; before.aw = (before.aw ?? 0) + 1; if (before.aw > zq.awakeNoMealMax) zq.awakeNoMealMax = before.aw; }
+          if (before.phase === "eat" && bee.phase !== "eat") {
+            before.aw = 0;
+            if (before.me !== undefined && tick - before.me > zq.mealGapMax) zq.mealGapMax = tick - before.me;
+            before.me = tick;
+          }
+          if (bee.satiety === 0) { if (before.z === undefined) { before.z = tick; zq.starts++; } }
+          else if (before.z !== undefined) { zq.spells.push(tick - before.z); before.z = undefined; }
+          before.seen = tick;
+        }
         const weak = colony.weakNow?.(state, bee);
         if (weak) {
           sm.weakTicks++; sm.dayWeak = true;
@@ -295,7 +320,10 @@ function run(start, options = {}) {
       if (before) { before.phase = bee.phase; before.cargo = bee.cargo || 0; before.kind = bee.cargoKind; }
       else cargo.set(bee.id, { phase: bee.phase, cargo: bee.cargo || 0, kind: bee.cargoKind });
     }
-    if (cargo.size > state.bees.length + 64) { const alive = new Set(state.bees.map((b) => b.id)); for (const id of cargo.keys()) if (!alive.has(id)) cargo.delete(id); }
+    if (cargo.size > state.bees.length + 64) {
+      const alive = new Set(state.bees.map((b) => b.id));
+      for (const [id, b] of cargo) if (!alive.has(id)) { if (b.z !== undefined) zq.censored.push(b.seen - b.z); cargo.delete(id); }
+    }
     if (!state.bees.length && econ.extinctAt === null) econ.extinctAt = tick - startTick;
     // a controller evaluation happened in this tick: one row
     if (pending) {
@@ -376,6 +404,10 @@ function run(start, options = {}) {
   }
   colony.observeNatural(state, null);
   if (natural) globalThis.__b4field = prevFieldHook;
+  if (natural) {
+    globalThis.__b4death = prevDeathHook;
+    for (const b of cargo.values()) if (b.z !== undefined) zq.censored.push(b.seen - b.z); // open at the end, or gone by old age
+  }
   const days = (state.tick - startTick) / day;
   econ.births = state.nextWorkerId - econ.startBorn;
   const economy = {
@@ -388,6 +420,7 @@ function run(start, options = {}) {
   if (natural && state.pollenStore) economy.pollen = pollenEconomy(state, pe, consumer, days);
   economy.lowHoneyHours = sm.lowHoneyHours;
   if (natural) economy.satiety = satietyEconomy(state, sm, econ, days);
+  if (natural) economy.starve = starveEconomy(state, sm, zq);
   if (natural) {
     const h1 = (x) => +(x / hour).toFixed(2);
     economy.weakWork = { workBeeHours: h1(wk.workTicks), eatBeeHours: h1(wk.eatTicks), restBeeHours: h1(wk.restTicks), otherBeeHours: h1(wk.otherTicks),
@@ -423,6 +456,26 @@ function satietyEconomy(state, sm, econ, days) {
     foodShareOfNectarIn: econ.nectarIn > 0 ? +(food / econ.nectarIn).toFixed(4) : null,
     startsMaxPerHour: Math.max(0, ...sm.starts), dawnStartsMax: dawnMax, otherStartsMax: otherMax,
     eatShare: +(sm.eatTicks / Math.max(1, sm.beeTicks)).toFixed(5), waitCargoBeeHours: +(sm.waitCargoTicks / hour).toFixed(2),
+  };
+}
+
+// GAME-039-B-4 B0c (b4-design 第九節): Q1 sleep and meals, Q7 satiety-0 spells (ticks; 1 game day = 1,200), starvation.
+// spells: ended by a meal or by starvation (byDeath); censored: still open at the end, or the bee died of old age.
+function starveEconomy(state, sm, zq) {
+  const m = colony.mealLog?.(state) ?? {};
+  const all = [...zq.spells].sort((a, b) => a - b), cen = [...zq.censored].sort((a, b) => a - b);
+  const q = (list, f) => list.length ? list[Math.min(list.length - 1, Math.floor(list.length * f))] : null;
+  const edges = [300, 600, 1200, 2400, 3600];
+  const hist = edges.map(() => 0).concat([0]);
+  for (const x of all) { let i = edges.findIndex((e) => x < e); if (i < 0) i = edges.length; hist[i]++; }
+  return {
+    starved: m.starved ?? 0, starvedCargo: m.starvedCargo ?? 0, starvedDays: zq.starvedDays.slice(0, 100),
+    sleepShare: +(zq.sleepTicks / Math.max(1, sm.beeTicks)).toFixed(4), sleepMaxTicks: zq.sleepMax,
+    awakeNoMealMaxTicks: zq.awakeNoMealMax, mealGapMaxTicks: zq.mealGapMax,
+    zeroStarts: zq.starts, spells: all.length, spellsByDeath: zq.byDeath, spellHist: { edges, counts: hist },
+    spellMedian: q(all, 0.5), spellP90: q(all, 0.9), spellP99: q(all, 0.99), spellMax: all.length ? all[all.length - 1] : null,
+    censored: cen.length, censoredMax: cen.length ? cen[cen.length - 1] : null,
+    noHoneyRestTicks: m.failed ?? 0, cargoMeals: m.cargoStarts ?? 0,
   };
 }
 
