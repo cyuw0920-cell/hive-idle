@@ -173,7 +173,16 @@ function run(start, options = {}) {
   // "no-pollen-forage" sets pollen.perBrood 0 at the switch (no pollen target: no pollen demand, no pollen trip).
   const diag = String(options.diag ?? process.env.SIM_DIAG ?? "");
   const diagRefund = { refunded: 0, missed: 0 };
-  const startOverrides = diag === "no-pollen-forage" ? { ...overrides, pollen: { ...overrides?.pollen, perBrood: 0 } } : overrides;
+  let startOverrides = diag === "no-pollen-forage" ? { ...overrides, pollen: { ...overrides?.pollen, perBrood: 0 } } : overrides;
+  // GAME-039-B-4 B0 (b4-design 第三節) measurement switches, tools/sim only: SIM_SATIETY (JSON) overrides the satiety
+  // parameters at the switch (only a prototype with those parameters accepts them); SIM_DRAIN (permille honey per bee
+  // per day) takes honey hourly under the LEGACY rules through storage.spend (the "legacy + equal honey use" comparison).
+  const satEnv = options.satiety ?? (process.env.SIM_SATIETY ? JSON.parse(process.env.SIM_SATIETY) : null);
+  if (satEnv) startOverrides = { ...startOverrides, satiety: { ...startOverrides?.satiety, ...satEnv } };
+  const drainPermille = natural ? 0 : Number(options.drain ?? process.env.SIM_DRAIN ?? 0);
+  const drain = { carry: 0, taken: 0, missed: 0 };
+  const sm = { zeroTicks: 0, weakTicks: 0, eatTicks: 0, beeTicks: 0, waitCargoTicks: 0, hourStarts: 0, starts: [], dawn: [], hourMin: [], hourMean: [],
+    hourDawn: false, lastNight: null, dawnUntil: -1, dayWeak: false, weakDays: 0, dayZero: new Set(), lowHoneyHours: 0 };
   const pollenHours = [];
   const pe = { pollenIn: 0, fieldTicks: 0, pollenFieldTicks: 0, pollenTrips: 0, processes: 0, processTicks: 0, consumed: 0, shortHours: 0,
     hourRatios: [], zeroBreadHours: 0, bad: 0, counts: [], dayNectarTrips: 0, zeroNectarDays: 0, overBoundHours: 0, maxOverBound: null };
@@ -210,8 +219,21 @@ function run(start, options = {}) {
     if (natural && state.pollenStore) {
       for (const c of state.pollenStore.curing) if (c.until === tick + cureTicks) { pe.processes++; if (diag === "process-honey-refund") refundHoney(state, diagRefund); }
     }
+    if (natural) {
+      const night = colony.isNight(tick);
+      if (sm.lastNight === true && !night) sm.dawnUntil = tick + 3 * hour;
+      sm.lastNight = night;
+      if (tick < sm.dawnUntil) sm.hourDawn = true;
+    }
     for (const bee of state.bees) {
       const before = cargo.get(bee.id);
+      if (natural) { // 5.2 S1–S5 and the B-2 information figure (bee-ticks waiting in store with cargo)
+        sm.beeTicks++;
+        if (bee.satiety === 0) { sm.zeroTicks++; sm.dayZero.add(bee.id); }
+        if (colony.weakNow?.(state, bee)) { sm.weakTicks++; sm.dayWeak = true; }
+        if (bee.phase === "eat") { sm.eatTicks++; if (before && before.phase !== "eat") sm.hourStarts++; }
+        if (bee.phase === "store" && bee.store?.stage === "wait" && bee.cargo > 0) sm.waitCargoTicks++;
+      }
       const field = bee.phase === "leave" || bee.phase === "outbound" || bee.phase === "gather" || bee.phase === "inbound" || (bee.phase === "sleep" && bee.sleep?.outside);
       if (field && !(Number.isInteger(bee.target) && colony.isWaterTarget(bee.target))) { pe.fieldTicks++; if (bee.cargoKind === "pollen") pe.pollenFieldTicks++; }
       if (bee.phase === "process") pe.processTicks++;
@@ -265,15 +287,34 @@ function run(start, options = {}) {
         const hh = (tick - startTick) / hour;
         if (sustainedHours[inject] && hh >= gate.stepHour - 24 && hh <= gate.stepHour + 60) pollenHours.push(pollenSample(state, hh, rows.length, pe, held, target));
       }
+      if (drainPermille > 0) { // SIM_DRAIN (legacy only)
+        drain.carry += state.bees.length * drainPermille;
+        const want = Math.floor(drain.carry / 24000);
+        drain.carry -= want * 24000;
+        const have = Math.min(want, storage.summary(state).honey);
+        if (have > 0) storage.spend(state, have);
+        drain.taken += have; drain.missed += want - have;
+      }
+      if (natural) {
+        let mn = Infinity, sum = 0;
+        for (const bee of state.bees) { const s = bee.satiety ?? 100; if (s < mn) mn = s; sum += s; }
+        sm.hourMin.push(state.bees.length ? mn : null); sm.hourMean.push(state.bees.length ? sum / state.bees.length : null);
+        sm.starts.push(sm.hourStarts); sm.dawn.push(sm.hourDawn); sm.hourStarts = 0; sm.hourDawn = false;
+      }
       const honey = storage.summary(state).honey;
+      if (honey < 20) sm.lowHoneyHours++;
       econ.honeyHours++; econ.honeySum += honey; if (!honey) econ.honeyZeroHours++;
       econ.popSum += state.bees.length;
     }
     if ((tick - startTick) % day === 0) {
       if (natural && pe.dayNectarTrips === 0) pe.zeroNectarDays++;
       pe.dayNectarTrips = 0;
+      const meals = colony.mealLog?.(state);
       daily.push({ day: (tick - startTick) / day, pop: state.bees.length, brood: state.brood.length, honey: storage.summary(state).honey,
-        born: state.nextWorkerId - econ.startBorn, nectarIn: econ.nectarIn });
+        born: state.nextWorkerId - econ.startBorn, nectarIn: econ.nectarIn,
+        ...(natural && meals ? { honeyEaten: meals.honey, nectarEaten: meals.nectar, meals: meals.meals, zeroSatBees: sm.dayZero.size, weak: sm.dayWeak } : {}) });
+      if (sm.dayWeak) sm.weakDays++;
+      sm.dayWeak = false; sm.dayZero = new Set();
       if (rand && state.bees.length) {
         const share = deaths[0] + (deaths[1] - deaths[0]) * rand();
         const n = Math.round(state.bees.length * share);
@@ -296,12 +337,38 @@ function run(start, options = {}) {
     waterTimeoutsPerDay: +(econ.waterTimeouts / days).toFixed(3), lowWaterHoursPerDay: +(econ.lowWaterTicks / hour / days).toFixed(3),
   };
   if (natural && state.pollenStore) economy.pollen = pollenEconomy(state, pe, consumer, days);
+  economy.lowHoneyHours = sm.lowHoneyHours;
+  if (natural) economy.satiety = satietyEconomy(state, sm, econ, days);
+  if (drainPermille > 0) economy.drain = { permille: drainPermille, perDay: +(drain.taken / days).toFixed(2), missedPerDay: +(drain.missed / days).toFixed(2), taken: drain.taken, missed: drain.missed };
   if (diag) economy.diag = { switch: diag, ...(diag === "process-honey-refund" ? diagRefund : {}) };
   const metrics = natural ? finishNatural(acc, rows) : null;
   const out = { state, rows: natural ? rows : null, metrics, economy, daily, injected };
   if (pollenHours.length) out.pollenHours = pollenHours;
   if (natural && process.env.SIM_REVERSAL_DAYS) out.reversalDays = reversalDays(rows); // 18.3 (b3-design 14.2)
   return out;
+}
+
+// GAME-039-B-4 B0 (b4-design 第三節, 任務單 5.2): S1 satiety (hourly mean / min), S2 weak bee-hours and days, S3 food per
+// bee per day, S4 eat starts per game hour (max; the 3 hours after night ends = dawn), S5 eating share of bee-ticks,
+// plus the B-2 information figure (bee-hours waiting in store with cargo). Meals come from colony.mealLog (prototype only).
+function satietyEconomy(state, sm, econ, days) {
+  const m = colony.mealLog?.(state) ?? { honey: 0, nectar: 0, meals: 0, failed: 0, starts: 0 };
+  const beeDays = sm.beeTicks / day;
+  const mins = sm.hourMin.filter((x) => x !== null).sort((a, b) => a - b), means = sm.hourMean.filter((x) => x !== null);
+  const q = (list, f) => list.length ? list[Math.min(list.length - 1, Math.floor(list.length * f))] : null;
+  const dawnMax = Math.max(0, ...sm.starts.filter((_, i) => sm.dawn[i])), otherMax = Math.max(0, ...sm.starts.filter((_, i) => !sm.dawn[i]));
+  const food = m.honey + m.nectar;
+  return {
+    meanSat: means.length ? +(means.reduce((a, b) => a + b, 0) / means.length).toFixed(2) : null, minSat: mins.length ? mins[0] : null,
+    hourMinP5: q(mins, 0.05), hourMinMedian: q(mins, 0.5),
+    zeroBeeHours: +(sm.zeroTicks / hour).toFixed(2), weakBeeHours: +(sm.weakTicks / hour).toFixed(2), weakDays: sm.weakDays,
+    meals: m.meals, failed: m.failed, starts: m.starts, honeyEaten: m.honey, nectarEaten: m.nectar,
+    mealsPerBeeDay: +(m.meals / Math.max(1e-9, beeDays)).toFixed(4), foodPerBeeDay: +(food / Math.max(1e-9, beeDays)).toFixed(4),
+    foodPerBeeDayPermille: Math.round(food * 1000 / Math.max(1e-9, beeDays)), foodPerDay: +(food / days).toFixed(2),
+    foodShareOfNectarIn: econ.nectarIn > 0 ? +(food / econ.nectarIn).toFixed(4) : null,
+    startsMaxPerHour: Math.max(0, ...sm.starts), dawnStartsMax: dawnMax, otherStartsMax: otherMax,
+    eatShare: +(sm.eatTicks / Math.max(1, sm.beeTicks)).toFixed(5), waitCargoBeeHours: +(sm.waitCargoTicks / hour).toFixed(2),
+  };
 }
 
 // 18.4 (b3-design 14.3) diagnostic: one process's honey back into the first store with room for it.

@@ -115,6 +115,16 @@ function expectations(before, after) {
     for (const bee of before.bees) if (alive.has(bee.id)) held += bee.heldWater || 0;
     w -= Math.min(Math.ceil(before.bees.filter((bee) => alive.has(bee.id)).length / 8), held);
   }
+  // GAME-039-B-4 B0 (b4-design 第三節): a meal that ended in this tick (eat → other phase, satiety went up) used one
+  // nectar from the bee's own cargo or honeyPerMeal honey through storage.spend.
+  if (natural) {
+    for (const bee of after.bees) {
+      const was = beforeBees.get(bee.id);
+      if (!was || was.phase !== "eat" || bee.phase === "eat" || !((bee.satiety ?? 0) > (was.satiety ?? 0))) continue;
+      q -= was.eat.from === "cargo" ? 1 : params.defaults.satiety.honeyPerMeal;
+      notes.push("meal");
+    }
+  }
   if (pickups.length) notes.push("pickup");
   if (pollenPickups.length) notes.push("pollen");
   return { q, w, p, notes, pickups, pollenPickups, processes };

@@ -56,7 +56,14 @@ function runJob(job) {
     out.warm = a.warm;
     if (!a.state) { out.dropped = true; return out; }
     if (job.kind === "legacy") {
-      out.economy = N.run(a.state, { hours, natural: false }).economy;
+      // GAME-039-B-4 B0 (b4-design 第三節): SIM_DRAIN_FROM=<candidate out dir> takes the candidate's own food per bee-day
+      // for this start as a legacy honey drain (the "legacy + equal honey use" comparison).
+      let drain;
+      if (process.env.SIM_DRAIN_FROM) {
+        const from = require(path.join(process.env.SIM_DRAIN_FROM, "runs", "baseline-" + job.id + "-.json")).economy.satiety;
+        drain = from.foodPerBeeDayPermille; out.drainFrom = { dir: process.env.SIM_DRAIN_FROM, permille: drain };
+      }
+      out.economy = N.run(a.state, { hours, natural: false, drain }).economy;
       return out;
     }
     const options = { hours, name: job.kind };
