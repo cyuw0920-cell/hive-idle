@@ -24,6 +24,8 @@ const year = 360 * day;
 const categories = ["forage", "indoor", "nurse", "build"];
 const emergencyAt = require("../../src/colony-params.js").defaults.jobs.urgencyEmergency;
 const fieldPhases = new Set(["leave", "outbound", "gather", "inbound", "shelter"]);
+// GAME-039-B-4 B0b: the indoor work a weak bee may still do under rule P (b4-design 第七節)
+const weakWorkPhases = new Set(["fan", "haul", "process", "store", "unload", "receive"]);
 
 // Test selection settings, NOT game rules (07 任務單 15.4): never in colony-params.js, the game or a golden.
 const gate = Object.freeze({
@@ -183,6 +185,26 @@ function run(start, options = {}) {
   const drain = { carry: 0, taken: 0, missed: 0 };
   const sm = { zeroTicks: 0, weakTicks: 0, eatTicks: 0, beeTicks: 0, waitCargoTicks: 0, hourStarts: 0, starts: [], dawn: [], hourMin: [], hourMean: [],
     hourDawn: false, lastNight: null, dawnUntil: -1, dayWeak: false, weakDays: 0, dayZero: new Set(), lowHoneyHours: 0 };
+  // GAME-039-B-4 B0b (b4-design 第七節), measurement only: what weak bees do, weak starts of a trip (rule P forbids them),
+  // whether a meal keeps the bee's seat, and the field supply: the per-tick field quota (globalThis.__b4field, called
+  // by the scratch prototypes only; never by src/) and the phases of the bees holding a forage seat.
+  const wk = { workTicks: 0, eatTicks: 0, restTicks: 0, otherTicks: 0, leaves: 0, mealJob: new Map(), mealsKept: 0, mealsChangedAtEval: 0,
+    mealsChangedNoEval: 0, lastEval: -1 };
+  const sup = { ticks: 0, rain: 0, dayTicks: 0, nightTicks: 0, crewBound: 0, seatBound: 0, even: 0, nightCrewBound: 0, nightSeatBound: 0,
+    sumBudget: 0, sumNeed: 0, sumFree: 0, sumField: 0, sumCommitted: 0, sumCrew: 0, forageBeeTicks: 0,
+    phases: { field: 0, storeWalk: 0, storeWait: 0, sleepIn: 0, eat: 0, idle: 0, tired: 0, weakIdle: 0, other: 0 } };
+  const prevFieldHook = globalThis.__b4field;
+  if (natural) {
+    globalThis.__b4field = (s, f) => {
+      sup.ticks++;
+      if (f.raining) { sup.rain++; return; }
+      const crew = f.forageFree > f.fieldNeed, seat = f.fieldNeed > f.forageFree;
+      if (f.night) { sup.nightTicks++; if (crew) sup.nightCrewBound++; if (seat) sup.nightSeatBound++; return; }
+      sup.dayTicks++;
+      if (crew) sup.crewBound++; else if (seat) sup.seatBound++; else sup.even++;
+      sup.sumBudget += f.budget; sup.sumNeed += f.fieldNeed; sup.sumFree += f.forageFree; sup.sumField += f.field; sup.sumCommitted += f.committed; sup.sumCrew += f.nectarCrew;
+    };
+  }
   const pollenHours = [];
   const pe = { pollenIn: 0, fieldTicks: 0, pollenFieldTicks: 0, pollenTrips: 0, processes: 0, processTicks: 0, consumed: 0, shortHours: 0,
     hourRatios: [], zeroBreadHours: 0, bad: 0, counts: [], dayNectarTrips: 0, zeroNectarDays: 0, overBoundHours: 0, maxOverBound: null };
@@ -230,7 +252,31 @@ function run(start, options = {}) {
       if (natural) { // 5.2 S1–S5 and the B-2 information figure (bee-ticks waiting in store with cargo)
         sm.beeTicks++;
         if (bee.satiety === 0) { sm.zeroTicks++; sm.dayZero.add(bee.id); }
-        if (colony.weakNow?.(state, bee)) { sm.weakTicks++; sm.dayWeak = true; }
+        const weak = colony.weakNow?.(state, bee);
+        if (weak) {
+          sm.weakTicks++; sm.dayWeak = true;
+          if (weakWorkPhases.has(bee.phase)) wk.workTicks++; else if (bee.phase === "eat") wk.eatTicks++; else if (bee.phase === "rest") wk.restTicks++; else wk.otherTicks++;
+          if (bee.phase === "leave" && before && before.phase !== "leave") wk.leaves++;
+        }
+        if (bee.phase === "eat" && (!before || before.phase !== "eat")) wk.mealJob.set(bee.id, { job: bee.job ?? null, at: tick });
+        else if (before && before.phase === "eat" && bee.phase !== "eat") {
+          const meal = wk.mealJob.get(bee.id);
+          if (meal) {
+            if (meal.job === (bee.job ?? null)) wk.mealsKept++; else if (wk.lastEval >= meal.at) wk.mealsChangedAtEval++; else wk.mealsChangedNoEval++;
+            wk.mealJob.delete(bee.id);
+          }
+        }
+        if (bee.job === "forage") {
+          sup.forageBeeTicks++;
+          const ph = sup.phases;
+          if (fieldPhases.has(bee.phase) || colony.sleepsOutside(bee)) ph.field++;
+          else if (bee.phase === "store") { if (bee.store?.stage === "wait") ph.storeWait++; else ph.storeWalk++; }
+          else if (bee.phase === "unload" || bee.phase === "receive") ph.storeWalk++;
+          else if (bee.phase === "sleep") ph.sleepIn++;
+          else if (bee.phase === "eat") ph.eat++;
+          else if (bee.phase === "rest") { if (weak) ph.weakIdle++; else if (colony.staminaOf(bee) < colony.lowAt(tick)) ph.tired++; else ph.idle++; }
+          else ph.other++;
+        }
         if (bee.phase === "eat") { sm.eatTicks++; if (before && before.phase !== "eat") sm.hourStarts++; }
         if (bee.phase === "store" && bee.store?.stage === "wait" && bee.cargo > 0) sm.waitCargoTicks++;
       }
@@ -254,6 +300,7 @@ function run(start, options = {}) {
     if (pending) {
       const { result, demands } = pending;
       pending = null;
+      wk.lastEval = tick;
       pe.counts.push(demands.find((d) => d.source === "forage.pollen")?.count ?? 0);
       const h = rows.length;
       const row = evaluationRow(state, result, demands, lastJobs, h);
@@ -327,6 +374,7 @@ function run(start, options = {}) {
     if (state.ended) break;
   }
   colony.observeNatural(state, null);
+  if (natural) globalThis.__b4field = prevFieldHook;
   const days = (state.tick - startTick) / day;
   econ.births = state.nextWorkerId - econ.startBorn;
   const economy = {
@@ -339,6 +387,12 @@ function run(start, options = {}) {
   if (natural && state.pollenStore) economy.pollen = pollenEconomy(state, pe, consumer, days);
   economy.lowHoneyHours = sm.lowHoneyHours;
   if (natural) economy.satiety = satietyEconomy(state, sm, econ, days);
+  if (natural) {
+    const h1 = (x) => +(x / hour).toFixed(2);
+    economy.weakWork = { workBeeHours: h1(wk.workTicks), eatBeeHours: h1(wk.eatTicks), restBeeHours: h1(wk.restTicks), otherBeeHours: h1(wk.otherTicks),
+      weakLeaves: wk.leaves, mealsKept: wk.mealsKept, mealsChangedAtEval: wk.mealsChangedAtEval, mealsChangedNoEval: wk.mealsChangedNoEval };
+    economy.supply = supplyEconomy(rows, sup, econ, colony.mealLog?.(state), days);
+  }
   if (drainPermille > 0) economy.drain = { permille: drainPermille, perDay: +(drain.taken / days).toFixed(2), missedPerDay: +(drain.missed / days).toFixed(2), taken: drain.taken, missed: drain.missed };
   if (diag) economy.diag = { switch: diag, ...(diag === "process-honey-refund" ? diagRefund : {}) };
   const metrics = natural ? finishNatural(acc, rows) : null;
@@ -368,6 +422,33 @@ function satietyEconomy(state, sm, econ, days) {
     foodShareOfNectarIn: econ.nectarIn > 0 ? +(food / econ.nectarIn).toFixed(4) : null,
     startsMaxPerHour: Math.max(0, ...sm.starts), dawnStartsMax: dawnMax, otherStartsMax: otherMax,
     eatShare: +(sm.eatTicks / Math.max(1, sm.beeTicks)).toFixed(5), waitCargoBeeHours: +(sm.waitCargoTicks / hour).toFixed(2),
+  };
+}
+
+// GAME-039-B-4 B0b (b4-design 第七節): the field supply of a run. Hourly rows: forage seats (bees with job forage), bees out
+// (field phases or asleep outside), idle forage seats, the forage.nectar count, the controller's desired / granted / need for
+// forage and the hours each limit held it. Per tick (only when a prototype calls globalThis.__b4field): by day, whether the
+// field quota stopped at the crew budget (idle forage seats left: "crew-bound") or at the forage seats (budget left:
+// "seat-bound"), night separately; and the share of forage-seat bee-ticks in each phase.
+function supplyEconomy(rows, sup, econ, meals, days) {
+  const mean = (f) => rows.length ? +(rows.reduce((a, r) => a + f(r), 0) / rows.length).toFixed(3) : null;
+  const limitHours = {};
+  for (const r of rows) for (const reason of r.limits.forage ?? []) limitHours[reason] = (limitHours[reason] ?? 0) + 1;
+  const share = (x, n) => n ? +(x / n).toFixed(4) : null;
+  return {
+    nectarInPerDay: +(econ.nectarIn / days).toFixed(2), nectarEatenPerDay: meals ? +(meals.nectar / days).toFixed(2) : 0,
+    nectarEatenArrivePerDay: meals?.nectarArrive !== undefined ? +(meals.nectarArrive / days).toFixed(2) : null,
+    forageSeats: mean((r) => r.jobCount.forage), out: mean((r) => r.field), forageIdle: mean((r) => r.forageIdle),
+    nectarDemand: mean((r) => r.sources["forage.nectar"] ?? 0), desiredForage: mean((r) => r.desired.forage), grantedForage: mean((r) => r.granted.forage),
+    needForage: mean((r) => r.need.forage), limitHours, hours: rows.length,
+    hook: sup.ticks ? {
+      ticks: sup.ticks, rainShare: share(sup.rain, sup.ticks), dayTicks: sup.dayTicks, nightTicks: sup.nightTicks,
+      crewBoundShare: share(sup.crewBound, sup.dayTicks), seatBoundShare: share(sup.seatBound, sup.dayTicks), evenShare: share(sup.even, sup.dayTicks),
+      nightCrewBoundShare: share(sup.nightCrewBound, sup.nightTicks), nightSeatBoundShare: share(sup.nightSeatBound, sup.nightTicks),
+      dayMeans: { budget: share(sup.sumBudget, sup.dayTicks), nectarCrew: share(sup.sumCrew, sup.dayTicks), committed: share(sup.sumCommitted, sup.dayTicks),
+        fieldNeed: share(sup.sumNeed, sup.dayTicks), forageFree: share(sup.sumFree, sup.dayTicks), fieldQuota: share(sup.sumField, sup.dayTicks) },
+    } : null,
+    foragePhaseShare: Object.fromEntries(Object.entries(sup.phases).map(([k, v]) => [k, share(v, sup.forageBeeTicks)])),
   };
 }
 
