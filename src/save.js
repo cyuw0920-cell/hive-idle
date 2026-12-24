@@ -471,6 +471,14 @@
         !integer(store.pollen + store.bread + store.curing.reduce((sum, c) => sum + c.amount, 0), 0)) return false;
     if (state.bees.some((bee) => (Object.hasOwn(bee, "cargoKind") && bee.cargoKind !== "pollen") ||
         (bee.phase === "process") !== object(bee.process) || (object(bee.process) && !integer(bee.process.ticks, 1)))) return false;
+    // GAME-039-B-4 (3.7): satiety in range; zeroSince only at 0 and not in the future; a meal (phase eat) with its
+    // { ticks, started } and no cargo. saveVersion unchanged: no player save has rules 2 yet.
+    const satMax = (typeof module === "object" ? require("./colony-params.js") : globalThis.ColonyParams).defaults.satiety.max;
+    if (state.bees.some((bee) => (Object.hasOwn(bee, "satiety") && !integer(bee.satiety, 0, satMax)) ||
+        (Object.hasOwn(bee, "zeroSince") && (bee.satiety !== 0 || !integer(bee.zeroSince, 0, tick))) ||
+        (bee.phase === "eat") !== object(bee.eat) ||
+        (object(bee.eat) && (Object.keys(bee.eat).sort().join() !== "started,ticks" || !integer(bee.eat.ticks, 1) ||
+          !integer(bee.eat.started, 0, tick) || !integer(bee.elapsed, 0, bee.eat.ticks - 1) || bee.cargo !== 0)))) return false;
     return jobs.queenSince === null || integer(jobs.queenSince, 0, tick);
   }
 

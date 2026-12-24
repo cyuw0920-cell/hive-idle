@@ -14,6 +14,7 @@
   const day = 1200;
   const entry = (value, unit, calibrated, source) => Object.freeze({ value, unit, calibrated, source });
   const draft = (value, unit, note = "") => entry(value, unit, false, "暫定（01 草案／02 審查）" + (note ? "：" + note : ""));
+  const b4 = (value, unit, note) => entry(value, unit, false, "B0c 暫選／過渡（GAME-039-B-4）：" + note);
 
   const paramsVersion = 1;
 
@@ -31,14 +32,22 @@
       // Bee bread given per brood item at the switch so that no larva starts the new rules unfed.
       breadPerBrood: draft(6, "unit", "切換時依育幼數給的蜂糧安全量"),
     }),
+    // GAME-039-B-4 (11 任務單第四版 3.1～3.8): the worker's satiety, a transition model. Every adult worker eats hive
+    // honey whatever its job; no field meals, no bee bread, no production costs yet (C／D, 19 號裁決). The rate is the
+    // B0c pick R025 (about 0.23 meals per bee-day measured), a basal-metabolism candidate only: re-calibrated once C／D
+    // add the productive costs, not the final meal frequency (known-limitations L22).
     satiety: Object.freeze({
       max: draft(100, "point"),
-      // 01: −1 every 1.5 s at the draft's time scale = 15 ticks.
-      decayTicks: draft(15, "tick per point", "01 的「每 1.5 秒 −1」，未換算季節與工作量"),
-      seekBelow: draft(30, "point", "低於此值去吃蜜；02 §4.3 建議以 id 雜湊錯開門檻"),
-      honeyPerMeal: draft(1, "honey"),
-      weakBelow: draft(0, "point", "飢餓衰弱門檻"),
-      weakGraceTicks: draft(2 * day, "tick", "衰弱後到餓死的緩衝"),
+      decayTicks: b4(69, "tick per point", "R025：清醒每 69 tick −1；睡眠 ×1/3（下降事件序號 mod 3 = 0 才 −1）"),
+      seekBelow: b4(30, "point", "rest 且 satiety 低於此值才進食；無個體偏移（seekJitter 已移除）"),
+      honeyPerMeal: b4(1, "honey", "每餐開始時從巢內蜂蜜扣；扣不到不開始"),
+      restorePerMeal: b4(70, "point", "R025：一餐結束時回復"),
+      eatTicks: b4(15, "tick", "原地進食（無實體位置，D-4-4）"),
+      initSpread: b4(30, "point", "轉換初值 max − hash(id) % initSpread"),
+      starveDeathDays: b4(3, "day", "連續 satiety 0 滿 3 遊戲日未進食即死（裁決 14，暫定）；換算 starveDeathDays × 1,200 tick"),
+      queenStarveMultiplierPermille: b4(2500, "permille", "女王耐餓 2.5×（裁決 16，D-4-11）；B-4 只登記，C 才使用"),
+      weakBelow: draft(0, "point", "B-4 不使用：衰弱屬未來 HP 系統（TECH-036）"),
+      weakGraceTicks: draft(2 * day, "tick", "B-4 不使用：衰弱屬未來 HP 系統（TECH-036）"),
     }),
     forage: Object.freeze({
       nectarLoad: draft(6, "unit", "03 B：每趟只帶一種資源，max 6。B-2：forageYield 花蜜的上限與現值（不讀日曆、季節、天氣）；須 ≤ colony.settings.load（存檔的 cargo 上限）"),

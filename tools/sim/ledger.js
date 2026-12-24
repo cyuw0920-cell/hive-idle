@@ -119,17 +119,19 @@ function expectations(before, after) {
   // GAME-039-B-4 B0 (b4-design 第三節): a meal that ended in this tick (eat → other phase, satiety went up) used one
   // nectar from the bee's own cargo or honeyPerMeal honey through storage.spend.
   // B0b (b4-design 第七節): with the comparison switch spendAtStart the honey is taken when the meal starts (bee.eat.paid).
+  // B1 (src/colony.js, eat = { ticks, started }): always taken when the meal starts.
+  const paidAtStart = (eat) => eat.paid === true || !Object.hasOwn(eat, "from");
   if (natural) {
     for (const bee of after.bees) {
       const was = beforeBees.get(bee.id);
-      if (bee.phase === "eat" && bee.eat?.paid && (!was || was.phase !== "eat")) {
+      if (bee.phase === "eat" && bee.eat && paidAtStart(bee.eat) && (!was || was.phase !== "eat")) {
         // B0c (b4-design 第九節): a meal of the bee's own load (#4) takes one nectar of it
         q -= bee.eat.from === "cargo" ? 1 : params.defaults.satiety.honeyPerMeal;
         notes.push("meal-paid");
         continue;
       }
       if (!was || was.phase !== "eat" || bee.phase === "eat" || !((bee.satiety ?? 0) > (was.satiety ?? 0))) continue;
-      if (was.eat.paid) continue;
+      if (paidAtStart(was.eat)) continue;
       q -= was.eat.from === "cargo" ? 1 : params.defaults.satiety.honeyPerMeal;
       notes.push("meal");
     }

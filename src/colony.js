@@ -180,13 +180,18 @@
 
   function expireWorkers(state) {
     const { bees, tick } = state;
+    // GAME-039-B-4 (3.5): old age first, then starvation, taken out the same way (the log says which, once).
+    const lives = (bee) => {
+      if (tick - bee.bornAt >= bee.lifespanTicks) return false;
+      if (bee.zeroSince !== undefined && starving(state, bee)) { record(state, "一隻工蜂餓死了。"); return false; }
+      return true;
+    };
     let survivors = 0;
-    while (survivors < bees.length &&
-        tick - bees[survivors].bornAt < bees[survivors].lifespanTicks) survivors++;
+    while (survivors < bees.length && lives(bees[survivors])) survivors++;
     if (survivors === bees.length) return;
     for (let index = survivors + 1; index < bees.length; index++) {
       const bee = bees[index];
-      if (tick - bee.bornAt < bee.lifespanTicks) bees[survivors++] = bee;
+      if (lives(bee)) bees[survivors++] = bee;
     }
     bees.length = survivors;
   }
@@ -975,7 +980,7 @@
           else trips.nectarReserved += bee.cargo;
           continue;
         }
-        if (bee.phase === "rest" || bee.phase === "shelter" || bee.phase === "fan" || bee.phase === "haul" || bee.phase === "receive" ||
+        if (bee.phase === "rest" || bee.phase === "eat" || bee.phase === "shelter" || bee.phase === "fan" || bee.phase === "haul" || bee.phase === "receive" ||
             bee.phase === "process") continue;
         if (bee.phase === "sleep" && !bee.sleep.outside) continue;
         const phase = bee.phase === "sleep" ? bee.sleep.resume.phase : bee.phase;
@@ -1300,6 +1305,7 @@
   // take workers only from the idle bees of that category. The per-bee loop is unchanged.
   function advanceWorkersNatural(state, workers, room, raining, capacity, water) {
     updateStamina(state);
+    decaySatiety(state);
     const trips = planTripsNatural(state, workers, room, raining, water.stock);
     trips.capacity = capacity;
     const night = isNight(state.tick);
@@ -1317,6 +1323,8 @@
     const resting = new Set();
     const fanning = new Map();
     const hauling = new Map();
+    const eaters = new Set();
+    const sat = satP(state);
     for (const bee of state.bees) {
       // GAME-036: only an awake bee at or above the threshold may take work. Indoor sleepers hold no seat;
       // a sleeper out in the field still holds its field seat.
@@ -1325,11 +1333,18 @@
         continue;
       }
       if (bee.phase === "rest") {
+        // GAME-039-B-4 (3.3): a hungry idle bee eats if the honey can be spent now, at the start; else it stays idle.
+        // Nothing else is invalidated: the plan's room only gets more conservative, as with a process's honey.
+        if (bee.elapsed >= 0 && satOf(state, bee) < sat.seekBelow && storage.spend(state, sat.honeyPerMeal)) {
+          eaters.add(bee.id);
+          continue;
+        }
         if (!tired(state, bee)) resting.add(bee.id);
       } else if (bee.phase === "fan") fanning.set(bee.id, bee.cell);
       else if (bee.phase === "haul") hauling.set(bee.id, bee);
-      // GAME-035: a bee bringing nectar indoors holds no field seat.
-      else if (bee.phase !== "shelter" && bee.phase !== "unload" && bee.phase !== "receive" && bee.phase !== "store" && bee.phase !== "process") committed++;
+      // GAME-035: a bee bringing nectar indoors holds no field seat (nor does an eating one, GAME-039-B-4).
+      else if (bee.phase !== "shelter" && bee.phase !== "unload" && bee.phase !== "receive" && bee.phase !== "store" && bee.phase !== "process" &&
+        bee.phase !== "eat") committed++;
     }
     const pool = new Set(resting);
     const pools = { forage: new Set(), indoor: new Set(), nurse: new Set() };
@@ -1416,6 +1431,10 @@
     // Later workers in this tick see the reservations and deliveries of earlier workers.
     for (const bee of state.bees) {
       if (bee.phase === "unload" || bee.phase === "receive" || bee.phase === "sleep") continue;
+      if (bee.phase === "eat") {
+        stepEat(state, bee);
+        continue;
+      }
       if (bee.phase === "store") {
         stepStore(state, bee, trips);
         continue;
@@ -1425,6 +1444,10 @@
         continue;
       }
       if (bee.phase === "rest" || bee.phase === "fan" || bee.phase === "haul") ensurePose(state, bee);
+      if (eaters.has(bee.id)) {
+        startEat(state, bee);
+        continue;
+      }
       if (receiveAssign.has(bee.id)) {
         if (bee.phase === "fan") releaseFan(state, bee, false);
         delete bee.pose;
@@ -1806,10 +1829,65 @@
   const naturalParams = new WeakMap();
   const jobsParams = (state) => (naturalParams.get(state) ?? paramsOf().defaults).jobs;
   function setNaturalParams(state, overrides) {
+    const s = paramsOf().values(overrides).satiety; // GAME-039-B-4: the satiety clock needs positive integers
+    if (![s.decayTicks, s.eatTicks, s.restorePerMeal, s.starveDeathDays].every((v) => Number.isInteger(v) && v >= 1)) throw new Error("satiety params");
     if (overrides) naturalParams.set(state, paramsOf().values(overrides));
     else naturalParams.delete(state);
     return state;
   }
+  // ---- GAME-039-B-4: worker satiety, meals and starvation (11 任務單第四版 3.1～3.7) ----
+  // A transition model (19 號裁決, known-limitations L22): every adult worker eats hive honey whatever its job; no field
+  // meals, no bee bread, no production costs. satiety 0 does not weaken a bee (weakness belongs to a future HP system,
+  // TECH-036); 3 game days at 0 without a meal kill it, through the old-age removal (expireWorkers).
+  const satP = (state) => (naturalParams.get(state) ?? paramsOf().defaults).satiety;
+  const starveTicks = (s) => s.starveDeathDays * ticksPerDay;
+  // The transition's spread of starting satiety (3.6): a fixed integer hash of the bee id, no randomness.
+  function idHash(id, salt) {
+    let v = (id >>> 0) ^ Math.imul(Math.floor(id / 0x100000000), 0x9e3779b9) ^ salt;
+    v = Math.imul(v ^ (v >>> 16), 0x7feb352d);
+    v = Math.imul(v ^ (v >>> 15), 0x846ca68b);
+    return (v ^ (v >>> 16)) >>> 0;
+  }
+  const satOf = (state, bee) => bee.satiety ?? satP(state).max;
+  // Each tick after updateStamina (3.1): a bee loses 1 on its decay events ((tick + id) % decayTicks === 0); asleep
+  // (indoors or out in the field) only on every third event (D-4-8). From the grace's end on (D-4-12) a bee at 0
+  // gets zeroSince, the start of its starving spell: a bee still at 0 when the grace ends counts from that tick.
+  function decaySatiety(state) {
+    const s = satP(state), d = s.decayTicks, tick = state.tick;
+    const timing = tick >= (state.transitionGraceUntil ?? 0);
+    for (const bee of state.bees) {
+      if ((tick + bee.id) % d === 0 && (bee.phase !== "sleep" || Math.floor((tick + bee.id) / d) % 3 === 0)) {
+        const v = satOf(state, bee);
+        if (v > 0) bee.satiety = v - 1;
+      }
+      if (timing && bee.satiety === 0 && bee.zeroSince === undefined) bee.zeroSince = tick;
+    }
+  }
+  // Starved (3.5): starveDeathDays of game time at 0 since zeroSince, sleep included, never during a meal (D-4-9).
+  function starving(state, bee) {
+    if (bee.zeroSince === undefined || bee.phase === "eat" || state.rulesVersion !== rulesVersions.natural) return false;
+    return state.tick - bee.zeroSince >= starveTicks(satP(state)) && state.tick >= (state.transitionGraceUntil ?? 0);
+  }
+  // A meal (3.3, D-4-9): the honey was spent when the pool was built; eatTicks in place, satiety restored at the end.
+  function startEat(state, bee) {
+    ensurePose(state, bee);
+    bee.phase = "eat";
+    bee.elapsed = 0;
+    bee.eat = { ticks: satP(state).eatTicks, started: state.tick };
+  }
+  function stepEat(state, bee) {
+    if (bee.eat.started === state.tick) return;
+    bee.elapsed++;
+    if (bee.elapsed < bee.eat.ticks) return;
+    const s = satP(state);
+    bee.satiety = Math.min(s.max, satOf(state, bee) + s.restorePerMeal);
+    if (bee.satiety > 0) delete bee.zeroSince;
+    delete bee.eat;
+    const pose = bee.pose;
+    toRest(bee);
+    if (pose) bee.pose = pose;
+  }
+
   // ---- GAME-039-B-3 (10 任務單 16.3): pollen and bee bread, the counted store (Q) ----
   // state.pollenStore = { pollen, curing: [{ amount, until }], bread }, made by upgradeToNatural. It holds no cell:
   // storage.usableSlots takes its ⌈total ÷ 36⌉ virtual rooms off the nectar slots. It is not state.resources.bread,
@@ -1940,7 +2018,8 @@
 
   // The bees working a category right now (the controller's `working`): a job and a work phase, or asleep out in
   // the field on a trip.
-  const busy = (bee) => workPhases.has(bee.phase) || sleepsOutside(bee);
+  // GAME-039-B-4 (3.4): a meal keeps the bee's seat in its category.
+  const busy = (bee) => workPhases.has(bee.phase) || bee.phase === "eat" || sleepsOutside(bee);
   const categoryOrder = ["forage", "indoor", "nurse"];
 
   // Once a game hour: measure the demands, run the controller, write bee.job / jobSince / jobDebt and state.jobs.
@@ -2089,7 +2168,8 @@
     const counts = { forage: 0, indoor: 0, nurse: 0, build: 0 };
     for (const bee of state.bees) {
       const job = jobOfPhase(bee);
-      Object.assign(bee, beeDefaults, { satiety: p.satiety.max, job, jobSince: job === null ? 0 : state.tick,
+      // GAME-039-B-4 (3.6): satiety starts at max − hash(id) % initSpread, so the colony does not get hungry at once.
+      Object.assign(bee, beeDefaults, { satiety: p.satiety.max - (p.satiety.initSpread > 0 ? idHash(bee.id, 0x1a17) % p.satiety.initSpread : 0), job, jobSince: job === null ? 0 : state.tick,
         jobDebt: job === null ? 0 : p.jobs.minDwellTicks });
       if (job !== null) counts[job]++;
     }

@@ -160,7 +160,10 @@ test("T5: upgradeToNatural (not used by the game in 039-0) fills satiety, bee br
     colony.upgradeToNatural(state);
     assert.equal(state.tick, tick);
     assert.equal(state.rulesVersion, 2);
-    assert.ok(state.bees.every((bee) => bee.satiety === params.defaults.satiety.max));
+    // GAME-039-B-4 (3.6): max − hash(id) % initSpread, an integer in (max − initSpread, max], spread over the bees
+    const { max, initSpread } = params.defaults.satiety;
+    assert.ok(state.bees.every((bee) => Number.isInteger(bee.satiety) && bee.satiety <= max && bee.satiety > max - initSpread));
+    assert.ok(new Set(state.bees.map((bee) => bee.satiety)).size > 1);
     assert.equal(state.resources.bread, state.brood.length * params.defaults.transition.breadPerBrood);
     assert.equal(state.naturalSince, tick);
     assert.equal(state.transitionGraceUntil, tick + params.defaults.transition.graceTicks);
