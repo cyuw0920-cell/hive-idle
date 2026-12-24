@@ -198,6 +198,11 @@ function run(start, options = {}) {
   // record below), and starvation deaths (globalThis.__b4death, called by the scratch prototype only).
   const zq = { sleepTicks: 0, sleepMax: 0, awakeNoMealMax: 0, mealGapMax: 0, starts: 0, spells: [], byDeath: 0, censored: [], starvedDays: [] };
   const prevDeathHook = globalThis.__b4death;
+  // GAME-039-B-4 B1-B (b4-design 9.9): the same figures measured here when the code has no mealLog / __b4death (src/).
+  const ml = { meals: 0, starts: 0, honey: 0, nectar: 0, failed: 0, starved: 0, starvedCargo: 0, cargoStarts: 0 };
+  const hooked = typeof colony.mealLog === "function";
+  let lastBees = [];
+  const satDefaults = require("../../src/colony-params.js").defaults.satiety;
   if (natural) {
     globalThis.__b4death = (s, bee) => {
       const b = cargo.get(bee.id);
@@ -239,6 +244,22 @@ function run(start, options = {}) {
   const cargo = new Map();
   for (let t = 1; t <= hours * hour; t++) {
     colony.advance(state, 1);
+    if (natural && !hooked) { // B1-B: starvation deaths and meals of src/, from the bee list
+      const tickNow = state.tick, alive = new Set(state.bees.map((b) => b.id));
+      for (const b of lastBees) {
+        if (alive.has(b.id) || b.zeroSince === undefined || tickNow - b.bornAt >= b.lifespanTicks) continue;
+        ml.starved++; ml.starvedCargo += b.cargo || 0;
+        const rec = cargo.get(b.id);
+        if (rec && rec.z !== undefined) { zq.spells.push(tickNow - rec.z); zq.byDeath++; rec.z = undefined; }
+        zq.starvedDays.push(+((tickNow - startTick) / day).toFixed(3));
+      }
+      const satP = satDefaults; // B1-B runs the defaults (R025); SIM_SATIETY is a prototype switch
+      for (const b of state.bees) {
+        if (b.phase === "eat" && b.eat && b.eat.started === tickNow) { ml.meals++; ml.starts++; ml.honey += satP?.honeyPerMeal ?? 1; }
+        else if (b.phase === "rest" && b.elapsed >= 0 && satP && (b.satiety ?? satP.max) < satP.seekBelow) ml.failed++;
+      }
+      lastBees = state.bees.slice();
+    }
     if (natural && noiseHoney > 0 && t === noiseAt) storage.spend(state, noiseHoney);
     const tick = state.tick;
     onTick?.(state);
@@ -419,13 +440,13 @@ function run(start, options = {}) {
   };
   if (natural && state.pollenStore) economy.pollen = pollenEconomy(state, pe, consumer, days);
   economy.lowHoneyHours = sm.lowHoneyHours;
-  if (natural) economy.satiety = satietyEconomy(state, sm, econ, days);
-  if (natural) economy.starve = starveEconomy(state, sm, zq);
+  if (natural) economy.satiety = satietyEconomy(state, sm, econ, days, hooked ? null : ml);
+  if (natural) economy.starve = starveEconomy(state, sm, zq, hooked ? null : ml);
   if (natural) {
     const h1 = (x) => +(x / hour).toFixed(2);
     economy.weakWork = { workBeeHours: h1(wk.workTicks), eatBeeHours: h1(wk.eatTicks), restBeeHours: h1(wk.restTicks), otherBeeHours: h1(wk.otherTicks),
       weakLeaves: wk.leaves, mealsKept: wk.mealsKept, mealsChangedAtEval: wk.mealsChangedAtEval, mealsChangedNoEval: wk.mealsChangedNoEval };
-    economy.supply = supplyEconomy(rows, sup, econ, colony.mealLog?.(state), days);
+    economy.supply = supplyEconomy(rows, sup, econ, colony.mealLog?.(state) ?? (hooked ? undefined : ml), days);
   }
   if (drainPermille > 0) economy.drain = { permille: drainPermille, perDay: +(drain.taken / days).toFixed(2), missedPerDay: +(drain.missed / days).toFixed(2), taken: drain.taken, missed: drain.missed };
   if (diag) economy.diag = { switch: diag, ...(diag === "process-honey-refund" ? diagRefund : {}) };
@@ -439,8 +460,8 @@ function run(start, options = {}) {
 // GAME-039-B-4 B0 (b4-design 第三節, 任務單 5.2): S1 satiety (hourly mean / min), S2 weak bee-hours and days, S3 food per
 // bee per day, S4 eat starts per game hour (max; the 3 hours after night ends = dawn), S5 eating share of bee-ticks,
 // plus the B-2 information figure (bee-hours waiting in store with cargo). Meals come from colony.mealLog (prototype only).
-function satietyEconomy(state, sm, econ, days) {
-  const m = colony.mealLog?.(state) ?? { honey: 0, nectar: 0, meals: 0, failed: 0, starts: 0 };
+function satietyEconomy(state, sm, econ, days, ml) {
+  const m = colony.mealLog?.(state) ?? ml ?? { honey: 0, nectar: 0, meals: 0, failed: 0, starts: 0 };
   const beeDays = sm.beeTicks / day;
   const mins = sm.hourMin.filter((x) => x !== null).sort((a, b) => a - b), means = sm.hourMean.filter((x) => x !== null);
   const q = (list, f) => list.length ? list[Math.min(list.length - 1, Math.floor(list.length * f))] : null;
@@ -461,8 +482,8 @@ function satietyEconomy(state, sm, econ, days) {
 
 // GAME-039-B-4 B0c (b4-design 第九節): Q1 sleep and meals, Q7 satiety-0 spells (ticks; 1 game day = 1,200), starvation.
 // spells: ended by a meal or by starvation (byDeath); censored: still open at the end, or the bee died of old age.
-function starveEconomy(state, sm, zq) {
-  const m = colony.mealLog?.(state) ?? {};
+function starveEconomy(state, sm, zq, ml) {
+  const m = colony.mealLog?.(state) ?? ml ?? {};
   const all = [...zq.spells].sort((a, b) => a - b), cen = [...zq.censored].sort((a, b) => a - b);
   const q = (list, f) => list.length ? list[Math.min(list.length - 1, Math.floor(list.length * f))] : null;
   const edges = [300, 600, 1200, 2400, 3600];

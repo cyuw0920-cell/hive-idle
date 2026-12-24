@@ -356,6 +356,131 @@
 5. 出現 22 項 golden 以外的新失敗。
 6. 必須修改登記的判準。
 
+### 9.9 B1-B：正式驗收（2026-12-25 登記，任何 B1-B 執行之前；23 號指令、11 號第四版）
+
+本節登記驗收方法，數字照 11 號第四版與 23 號，**不因結果調整**；事後若修改，在結果節以「登記後修改」揭露。
+
+**基本條件**
+- `src/` 凍結：`src/` 對 `9df5d5d` 必須 0 diff。需要動 `src/` → 停止回報。
+- 本 commit 修改了 `tools/sim/natural.js`（SHA-256 `c52bcc7600c6`），由 `patch-natural.cjs` 產生。改動只在量測：B0c 的餐數與餓死數靠原型掛鉤（`colony.mealLog`、`__b4death`）取得，`src/` 沒有這些掛鉤，原寫法會一律記成 0。新寫法直接從蜂的狀態判斷：
+  - 一餐：蜂進入 `eat` 且 `eat.started` 等於當 tick，一餐記 `honeyPerMeal`。
+  - 一隻餓死：該 tick 從 `state.bees` 消失，且有 `zeroSince`、未到壽命（老死優先，與 `expireWorkers` 相同）。
+  - 原型掛鉤存在時仍優先使用掛鉤。
+- 腳本在 scratch 的 `b1b/`，交付時複製到 `039-B-4施工證據/B1-B/`。
+- 執行順序：`master.sh` 依序跑 s1 → s2 → s3 → s5 → s4。步驟 1 有任何 golden 無法追溯，就在 s1 之後停止。
+- 環境：Node v22.23.5；R025 即 `src/` 的預設值，不用 `SIM_SATIETY`。
+
+腳本雜湊（SHA-256 前 12 碼）：
+
+| 腳本 | 雜湊 |
+|---|---|
+| `patch-natural.cjs` | `7c071624c6ee` |
+| `golden-trace.cjs` | `b57500ff238b` |
+| `write-golden.cjs` | `390a93afb697` |
+| `ev.cjs` | `50ea359e28ed` |
+| `lsdrain.cjs` | `30526fbca243` |
+| `e7judge.cjs` | `343cf414e367` |
+| `master.sh` | `984bf8af996f` |
+| `s1-golden.sh` | `9c73f4907630` |
+| `s2-screen.sh` | `2f54904036f8` |
+| `s3-review.sh` | `c60604b5cc94` |
+| `s4-matrix.sh` | `2e66ad260b5f` |
+| `s5-ev.sh` | `85f3efea6ded` |
+
+另沿用 B0c 的 `b4judge.cjs`、`noise-list.json`、`borderline-fixed.json`（S425 出生）、`out/b3-orig`（B-3 原始跑），以及 `b3h`（legacy＋等量蜜）。
+
+**步驟 1｜E14 natural golden（s1）**
+
+`golden-trace.cjs` 對 22 起點，各從同一起點、同時以 B-3 natural（`w-b3` = `c39871e`）與 B-4 natural 逐 tick 前進 48,000 tick，記錄：
+1. 轉換當下哪些頂層欄位、哪些蜂欄位不同。
+2. 第一次 satiety 下降的 tick。
+3. 第一餐的 tick；第一隻餓死的 tick（預期沒有）。
+4. 把蜂的 `satiety`、`zeroSince`、`eat` 投影掉之後，各頂層欄位第一次不同的 tick（每 tick 比，不抽樣），以及第一隻不同的蜂與欄位。
+5. 不受影響欄位（tick、天氣、晝夜、speed、pendingMs）每 tick 是否相同。
+
+**可追溯**的定義，以下三項都要成立：
+- 轉換當下只差 `bees[].satiety`（`initSpread` 初值）。
+- 不受影響欄位每 tick 相同。
+- 投影後的第一個差異不早於第一餐。
+
+依 23 號，可追溯的規則依序是初值 → 基礎代謝下降（含睡眠 ×1/3）→ 進食 → 餓死。有任何一項不可追溯 → 停止回報。
+
+其後：
+- `golden-natural.js compare 48000`：對 legacy 的不受影響欄位 0 分歧。
+- 兩次獨立產表（full、projected），`cmp` 相同。
+- `write-golden.cjs` 寫入 `tests/game-039-natural-golden.test.cjs` 並加註，B-3 的雜湊留在 git。
+- `node --test`：預期 379 項中 377 過、2 略過；實際數字以實測為準。
+
+**步驟 2｜篩選與複核（s2、s3；TECH-034）**
+- 篩選：分支的 baseline＋legacy，22 起點 × 2 年（`gate-b1 --only baseline,legacy`），另跑 lowstore。
+- legacy 不受影響：分支的 legacy 跑逐檔與 `b3-orig` 比對，必須 22／22 相同。
+- legacy＋等量蜜：`b3h`，`SIM_DRAIN_FROM`。
+- 判定：`b4judge.cjs judge`，對照 B-3 的 N=20 雜訊分佈。
+- 複核：`noise-list.json` 前 15 組自身擾動（`SIM_NOISE`），`b4judge.cjs review`，每組另做 judge。
+
+**判準（11 號第四版）**
+
+| 項 | 判準 |
+|---|---|
+| **E4** | E4a 照實記 FAIL（L22）；邊界名單固定為 S425 出生，不擴張 |
+| | 停止條件 4：E4a 出現邊界名單以外的**新型**失敗，即項目不是出生或年末人口、或出現滅群 |
+| | E4b、E7b、E8b 必須過（篩選），複核同列 |
+| | **防退化**：對 legacy＋等量蜜的硬失敗 ≤ 2，且失敗起點必須是 B0c `c-R025`（`out3/c-R025/judge.json`）出現過的起點 |
+| | 餓死造成的人口損失（`economy.starve.starved`）與資源成本分開報告 |
+| **E8** | E8b 過，且不比 B0c R025 差：`lwMean` 不高於 R025 × 1.02、逐起點超過 B-3 ×1.10 的數量不多於 R025 |
+| **E9** | F1 3 日 0 餓死、0 隻 satiety 到 0（`ev.cjs f1`） |
+| | E14a／b／c 對 `ba5a107`（lowstore judge）必須過 |
+| | 對 B-3：只列 F1 2y、F2 2y、7 起點合計的倍率（B-4 ÷ B-3），不設硬判準 |
+| | 每個高於 B-3 原判準（×1.5／×1.2）的項目，另列「legacy＋等量蜜 ÷ legacy」（`lsdrain.cjs`，定義與 lowstore 相同）。兩者都 > 1 為「同方向」；大者 ÷ 小者 ≤ 2 為「同量級」；照實列出 |
+| | **首輪倍率不凍結**，交小6 審查 |
+| **E10** | S1、S2 只報告；S2 若正常起點出現 satiety=0 的蜂時，列為「原因待查」 |
+| | S3：每蜂每日餐數 ∈ [0.20, 0.26]，22 起點都要在內 |
+| | S4：黎明同小時進食開始的最大值 ≤ 14 |
+| | S5：進食占蜂時 ≤ 0.5% |
+| | S6（硬）：0 滅群、E1 守恆 0 不符、無 NaN／負值 |
+| | S3～S5 超標：先查原因再報告，不調門檻 |
+| **E15(1)** | 22 起點 × 2 年 baseline：餓死 0（硬）、0 滅群 |
+| **E15(6)** | 最長連續睡眠 ≤ 600 tick；最長清醒未進食只報告 |
+
+**步驟 3｜E7 控制器 Gate 矩陣（s4）**
+- 分支跑完整 `gate-b1` 矩陣，B-3（`c39871e`）同機重跑作對照。
+- `e7judge.cjs` 套用 B-3 第二 checkpoint 的接受規則（j19，b3-design 15.1～15.2）。已接受的是：
+  - B-2 最終 Gate 的失敗。
+  - 單日反轉類「5 (1 days)」，限 F2、S2024、S42、S4096。
+  - 全部 low-water（L12）。
+  - L6 nurse-burst F1。
+  - 持續類情境只允許 indoor-bread F2 甲2a 與 forage-pollen S1 第5日撥給，且不得有供給、帳目或其他失敗。
+- 其他任何失敗都算新失敗 → 停止回報。對照組的差異只列出。
+
+**步驟 4｜E1、E15 壓力、E11（s5）**
+- **E1**：22 起點 × 速率 0／¼／1／2（蜂糧測試消耗器）× 30 日，以 `ledger.check` 逐 tick 比對。判準：0 不符；結束狀態無 NaN／負值。
+- **E1（有死亡）**：7 起點 × P3／P5，第 744 小時注入後 10 日，同樣以 ledger 比對，記錄 `deathLoss`。
+- **E15(3)(4) 壓力**：P1～P5 與 none × 7 起點（F1、F2、S7、S2024、S1、S42、S99），第 744 小時注入（B0c 的注入法，P2 = 全群設為 `seekBelow`），之後 30 日。判準：
+  - 0 全群滅絕（硬）。
+  - P1～P4 餓死 0（硬）。
+  - P5 的餓死數與恢復時間只報告。
+  - 注入後 120 小時（6,000 tick）內，蜂蜜回到 `min(注入前蜂蜜, 100)`。
+  - S42 P5 用逐小時資料核對文字。
+- **E11**：`rates-natural.js`，30 日，資訊項。
+
+**其餘項目**
+
+| 項 | 做法 |
+|---|---|
+| E2 | 由 `node --test` 中既有的 E2 測試判定 |
+| E3 | 由 `node --test` 中既有的 E3 測試判定；餓死計時單元已在 B-4 的 10 項測試內 |
+| E5、E6 | B-4 單元測試，雙胞胎、席位、確定性、白名單，隨 `node --test` 重跑 |
+| E6 | 另以 E1（有死亡）的帳目佐證 |
+| E12 | 依 23 號第三節：`src/` 0 diff，不重量，引用 B1-A／A2 數據。F1 12k、F2 12k 記為「FAIL（已知限制 L23，例外接受）」 |
+| E13 | 紅線檔案（顯示層、`nursery.js`、`colony-jobs.js`、`hive-storage.js`）對 `c39871e` 0 diff；`src/` 對 `9df5d5d` 0 diff；`node --test` 不退步 |
+
+**停止條件**：23 號第五節 1～7。
+
+**登記前的開發（不是證據）**：
+- F1 72 小時冒煙一次（13 餐、0 餓死）。
+- 合成餓死檢查一次：F1，寬限縮短、清空蜂蜜，一半蜂 `zeroSince` = tick − 3,590。結果 27 隻被記為餓死，與設定一致。
+- `lsdrain` 第一版在 legacy 下因 lowstore 需要控制器列而失敗，已改寫成只計算兩個 E14 量（定義照抄 lowstore）。
+
 ## 十、B0c 結果摘要（2026-12-24，第九節登記之後新增；細節見 B-4 B0c 報告）
 
 - 不變性：`p3` legacy 22／22 與 B-3 原始逐檔相同。
