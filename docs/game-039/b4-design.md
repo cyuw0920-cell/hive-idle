@@ -212,6 +212,29 @@
 ### 9.6 登記前的開發
 寫原型時在 `p3` 跑過 F1 45 日、death／det／fixture／S42 P5 各一次（確認程式可跑、補齊 death 的取樣狀態），不作證據；正式證據全部在本 commit 之後由 `master3.sh` 重跑。
 
+### 9.7 B1-A：P0 原型等價與早期 bench（2026-12-24 登記，P0 與 bench 執行之前；21 號指令三 B1-A）
+
+- 範圍：只做 B1-A（實作、單元測試、P0、早期 bench）；B1-B 未授權。正式 `src/` 只改 `colony.js`、`colony-params.js`、`save.js`；tools 只改 `ledger.js`（B1 的 `eat` 物件 `{ ticks, started }` 視為開始即扣）。
+- B1 實作 = B0c 原型 `p3` 去掉下列項目：量測掛鉤（`globalThis.__b4*`）、B0b `B4_CREW`、`mealLog` 計數、#4（`eatCargo` 與 `deliverCargo` 分支、進食蜂身上的貨的預約）、觀察模式（`starveObserve`）、睡眠倍數開關（`sleepDecayEvery`，固定 ×1/3）。另外 `starveDeathTicks` 改成 `starveDeathDays`（3）× `ticksPerDay`（等於 3,600）。`eat` 物件只留 `{ ticks, started }`：#4 關閉時，`p3` 的 `from`／`resume`／`paid` 固定為 `"honey"`／`"rest"`／`true`。
+- **P0**：
+  - 重建 `p3`：`git worktree add --detach p3 803ce2f` → `node mkproto2.cjs p3 H` → `node mkproto3.cjs p3` → `node patch-tools-b0c.cjs p3`。重建後的 `src` diff 與 B0c 證據 `p3-src.diff` 已用 `cmp` 確認相同；tools 去掉換行差異後也相同。
+  - 跑法：B1（預設參數即 R025）對 `p3`（`{"decayTicks":69,"restorePerMeal":70}`）。22 起點（F1、F2、20 合成）× 2 年。從 `N.gradeA` 到 `upgradeToNatural`，之後逐 tick `advance(1)`。
+  - 比對方式：每 tick 取正規化狀態 = `JSON.stringify(state)`，其中 `bee.eat` 寫成 `{ ticks, started }`，其他欄位都不排除。每個遊戲小時對該小時 50 個 tick 的正規化狀態取一個 SHA-256，另比對轉換時與結束時的完整狀態。
+  - 判準：**22／22 每小時的摘要全部相同才算通過。** 有任何差異就重跑分歧的那一小時，逐 tick 找出最早分歧的 tick、頂層欄位與蜂欄位，查原因後停止回報。**不以 TECH-034 雜訊豁免，不自行判定可接受。**
+  - 腳本：`p0.cjs` `3336321a674f…`、`p0.sh` `78599862f9bf…`、`p0cmp.cjs` `8f9d5e2e0bd2…`。
+- **早期 bench**：
+  - 條件：空機（開跑前取樣 CPU 與 node 行程數）、同機、Node v22.23.5，兩輪各 5 次。
+  - `bench-b4.cjs` `0ae52d73ae14…`：沿用 B-3 `bench-b1.cjs` 的方法，每輪三側（B-3 `c39871e`、B-1 `ba5a107`、B-4）同輪配對、輪流先後；F1／F2 × 12k／48k。
+  - `tools/sim/bench-natural.js 5`：離線 F1 48k、natural ÷ legacy、評估時間。
+  - `tools/sim/bench-legacy.js <c06dede> 5`。
+  - 執行腳本：`bench1a.sh` `3b08b9d10a99…`。
+  - 判準（任務單 E12）：B-4 ÷ B-3 ≤ ×1.10（資訊線 ×1.05）；B-4 ÷ B-1 ≤ ×1.25；legacy ÷ `c06dede` ≤ ×1.03；離線 F1 48k ≤ 5 s。natural ÷ legacy 與評估 100 µs 只作資訊（L14）。**兩輪中任一案例的配對中位數 > ×1.10，即停止回報，不做優化。**
+- **`node --test`**：
+  - 預期 22 項 B-1 natural golden（雜湊表）因規則改變而不符。依 E14 程序重建屬 B1-B，B1-A 不重建、不改表，照實列出。
+  - 其餘 347 項須 345 過、2 略過（B0c 基線 369 項，367 過、2 略過），新增的 B-4 測試全過。
+  - 除 natural golden 外，任何既有測試失敗都算退步。
+- 登記前的開發：寫 B-4 單元測試時在 B1 跑過多次；`p0.cjs` 用 F1 48 小時冒煙一次（兩側相同），不作證據。
+
 ## 十、B0c 結果摘要（2026-12-24，第九節登記之後新增；細節見 B-4 B0c 報告）
 
 - 不變性：`p3` legacy 22／22 與 B-3 原始逐檔相同。
