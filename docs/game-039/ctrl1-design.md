@@ -375,3 +375,217 @@ K 與 S 的 k 規則：
 - **T2**：129 跑都與原控制器相同，下限從未起作用。
 - **影子鏈**：S b4 第 395 日的失敗只在 T1 消失。第 168／583／674 日與修剪無關。
 - 彙整工具 `sup-sum.cjs`、彙整結果 `sup-summary.json`。不選定方案，不進 2a／2b。
+
+## 5. 步驟 2a 方法登記（方案 A；2026-12-25，修改 `src/` 之前）
+
+依據：31 號（小6 D-CTRL-2A-FINAL）、27／30 號、CTRL-1 專項審查與補充審查。第三、四節的驗收條件與 3.4 的數值**照 31 號原文登記**；我只補上量測與計算方式，不增減門檻。
+
+### 5.1 基線、分支、紅線
+
+| 項目 | 內容 |
+|---|---|
+| 本機副本 | `C:\Users\User\hive-idle-GAME-039-CTRL-1-2a`（新 clone） |
+| 分支 | `game-039-ctrl-1-2a`，從 `origin/game-039-ctrl-1` 開出 |
+| Gate 0 | 本機 HEAD = `origin/game-039-ctrl-1` = `2075de0`；`origin/main` = `c06dede`；`src/` 對 `9df5d5d` 為 0 diff，與 31 號第一節一致 |
+| 修正前（pre）側 | `2075de0` 的 detached worktree（scratch `c2a/pre`），`src/` = `9df5d5d` |
+| B-3 | 只作歷史對照（`b1/w-b3`，`c39871e`，`src/` = `45391fa`），不改、不重跑閉環 |
+
+紅線：
+- `src/` 只改 5.2 的一個子句。
+- 不改 `saveVersion`、其他參數、`short`、修剪、`legal`。
+- 不重建 golden，不做 2b／T1／T2／T3。
+- 不合併、不發布、不碰 C／D。
+- 不自行結案。
+
+### 5.2 唯一修改與單元測試
+
+**`src/colony-jobs.js` 死區條件，改一行：**
+
+```
+if (target > 0 && before > 0 && Math.abs(target - before) <= p.deadband && !short) {
+if (target > 0 && before > 0 && Math.abs(target - before) <= p.deadband && !short && !(cat[name].emergency && target > before)) {
+```
+
+**新增單元測試**（`tests/game-039-jobs.test.cjs`，沿用既有寫法）：
+- (a) 緊急、alloc = 前值 + 1、非 short：死區放行，desired = alloc，limits 不含 deadband。
+- (b) 緊急、alloc = 前值 − 1：仍被死區留住。
+- (c) 非緊急 ±1：仍被死區留住。
+- (d) 緊急且 short 成立：與修正前副本相同。
+- (e) before = 0 或 target = 0：與修正前副本相同。
+- (f) 緊急上升仍受修剪與預算約束：Σdesired ≤ planBudget、granted ≤ desired、Σgranted ≤ budget。
+- **性質測試**：隨機輸入加前一小時狀態，與測試內的修正前副本比較。
+  - 修正前副本由 `src` 原文移除該子句後編譯。
+  - 沒有任何類別落在子句條件時，完整輸出必須相同。
+  - 兩者不同時，必須有某類別落在子句條件。
+
+**legacy（`rulesVersion` 1）** 不呼叫控制器：
+- 以 legacy golden 測試 0 變化證明；
+- 另以 G 集的 legacy 跑次逐檔比對兩側相同（見 5.3）。
+
+### 5.3 重驗矩陣與跑次（4.1-7：全部同批閉環重跑，不使用免跑）
+
+- 兩側用同一工具、同一 spec：
+  - a = 2a 分支；
+  - pre = 修正前。
+- 每次 `allocate()` 呼叫都在同一份完整輸入上，另跑一次對側的控制器（插樁）。範圍包括主跑，以及 chooseK 試跑、暖機、near-cap 檢查等輔助呼叫。
+- 真實結果原樣回傳。
+- 跑次清單見 `run-list.json`（每側 785 跑，合計 1,570 跑）：
+
+| 集合 | 內容 | 每側跑次 |
+|---|---|---|
+| G | gate-b1 全部 jobList，照 gate-b1 方式（不設 `SIM_REVERSAL_DAYS`）。含 baseline 22 起點 × 2 年（R3）、13 種壓力 × 7 起點、legacy、robust、sweep、diag | 379 |
+| NS | nurse-emergency 與 water-emergency × 7 起點 × 補充集 20 組（tick 映射 ((at−1) mod 11998)+1，與 B1-B2 e7s、CTRL-1 M 集相同）。無擾動由 G 提供 | 280 |
+| KS | overload S99／S1／S7，各側自選 k（含 chooseK 搜尋），無擾動 + 主要集 20 組 | 63 |
+| KF | overload S99／S1，固定 k = CTRL-1 步驟 1 K 集同一擾動的 k（B-3 自身 k），無擾動 + 20 | 42 |
+| SF | overload S7，k = 11（CTRL-1 S 集），無擾動 + 20 | 21 |
+
+- KS／KF／SF 設 `SIM_REVERSAL_DAYS=1`，與步驟 1 spec 相同。
+
+**其他項目：**
+- **E9**：
+  - 7 起點 × 30 日 ×（無擾動 + B1-B2 mapped 20 組，tick ((at−1) mod 36000)+1），兩側共 294 跑；
+  - 每次呼叫同樣插樁計數（`a2-e9.cjs`）。
+- **E9-1**：
+  - F1 3 日：B1-B `ev.cjs f1`，只把根目錄改成參數（`a2-ev.cjs`）；
+  - E14 對 `ba5a107`：`lowstore.js` 原工具。
+- **R3 篩選**：B1-B `s2-screen.sh` 的同一套工具（`a2-screen.sh`），兩側都跑，算出 E4a／E4b／E7b／E8b／E10 與 legacy＋等量蜜。
+- **A plant**：兩側各跑 `tools/sim/plant.js 50`，與 `docs/game-039/plant-results.json` 同方法。
+- **golden**：
+  - 22 起點 × 48,000 tick，兩側（`a2-golden.cjs`），逐呼叫插樁，記錄首次輸出不同的呼叫；
+  - 再跑 `node --test`。
+- **E12**：`a2-bench.cjs`，同批交錯量測：
+  - natural 4 案例：a、pre、B-3（`b1/w-b3`）、B-1（`b1b2/wt-ba`）；
+  - legacy 4 案例：a、pre、`c06dede`（`b1/w-c06`）；
+  - 9 輪 × 每輪 5 次；
+  - 另跑 `tools/sim/bench-natural.js 5`（兩側），取離線 F1 48k；
+  - 在其他模擬結束、機器閒置時執行。
+- **免跑**：無。S7 k = 11 也重跑。
+
+**一致性核對**（不一致時停止受影響的比較，不換基準；停止條件 5）：
+- pre 側 G 的 runs 檔與 B1-B `matrix/b4/runs` 逐檔相同。
+- pre 側 NS（S99）、KF、SF 的 `trajDigest` 與 CTRL-1 步驟 1 同跑相同。
+- pre 側 E9 值與 B1-B2 `e9sum.json` 的 b4 值相同。
+- pre 側 F1 3 日與 B1-B 相同。
+- pre 側 plant 與 `plant-results.json` 相同。
+- pre 側 golden 雜湊與測試檔 `EXPECTED` 相同。
+- 兩側 legacy 跑次逐檔相同。
+- 每跑的插樁副本與真實結果逐呼叫相同（`instrBad = 0`）。
+
+登記前已揭露的開發跑：
+- pre 側 ne-S99、baseline F1、overload S7 各 1 跑：runs 檔與 B1-B matrix 相同，`trajDigest` 與步驟 1 相同。
+- pre E9 S42、pre F1 3 日、pre golden F1：與既有值相同。
+- legacy bench 1 輪 1 次：工具冒煙；當時 a 側 `src/` 尚未修改。
+- 以上都不列入證據。
+
+### 5.4 量測定義（`a2-run.cjs`）
+
+- **完整輸出**指 desired、granted、reserve、planBudget、budget、available、assignment、reasons、next.jobs、next.categories、next.tick。「相同」= 這些序列化後全等。
+- **子句成立**（某類別、某呼叫），以下全部成立：
+  - 緊急；
+  - before > 0；
+  - alloc > before；
+  - alloc − before ≤ deadband；
+  - 非 short（short 依程式原定義）。
+- **差異分層**（31 號 3.2-5），每個不同的呼叫：
+
+| 層 | 定義 |
+|---|---|
+| ① | 子句成立類別本身的 desired 不同 |
+| ② | 其他類別的 desired 不同（預算／修剪競爭） |
+| ③ | desired 全同，只有 granted／assignment 不同 |
+| 其他 | 只有 reasons／next 不同 |
+
+- **無緊急的呼叫**：任何類別都不在緊急時，完整輸出不同的次數 = `diffNoEmergency`，必須為 0。不為 0 → 停止條件 2。
+- **緊急 +1 階段**（3.1-3），每小時：緊急、before > 0、alloc = before + 1。
+  - 計 hours、被死區擋下（limits 含 deadband）、short、放行。
+  - 同時記四層：死區後值、修剪後 desired、granted、下一小時的 `working`。
+- **緊急不足原因**（3.1-4、3.3-10），緊急小時且 granted < need：沿用 CTRL-1 步驟 1 的 `classify`，依程式順序判定：
+  - 預備池；
+  - 預算／輪流席；
+  - 死區；
+  - 保持；
+  - 減速；
+  - 修剪；
+  - 可用蜂不足。
+
+  另記死區、修剪、可用蜂不足各自的小時數，以及最長連續不足小時。
+- **0 席**：各工種 need > 0 且 granted = 0 的最長連續小時與總時數。
+- **席位守恆**：每小時記 Σdesired > planBudget 的次數，以及 Σgranted > budget 的次數；後者分全部與不含公平席兩種。
+- **多緊急**：同一小時 ≥ 2 個緊急類別，逐小時列 need／alloc／desired／granted。
+- **實際轉職**：每列的 `changes`（bee.job 改變）與 `switches`（跨職）。分全期間、事件窗［e, e+6）、單日跨職最大值三種。
+- **軌跡**：`trajDigest`、`hourDigest`、`finalDigest`（主跑結束時的 state）。
+- **有效擾動**（TECH-041）：補充集各跑在注入小時（事件小時 e）之前的 `hourDigest`，是否已與無擾動跑不同。另記實際不同軌跡數，即不同 `trajDigest` 的數目。不暗示統計獨立。
+
+### 5.5 驗收條件（31 號第三節、3.4；照原文，數值不改）
+
+| # | 條件 | 本次的計算方式 |
+|---|---|---|
+| 1 | nurse-emergency S99（無擾動 + 補充集 20）0 失敗 | a 側 G 無擾動 + NS 20 跑，狀態全為 pass。列有效擾動數與不同軌跡數 |
+| 2 | 其他 nurse 6 起點、水緊急 7 起點不新增失敗 | 每個（起點, 擾動）：pre pass 而 a fail 的數目 = 0 |
+| 3 | 緊急 +1 被死區擋下 = 0 | a 側 G 主跑、NS、KS、KF、SF 全部小時。四層分開記；修剪與指派不足另列，不計入通過判定 |
+| 4 | 死區造成的緊急不足 = 0 | a 側 classify 含「死區」的小時數 = 0。修剪、指派不足與 pre 同跑並列，只記錄 |
+| 5 | 非緊急條件不變 | (i) `src` diff 僅一行；(ii) 單元測試；(iii) 全部跑次的 `diffNoEmergency` = 0（含輔助呼叫）；有緊急的差異逐小時分層列出 |
+| 6 | R3：baseline 22 × 2 年 | a 側 0 餓死、0 滅絕。gate 判定：a 的 fails ⊆ pre 的 fails。B1-B 的 `e7judge` 規則 newFailures 不多於 pre。E4a／E4b 等有限例外照實並列兩側數值 |
+| 7 | 實際跨職與 job 變化 | 每跑列 a 與 pre 的全期間值與事件窗值。a 較多者，以該跑的差異呼叫說明。以下任一 → 停止：無法解釋的反覆轉職、必要工作缺席、E7 反轉類判準退化（G 的反轉類 fail 在 a 新增，或 KS／KF／SF 的 over4 日數在 a 增加） |
+| 8 | 必要工作缺席 | 每跑每工種的 0 席最長連續：a ≤ pre；守恆違規 a = 0（不含公平席；全部的值也列出）；多緊急小時逐項列出 |
+| 9 | A plant 不新增失敗 | 兩側 12 情境 × 50 年的 metrics 並列。checks 與測試中的 A5 暫定門檻（t90 ≤ 12、overshoot ≤ limit、near-cap 反轉 ≤ 4）不新增失敗 |
+| 10 | E7 矩陣 | 直接目標（第 1～3 項）與其他原因（修剪、指派、可用蜂）分開，逐跑與 pre 並列。新增或惡化（小時數、最長連續、類別）逐跑揭露，交小6 |
+| 11 | E9 | 見 3.4-A |
+| 12 | E12 | 見 3.4-B |
+| 13 | golden | 首次 `node --test`：失敗只能是 natural golden 的起點測試，而且每個失敗起點的首次分歧呼叫都必須子句成立，且早於失敗的標記點。legacy golden 0 變化；其他測試不新增失敗。不重建 |
+| 14 | 固定 k／自選 k 過載 | KS／KF／SF 逐跑並列兩側狀態與 over4 日。chooseK：各側 tried 列表（每個候選 k 的 ratio）逐項比對，並列輔助呼叫差異數。S7 原 FAIL、13／20 與 4 種失敗日型態照列 |
+| 15 | B-4 有限例外 | L22 E4a／E4b、L23 效能、L24 ripen-x2 F2／overload S1／S99／S7 的兩側值照列，A 不解除任何一項 |
+| 16 | 最終 | `src/` diff 僅一行。golden 重建（另行授權）後全綠 |
+
+**3.4-A E9**（`dueNoHoneyHours`，越大越差）：
+- **配對**：Δ = a − pre，同一起點、同一 mapped 擾動，20 組。無擾動的 Δ 另列。
+- **中位數**：標準中位數（20 組取第 10、11 值平均）。
+- **E9-1**：
+  - F1 3 日 0 餓死，satiety 到 0 的蜂 0 隻；
+  - E14a／b／c 對 `ba5a107` 通過；
+  - F2 30 日無擾動值 = 0（mapped 20 組也列出）。
+- **E9-2**：
+  - (a) 七起點合計 Δ 的標準中位數 ≤ +1.0 小時；
+  - (b) 每個起點 Δ 的標準中位數 ≤ +2.0 小時，F1 ≤ +1.0；
+  - (c) 單組 Δ > +25 小時（每起點或合計），逐組揭露交小6；
+  - (a)(b) 任一不成立 → FAIL；
+  - 「七起點合計 Δ 為正的組數」只作觀察。
+- **E9-3**：
+  - 七起點合計：a 的 20 組合計之標準中位數 ÷ B-1（`ba5a107`，B1-B2 `e9sum.json` mapped 的 ba 值）20 組合計之標準中位數，≤ ×0.81。修正前同口徑 291.75 ÷ 371.55 = ×0.785。
+  - S42：a 無擾動值 ÷ B-1 無擾動值 55.8，≤ ×1.46。修正前 78.9 ÷ 55.8 = ×1.414，即「×1.41」。S42 的 20 組中位數比另列，只作資訊。
+  - 任一不成立 → FAIL。
+- 既有 B-4 對 B-3 的退化事實原樣保留。
+
+**3.4-B E12**（9 輪中位）：
+- **natural 12k**（F1、F2）：
+  - a ÷ pre ≤ ×1.01；
+  - a ÷ B-3 ≤ F1 ×1.1109、F2 ×1.1317；
+  - a ÷ B-1 ≤ ×1.25。
+- **natural 48k**（F1、F2）：
+  - a ÷ pre ≤ ×1.01；
+  - a ÷ B-3 ≤ ×1.10，且 ≤ 同批 pre ÷ B-3 + 0.01；
+  - a ÷ B-1 ≤ ×1.25。
+- **legacy 四案例**：
+  - a ÷ `c06dede` ≤ ×1.03；
+  - 並列 a ÷ pre；
+  - F2 48k 若 > ×1.0274 但仍 ≤ ×1.03，須同批配對確認並回報。
+- **離線 F1 48k**：≤ 5 s，並列 a ÷ pre。
+- 任一不成立 → FAIL。不調門檻，+0.01 不是預算。
+
+### 5.6 停止條件（31 號第六節）
+
+1. 需要改 5.2 以外的 `src/`，或牽動 short、修剪、legal。
+2. 無緊急的相同完整輸入下輸出不同。
+3. 任一驗收項 FAIL 且原因不明。
+4. 守恆違規、0 席超過修正前、新增餓死或滅絕、無法解釋的反覆轉職、必要工作缺席、反轉 Gate 退化。
+5. 與既有證據不一致且影響分類。
+6. 需要新增候選或重跑大批補驗。
+7. 想自行宣告接受。
+
+FAIL 原因清楚時如實記 FAIL 並繼續其他項；不調門檻，不改判。
+
+### 5.7 工具雜湊
+
+見 `tools/sim/ctrl1/2a/SHA256SUMS`，在 scratch `c2a/` 執行。
+- 結果彙整腳本只做加總，不新增定義；會在結果提交時另附雜湊。
+- 證據放 Drive `039-CTRL-1證據/步驟2a/`。
