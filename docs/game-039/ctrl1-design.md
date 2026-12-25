@@ -631,3 +631,68 @@ FAIL 原因清楚時如實記 FAIL 並繼續其他項；不調門檻，不改判
 **工具：**
 - 登記後只改 `a2-e9batch.cjs` 的平行數（`E9_JOBS`）。
 - 新增的彙整與診斷工具見 `tools/sim/ctrl1/2a/SHA256SUMS-results`。
+
+## 7. 步驟 2a 窄範圍證據補驗方法登記（33 號，小6 D-CTRL-2A-CLOSE-1；2026-12-26，任何重跑之前）
+
+**目的：** 只為補逐小時證據，不改控制器。`src/`、`tests/` 0 diff，不新增候選、不調門檻、不重建 golden、不做 2b、不合併、不發布、不碰 C／D。
+
+### 7.1 精確跑次與去重（17 個不重複跑 × 2 側 = 34 跑，上限 38）
+
+| # | 集 | 跑 | 所屬 |
+|---|---|---|---|
+| 1 | G | near-cap S2024（無擾動） | (c) |
+| 2 | G | near-cap S42 | (c) |
+| 3 | G | overload S2024 | (c) |
+| 4 | G | overload S42 | (b)＋(c)（去重） |
+| 5 | NS | water-emergency S2024 noise-s09 | (c) |
+| 6 | KS | overload S99 noise-t1（自選 k、SIM_REVERSAL_DAYS） | (c) |
+| 7 | KS | overload S99 noise-t1n2 | (c) |
+| 8 | KF | overload S99 noise-t1（固定 k 12） | (c) |
+| 9 | KF | overload S99 noise-t1n2（固定 k 11） | (c) |
+| 10 | NS | water-emergency S99 noise-t1n2 | (b)＋(a)（去重） |
+| 11 | NS | nurse-emergency S99 noise-t1 | (a) |
+| 12 | NS | water-emergency S7 noise-s01 | (a) |
+| 13 | NS | water-emergency S42 noise-s10 | (a) |
+| 14 | NS | water-emergency S42 noise-s13 | (a) |
+| 15 | NS | water-emergency S99 noise-t1 | (a) |
+| 16 | NS | water-emergency S99 noise-s04 | (a) |
+| 17 | NS | water-emergency S99 noise-s14 | (a) |
+
+- (b) 2 跑、(c) 9 跑、(a) switches 增加的 8 跑；重疊 2 跑（#4、#10）只跑一次。
+- 每跑從 2a 原 spec 檔（`out/<集>/<側>/<鍵>/<擾動>.spec.json`）原樣取 root、side、kind、id、noise、fixedK、reversalDays；只改輸出路徑（`c3/out/`）並加 `hourlyOut`。
+- 兩側：a = 2a 施工副本（src = `a7fbef4`；`d244f2a` 與 `a7fbef4` 在 `src/`、`tools/sim/natural.js`、`gate-b1.js`、`plant.js` 0 diff）；pre = `2075de0` 工作副本（src = `9df5d5d`）。chooseK 在 KS 與 G overload／near-cap 由各側自選，與 2a 相同。
+- 工具：`tools/sim/ctrl1/2a/a3-batch.cjs`（跑次清單固定 34，不同即拋錯）、`a3-run.cjs`（由 `mk-a3.cjs` 從 `a2-run.cjs` 以固定錨點補丁產生；`mk-a3.cjs` 在施工 scratch 版面執行，`a2-run.cjs` 位於其上一層）。雜湊見 `SHA256SUMS-c3`。
+
+### 7.2 插樁（工具端，只讀）
+
+`a3-run.cjs` 執行、比對、輸出的內容與 `a2-run.cjs` 完全相同（同一 runJob、同一雙控制器逐呼叫比對、同一 `instrBad`），另對**主跑的每一小時**全列（gzip JSON，`hourlyOut`）：
+- 每類（forage／indoor／nurse／build）：need、該類需求最高 urgency、需求件數、emergency、alloc、死區後、hold 後、slew 後、修剪後、desired、granted、呼叫時 working（下一小時的 working 即「實際 working」）、limits、前一小時 desired。
+- available、assignBudget、planBudget、reserve、Σgranted、Σdesired、帶 `fairness` 的類別。
+- jobCount、changes、switches（取自 natural 的 row）；每隻蜂呼叫前工種 → 呼叫後工種的「來源>去向」計數（`res` = 預備池），並與 row 的 changes／switches 逐小時比對（`transCheck`，不一致的小時數照列，來源去向在該小時標「未驗證」）。
+- 水：該評估 tick 的 `colony.waterStock`、`colony.lowWater(蜂數)`、出外採水的蜂數（target 為水點）；需求來源列表（來源:件數@urgency）。
+- 取樣方式：包住 gate-b1 給 natural.run 的 `onTick`，只記下 state 參照；`colony.js` 延遲載入（控制器包裝安裝之後）。不寫入 state、不改任何輸出。
+
+### 7.3 一致性核對（不一致即停止該跑的比較）
+
+每跑新輸出對 2a 原輸出逐項比對：`trajDigest`、`hourDigest`（逐小時）、`finalDigest`、`k`、`diffHourList`、`shared`、`aux`、`instrBad`（須為 0）、`agg`、`allFails`、`status`、`emergencyCheck`、`over4Days`／`reversal`（有者）。G 組另比對 runOut 檔與 2a 原 runs 檔逐位元相同。任一項不同：該跑不做 (a)(b)(c) 比較，回報並依 7.5 停止。
+
+### 7.4 比較方法
+
+- **同時間比較：** 同一小時 h，a 對 pre。
+- **各自事件窗比較：** a 的 [ea, ea+6) 對 pre 的 [ep, ep+6)；ea ≠ ep 時標明，不當同一事件的增量。
+- 輸出範圍：全期間逐小時資料存檔；報告列事件窗 ±12 小時、全部緊急不足小時、全部 Σgranted > assignBudget 小時、事件窗內全部跨職小時。
+- **(b)** 緊急不足小時（emergency 且 granted < need）：逐小時列 need、alloc、死區後、hold／slew 後、修剪後、desired、granted、下一小時 working、available、assignBudget、reserve，並依 2a 的 `classify` 次序列四層原因（死區／保持減速／修剪／指派可用蜂）；t1n2 另列第 230～300 小時的水存量、低水線、採水蜂數與 forage granted，a 對 pre。事實與影響判讀分開寫。
+- **(c)** Σgranted > assignBudget 的每一小時判定合法：帶 fairness 類別數 ≥ 1、超額 ≤ 帶 fairness 類別數、每個 fairness 類別 granted = 1 且 desired > 0、Σgranted ≤ available；否則不合法。另核對全期間「無 fairness 類別的小時 Σgranted ≤ assignBudget」。列合法／不合法／無法判定（transCheck 或資料缺漏時）的小時數，含 2a 時增加的 28 小時。
+- **(a)** 8 跑：兩側事件窗內 switches > 0 的小時，列來源>去向、隻數、各類 emergency、need／desired／granted 變化；判讀是否為緊急增員、回流（緊急結束後回原工種）、補位（他類 desired 上升）；不能歸類者列「未解釋」。
+- 補驗後新增的彙整腳本（`a3-ana*.cjs`）在結果提交中附 SHA256。
+
+### 7.5 停止條件（33 號第六節；任一成立即停止並回報，不擴大）
+
+1. 必要工作保障受損：
+   - 這 17 跑中，a 有 2a 彙整未計入的緊急不足小時（即逐小時資料與 2a `agg.short` 不符）；
+   - 或 a 側緊急不足小時（除已知的 NS water S99 noise-t1n2 第 240、241 小時與 G overload S42 已計入的 1 小時外）在同時間比較中多於 pre；
+   - 或任一類 need > 0 且 granted = 0 的最長連續小時 a > pre。
+2. 非法超額分配：7.4 (c) 的任何不合法小時，或無 fairness 時 Σgranted > assignBudget。
+3. 無法解釋的持續反覆轉職：a 側任一 24 小時內，同一對工種出現方向交替的跨職（X>Y 後 Y>X）達 3 小時以上，且 pre 對應窗內沒有，且不能由需求或 emergency 變化說明。
+4. 重跑與 2a 原輸出不一致（7.3）。
+5. 跑次需超過 38。
