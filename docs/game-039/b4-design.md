@@ -481,6 +481,168 @@
 - 合成餓死檢查一次：F1，寬限縮短、清空蜂蜜，一半蜂 `zeroSince` = tick − 3,590。結果 27 隻被記為餓死，與設定一致。
 - `lsdrain` 第一版在 legacy 下因 lowstore 需要控制器列而失敗，已改寫成只計算兩個 E14 量（定義照抄 lowstore）。
 
+### 9.10 B1-B2：診斷補驗（2026-12-25 登記，任何 B1-B2 執行之前；24 號指令與小6 補充七點）
+
+本節登記 B1-B2 的方法與判準，數字照 24 號，**不因結果調整**；事後修改在結果節以「登記後修改」揭露。
+
+**本輪的性質**
+- 只做診斷，不修復，不下「已接受」結論，裁決交小6／Owner。
+- `src/` 對 `9df5d5d` 必須 0 diff。
+- 診斷變體只放 scratch worktree，不提交。
+- 不改 `colony-jobs.js`、參數與門檻，不放寬任何 Gate。
+
+**10.0 登記後修改（D-B1B-1，小6 已裁決接受）**
+
+9.9 的可追溯定義：轉換當下只差 `bees[].satiety`，不受影響欄位每 tick 相同，且投影後第一個差異不早於第一餐。這個定義過窄，17 個 1 隻蜂、全程無蜜的合成起點沒有任何一餐，因此不符。9.9 原文保留不改。
+
+**新定義**：第一分歧必須落在下列已授權規則之一，而且不受影響欄位每 tick 相同。
+
+| 規則 | 判定 |
+|---|---|
+| (i) 轉換時 satiety 初值（`initSpread`） | 轉換當下只差 `bees[].satiety` |
+| (ii) 基礎代謝下降（含睡眠 ×1/3） | 只有 satiety 變動，投影後沒有差異 |
+| (iii) 進食 | 投影後第一個差異就在第一餐那一 tick，該蜂 rest → eat |
+| (iv) 寬限期與 `zeroSince` | 寬限結束才開始記 `zeroSince` |
+| (v) 餓死 | 投影後第一個差異是一隻蜂移除：沒有任何一餐、非老死，時點 = 寬限結束 + 3,600 tick（推得 `zeroSince` = 寬限結束） |
+
+- 判定程式：`golden-check.cjs`。只讀 B1-B 原有證據（`golden/trace`、`golden/why.jsonl`），不重跑、不覆蓋。
+- 任何一起點不可追溯 → 停止條件 5。
+
+**10.1 步驟 1｜golden**
+1. `golden-check.cjs` 全部可追溯，才用 `write-golden2.cjs` 寫入 B1-B 已產出、兩次 `cmp` 相同的表（`b1b/golden/full-1.json`、`proj-1.json`），並更新測試檔的註記。
+2. `node --test`：預期 379 項中 377 過、2 略過、0 失敗；golden 以外出現失敗 → 停止條件 3。
+3. 報告另立一節「17 個合成起點的死亡」（D-B1B-2）。
+
+**10.2 步驟 2｜E4b**
+
+文件更正：在 b4-design 第十節旁加一行更正。B0c R025 的 `judge.json` 本來就是 E4b 未過。
+
+**10.3 步驟 3｜E7 診斷**
+
+診斷項目：
+- `ne-S99`：nurse-emergency S99
+- `fp-S1`：forage-pollen S1 甲1
+- `rx2-F2`：ripen-x2 F2
+- `ovl-S7`：overload S7 保母反轉
+- `ovl-S1`：overload S1 外勤反轉
+- `ovl-S99`：overload S99 全程超席
+- E7b d200 的三個起點：`bl-S99`、`bl-S424242`、`bl-S999999`（baseline 外勤反轉）
+
+**比較的五側**
+
+| 側 | 內容 |
+|---|---|
+| b3 | `w-b3` = `c39871e` |
+| b4 | 分支，`src` = `9df5d5d` |
+| c1 | 資源成本：b3 加蜂蜜排水 |
+| c2 | 進食占用：B-4 但進食不扣蜂蜜 |
+| c3 | 席位保留：B-4 但進食中的蜂不算 `busy` |
+
+- c1：在**同一項目、同一擾動**的 B-4 跑實際每餐開始 tick（`eat.started`），每餐扣 `honeyPerMeal`；不足時下一 tick 再試。記錄實際扣除、失敗次數、與 B-4 時點的 tick 差分布。
+- c2：一行改動，pool loop 的 `storage.spend(state, sat.honeyPerMeal)` 改為 `true`。
+- c3：一行改動，`busy` 去掉 `bee.phase === "eat"`。仍保留 `bee.job`、仍不占外勤席位。
+- 變體由 `patch-variants.cjs` 套用在 scratch worktree，**不可直接採用為修正**。
+
+**執行方式**
+- 每側跑「無擾動 ＋ `noise-list.json` 的 20 組」，`SIM_NOISE = at:c`，與 B1-B 複核相同。
+- 用各側自己的 `tools/sim/gate-b1.js` 的 `runJob`／`judge`。
+- `diag-run.cjs` 在該行程內以 require cache 換掉 `colony-jobs` 的 exports，只做記錄，不改行為。
+- C4：nurse-emergency 時另以「插樁副本」重放 `allocate`，記錄各階段值，並核對與實際結果相同。
+- C5：在事件小時並列 B-3、B-4 的 `demands`（各來源的 count、urgency、wait）。
+- 無擾動的 b3、b4 輸出事件 ±24 小時逐小時時間線（b3 用 b4 的事件小時），內容：need、alloc、prevDesired、desired、granted、limits、working、各類別進食中蜂數、成熟蜂蜜、emergency、demands。
+
+**4.1 每項的失敗、嚴重程度與持續時間**（失敗一律依 gate 自己的 judge）
+
+| 類型 | 嚴重程度 | 持續時間 |
+|---|---|---|
+| 反轉 | `nonEmergencyMaxPerDay` | `daysOver4` |
+| 全程超席 | `whole` | 每日差 > 1 席的日數 |
+| 室內第一次上升（`rx2-F2`） | (before+1) − [hB, hB+12) 內 granted 最大值 | hB 到 granted ≥ before+1 的小時數；搜尋到 72，72 = 截尾 |
+| 緊急 | e 時 need − granted | e 到 granted ≥ 該 need 的小時數；搜尋 24，24 = 截尾。gate 未觸發緊急者記 untested，不計失敗 |
+| 甲1 | (before+1) − [T0, T0+24) 內 granted 最大值 | T0 到 granted ≥ before+1 的小時數；搜尋到 72 |
+
+**同量級**（只用 20 組擾動，無擾動跑另列）：以下三項都滿足才稱同量級；缺任一項要寫明哪一項不滿足。B-3 為 0 時比值不存在，即不滿足。
+- 重現率比 B-4 ÷ B-3 ∈ [0.5, 2]。
+- 失敗者嚴重程度的中位數比 ∈ [1/1.5, 1.5]。
+- 持續時間的中位數比 ∈ [0.5, 2]。
+
+**軌跡敏感性**
+- B-3 重現 ≥ 3／20：只代表舊版本也可能出現，不代表 B-4 沒有退化。
+- B-3 0／20 且 B-4 ≥ 17／20：強烈警訊，但仍須結合機制判讀。
+
+**4.2 反事實判讀**
+- C2、C3（移除式）：
+  - B-4 重現 ≥ 6／20 時，變體 ≤ 1／20 才算門檻成立，並附逐組配對與直接機制證據。
+  - B-4 < 6／20 時寫「無法以此判定」。
+- C1（加入式）：B-3 ≤ 1／20 且 C1 ≥ 6／20 才算「資源成本足以重現」，並附機制證據。B-3 本身 > 1／20 時不以此判定。
+- 允許多因素共同作用，未能判定者寫「未能判定」。
+
+**分類**（可多選，各註「已驗證／推測」）：資源成本、進食占用、席位保留、控制器需求變化、緊急路徑（含 TECH-028）、軌跡敏感性、量測判讀。
+
+**特別問題**：照 24 號步驟 3 的四題逐一回答。E7b d200 引用 10 號任務單 14.3 的原文，B-3、B-4 各 20 組的 forageRevStarts 由 `e7bsum.cjs` 列出：
+- B-4 第 16～20 組由 `e7b.sh` 跑 baseline 22 × 2 年。
+- B-3 的 20 組沿用 `b4/out/b3-noise-*`。B-3 雜訊基底 `45391fa` 與 `c39871e` 的 `src/` 0 diff。
+
+**4.3 變體檢查**
+- `variant-check.cjs`：b4、c2、c3 各 7 起點 × 30 日，以 `ledger.check` 逐 tick 比對帳目（E6／E1）。
+- c2、c3 另跑 `tests/game-039-b4.test.cjs` 作為資訊；失敗者照列並說明原因。
+- 每跑記錄控制器的不可能狀態：負值、granted 超過可分配數。
+
+**4.4 步驟 4｜E9**
+
+**指標**：lowstore `dueNoHoneyHours`，30 日。定義：有餵食到期且成熟蜂蜜為 0 的 tick 數 ÷ 50，單位為小時。
+
+| 側 | 內容 |
+|---|---|
+| b4 | 分支 |
+| b3 | B-3 |
+| ba | `ba5a107`，scratch worktree |
+| drain | legacy＋等量蜜：`b3h`，permille 取 B1-B 篩選值 |
+| legacy | permille 0 |
+
+- 起點：7 個。
+- 主要擾動集：`noise-list.json` 原樣。其中只有 t1、t1n2、t12k 在 30 日（36,000 tick）內生效，d30 落在最後一 tick；其餘 16 組對 30 日跑沒有作用。這點照實報告。
+- 補充擾動集（登記於此）：同 20 組，tick 改為 ((at − 1) mod 36000) + 1，蜜量不變，標「補充」。
+- 擾動施加方式：一律以 onTick 包裝施加，順序與 `SIM_NOISE` 相同（該 tick 之後、run 自己的 onTick 之前）。理由：`ba5a107` 沒有 `SIM_NOISE`，legacy 跑也不讀它。登記前在 b4 S2024 t12k 核對過，包裝與 `SIM_NOISE` 都是 48.0。
+
+報告內容：
+- 每起點、每側的分布（最小、四分位、中位、最大）。
+- B-3 無擾動值在 B-3 自己 20 組中的位置；B-4 無擾動值是否在 B-3 的 20 組範圍內。
+- S2024、S42 與七起點合計：同一擾動編號的配對差值 B-4 − B-3、等量蜜 − B-3。
+- 七起點合計：每組擾動直接加總。B-4 合計落在 B-3 的 20 個合計範圍內者標「不可與 B-3 軌跡雜訊區分」，之外者標「超出 B-3 雜訊」。這只是有限樣本的描述，不代表統計等價。
+- `e9trace.cjs`：S2024、S42 無擾動 30 日的 B-3／B-4／ba5a107 逐日、逐小時並列，並找每一對第一個 tick 的分歧（蜂數、成熟蜂蜜、儲存總量、幼蟲、巢格）。
+- 對 B-3 的倍率維持「未凍結」。
+
+**10.5 步驟 5、6**
+- 在 `known-limitations.md` 起草 L22、L23，標「起草稿，尚未接受」。
+- 寫 `B-4 B1-B2 診斷報告.md`。B-4 正式工作回報不寫。
+
+**停止條件**：24 號第四節 1～5。
+
+**腳本**：在 scratch 的 `b1b2/`，交付時複製到證據；SHA-256 前 12 碼：
+
+| 腳本 | 雜湊 |
+|---|---|
+| `diag-run.cjs` | `8cb10610425e` |
+| `e7batch.cjs` | `1793e0d337ea` |
+| `e7b.sh` | `e6425a595681` |
+| `e7sum.cjs` | `ea873fa6425a` |
+| `e7bsum.cjs` | `f165050f205d` |
+| `e9run.cjs` | `d572bdb24fcc` |
+| `e9batch.cjs` | `a8ee42141877` |
+| `e9trace.cjs` | `d3a915f598f0` |
+| `e9sum.cjs` | `e7a0c6b4ddb3` |
+| `golden-check.cjs` | `400d0fb62705` |
+| `write-golden2.cjs` | `733415738404` |
+| `variant-check.cjs` | `1ecd08e1cac2` |
+| `patch-variants.cjs` | `6b364f4f2046` |
+| `master.sh` | `ffa4b2abc90f` |
+
+**登記前的開發跑（不是證據）**：
+- b4 `ne-S99` 無擾動一次：33 秒；插樁副本與實際相同；`calls` 與 rows 相同；judge 一致。
+- e9run 六次：b4／b3／ba／drain／legacy S2024 無擾動重現 B1-B 的 62.2／33.4／62.7／66.6／84.6；另 t12k 包裝與 env 各一次。
+- 修正：插樁的錨點因 CRLF 失敗，改為先轉 LF。
+
 ## 十、B0c 結果摘要（2026-12-24，第九節登記之後新增；細節見 B-4 B0c 報告）
 
 - 不變性：`p3` legacy 22／22 與 B-3 原始逐檔相同。
