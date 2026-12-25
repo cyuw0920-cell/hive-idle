@@ -352,7 +352,7 @@
       if (before !== undefined) {
         // The dead band stops chatter, but never keeps a category below what its inflow needs.
         const short = target > before && before * 1000 < cat[name].inflow;
-        if (target > 0 && before > 0 && Math.abs(target - before) <= p.deadband && !short) {
+        if (target > 0 && before > 0 && Math.abs(target - before) <= p.deadband && !short && !(cat[name].emergency && target > before)) {
           if (target !== before) reasons[name].push("deadband");
           target = before;
         }

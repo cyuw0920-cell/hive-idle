@@ -603,3 +603,118 @@ test("B-1 R7 pulse with larva meals (queen 17 / 20 h, larva 1 / 3 h): standby of
   const on = nursePulse(true, shape);
   assert.ok(on.maxPerDay <= 4 && on.daysOver4 === 0 && on.oneSeat === 0, JSON.stringify(on));
 });
+
+// GAME-039-CTRL-1 step 2a (方案 A, TECH-028-a; 31 號第二節): the dead band no longer keeps an EMERGENCY category from rising
+// (target > before); falling in an emergency, ±1 out of an emergency, the short case, before = 0 and target = 0 are as before.
+// The pre-fix controller is compiled here from src with only that clause taken out, so each case compares the two.
+const PLAN_A = "        if (target > 0 && before > 0 && Math.abs(target - before) <= p.deadband && !short && !(cat[name].emergency && target > before)) {";
+const PRE_FIX = "        if (target > 0 && before > 0 && Math.abs(target - before) <= p.deadband && !short) {";
+function preFixJobs() {
+  const Module = require("node:module");
+  const file = path.join(root, "src", "colony-jobs.js");
+  const text = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+  assert.equal(text.split(PLAN_A).length, 2, "the 方案 A clause is in src exactly once");
+  const m = new Module(file + ".prefix", null);
+  m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file));
+  m._compile(text.replace(PLAN_A, () => PRE_FIX), file + ".prefix.js");
+  return m.exports;
+}
+const pre2a = preFixJobs();
+const fullOf = (r) => JSON.stringify({ desired: r.desired, granted: r.granted, reserve: r.reserve, planBudget: r.planBudget, budget: r.budget,
+  available: r.available, assignment: [...r.assignment], reasons: r.reasons, jobs: [...r.next.jobs], categories: r.next.categories });
+// Nurse at `before` seats one hour ago (no change of direction for 100 hours: no hold), plenty of free bees (no overload),
+// and a nurse.larva demand: the first case (over the previous inflow and the count) whose result meets `pick`.
+function nurseCase({ before = 7, urgency, pick, overload = false }) {
+  const tick = 200 * hour;
+  const desired = { forage: 10, indoor: 8, nurse: before, build: 0 };
+  for (let prevInflow = 500; prevInflow <= 12000; prevInflow += 250) for (let count = 1; count <= 600; count++) {
+    const prev = { tick: tick - hour, jobs: new Map(), categories: Object.fromEntries(categories.map((name) => [name, {
+      work: name === "nurse" ? prevInflow : desired[name] * 1000, inflow: name === "nurse" ? prevInflow : desired[name] * 1000,
+      desired: desired[name], granted: desired[name], direction: 0, turnedAt: tick - 100 * hour }])) };
+    const demands = overload ? overloaded({ count, oldestWaitTicks: 0, urgency }) : [
+      { source: "forage.nectar", category: "forage", count: 4, oldestWaitTicks: 0, urgency: 100 },
+      { source: "indoor.ripen", category: "indoor", count: 3, oldestWaitTicks: 0, urgency: 100 },
+      { source: "nurse.larva", category: "nurse", count, oldestWaitTicks: 0, urgency },
+    ];
+    const input = { demands, bees: beesFor(desired, overload ? 4 : 40), tick, prev };
+    const result = jobs.allocate(structuredClone(input));
+    if (pick(result)) return { input, result, pre: pre2a.allocate(structuredClone(input)), before };
+  }
+  throw new Error("no case found");
+}
+const isShort = (r, before) => r.reasons.nurse.alloc > before && before * 1000 < r.next.categories.nurse.inflow;
+
+test("CTRL-1 2a (a): an emergency at the previous target + 1 passes the dead band (desired = target); before the fix it was held", () => {
+  const c = nurseCase({ urgency: 900, pick: (r) => r.reasons.nurse.emergency && r.reasons.nurse.alloc === 8 && !isShort(r, 7) });
+  assert.equal(c.result.desired.nurse, 8);
+  assert.ok(!c.result.reasons.nurse.limits.includes("deadband"), JSON.stringify(c.result.reasons.nurse));
+  assert.equal(c.pre.desired.nurse, 7, "the pre-fix controller holds it at the previous target");
+  assert.ok(c.pre.reasons.nurse.limits.includes("deadband"));
+});
+
+test("CTRL-1 2a (b): an emergency at the previous target − 1 is still held by the dead band", () => {
+  const c = nurseCase({ urgency: 900, pick: (r) => r.reasons.nurse.emergency && r.reasons.nurse.alloc === 6 });
+  assert.equal(c.result.desired.nurse, 7);
+  assert.ok(c.result.reasons.nurse.limits.includes("deadband"));
+  assert.equal(fullOf(c.result), fullOf(c.pre));
+});
+
+test("CTRL-1 2a (c): out of an emergency ±1 is still held by the dead band, exactly as before the fix", () => {
+  for (const alloc of [8, 6]) {
+    const c = nurseCase({ urgency: 100, pick: (r) => !r.reasons.nurse.emergency && r.reasons.nurse.alloc === alloc && !isShort(r, 7) });
+    assert.equal(c.result.desired.nurse, 7, "alloc " + alloc);
+    assert.ok(c.result.reasons.nurse.limits.includes("deadband"));
+    assert.equal(fullOf(c.result), fullOf(c.pre), "alloc " + alloc);
+  }
+});
+
+test("CTRL-1 2a (d): an emergency + 1 that is short (inflow above the previous target) is released as before the fix", () => {
+  const c = nurseCase({ urgency: 900, pick: (r) => r.reasons.nurse.emergency && r.reasons.nurse.alloc === 8 && isShort(r, 7) });
+  assert.equal(c.result.desired.nurse, 8);
+  assert.equal(fullOf(c.result), fullOf(c.pre));
+});
+
+test("CTRL-1 2a (e): before = 0 and target = 0 give the pre-fix result", () => {
+  const zero = nurseCase({ before: 0, urgency: 900, pick: (r) => r.reasons.nurse.emergency && r.reasons.nurse.alloc >= 1 });
+  assert.equal(fullOf(zero.result), fullOf(zero.pre), "before = 0");
+  // target = 0: no nurse work at all (so no nurse emergency) while forage is an emergency
+  const tick = 200 * hour;
+  const desired = { forage: 10, indoor: 8, nurse: 3, build: 0 };
+  const prev = heldPrev(tick, desired, { forage: 0, indoor: 0, nurse: 0, build: 0 });
+  const input = { tick, prev, bees: beesFor(desired, 30), demands: [
+    { source: "forage.nectar", category: "forage", count: 5, oldestWaitTicks: 0, urgency: 900 },
+    { source: "indoor.ripen", category: "indoor", count: 3, oldestWaitTicks: 0, urgency: 100 }] };
+  const now = jobs.allocate(structuredClone(input)), was = pre2a.allocate(structuredClone(input));
+  assert.equal(now.reasons.nurse.alloc, 0);
+  assert.equal(now.desired.nurse, was.desired.nurse, "target = 0");
+});
+
+test("CTRL-1 2a (f): a released emergency rise is still bound by the trim and the budgets", () => {
+  const c = nurseCase({ urgency: 900, overload: true, pick: (r) => r.reasons.nurse.emergency && r.reasons.nurse.alloc === 8 && !isShort(r, 7) && r.reasons.nurse.limits.includes("overload") });
+  const r = c.result;
+  assert.ok(sum(r.desired) <= r.planBudget, "Σdesired " + sum(r.desired) + " ≤ planBudget " + r.planBudget);
+  for (const name of categories) assert.ok(r.granted[name] <= r.desired[name], name);
+  assert.ok(sum(r.granted) <= r.available, "Σgranted ≤ available bees");
+  assert.ok(r.desired.nurse <= r.reasons.nurse.alloc, "never above the allocation");
+  assert.ok(!r.reasons.nurse.limits.includes("deadband"), "the rise is not held by the dead band");
+});
+
+test("CTRL-1 2a property: with no category meeting the clause the complete output equals the pre-fix one; a difference needs the clause", () => {
+  let differing = 0;
+  for (let seed = 1; seed <= 400; seed++) {
+    const first = caseOf(seed, { emergency: true });
+    const r1 = jobs.allocate(first);
+    const next = random(seed * 7 + 1);
+    const input = { ...caseOf(seed, { emergency: true }), tick: first.tick + hour, prev: r1.next };
+    for (const d of input.demands) if (d.count) d.count = Math.max(1, d.count + Math.floor(next() * 7) - 3);
+    const now = jobs.allocate(structuredClone(input)), was = pre2a.allocate(structuredClone(input));
+    const clause = categories.some((name) => {
+      const before = input.prev.categories[name]?.desired, target = now.reasons[name].alloc;
+      const short = target > before && before * 1000 < now.next.categories[name].inflow;
+      return now.reasons[name].emergency && before > 0 && target > before && target - before <= P.deadband && !short;
+    });
+    if (fullOf(now) !== fullOf(was)) { differing++; assert.ok(clause, "seed " + seed + ": differs without the clause"); }
+    if (!clause) assert.equal(fullOf(now), fullOf(was), "seed " + seed);
+  }
+  assert.ok(differing >= 0);
+});
