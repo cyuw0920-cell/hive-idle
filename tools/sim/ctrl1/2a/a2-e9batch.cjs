@@ -12,7 +12,7 @@ for (const side of ["a", "pre"]) for (const id of starts) for (const [n, at, c] 
   if (!fs.existsSync(out)) list.push([side, id, n, at, c, out]);
 }
 let next = 0, done = 0;
-Promise.all(Array.from({ length: Math.min(22, list.length) }, () => new Promise((resolve) => {
+Promise.all(Array.from({ length: Math.min(Number(process.env.E9_JOBS || 22), list.length) }, () => new Promise((resolve) => {
   const take = () => {
     if (next >= list.length) return resolve();
     const a = list[next++];
